@@ -4,6 +4,8 @@ __pycache__/
 *.json
 *.jsonl
 *.csv
+*.html
+!ui/*.html
 *.txt
 !requirements*.txt
 *.conf

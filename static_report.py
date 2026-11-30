@@ -1,0 +1,86 @@
+"""Render a private, offline HTML preview of an existing review queue."""
+import argparse
+from html import escape
+import json
+from pathlib import Path
+
+SIGNAL_LABELS = {
+    "http_access_denied": "Отказ HTTP (403/451)",
+    "http_redirect_or_probe_incomplete": "Проверка перенаправления не завершена",
+    "dns_error": "Ошибка DNS",
+    "dns_suspicious_answer": "Подозрительный ответ DNS",
+    "tls_error": "Ошибка TLS или сертификата",
+    "tcp_error": "Ошибка соединения TCP",
+    "http_issue_needs_review": "Проблема HTTP",
+    "needs_review": "Причина не определена",
+    "responded": "Получен ответ",
+    "legacy_ok_http_status_unknown": "Старая запись без HTTP-статуса",
+    "not_public_skipped": "Непубличный адрес пропущен",
+}
+HINT_LABELS = {
+    "repeated_difference_review_manually": "Повторяется различие — проверить вручную",
+    "insufficient_evidence": "Недостаточно данных",
+    "inconsistent_or_incomplete": "Результаты различаются или проверка прервана",
+    "redirect_requires_separate_check": "Нужно отдельно проверить перенаправление",
+    "no_matching_pattern": "Повторяемое различие не выявлено",
+}
+
+
+def text(value):
+    return escape(str(value), quote=True)
+
+
+def render(queue):
+    if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
+        raise ValueError("expected a review queue")
+    candidates = queue["candidates"]
+    if len(candidates) > 5000 or any(not isinstance(c, dict) for c in candidates):
+        raise ValueError("invalid or oversized queue")
+    rows = []
+    for candidate in candidates:
+        counts = candidate.get("all_results", {})
+        signals = "; ".join(SIGNAL_LABELS.get(str(k), str(k)) + ": " + str(v)
+                            for k, v in sorted(counts.items())) if isinstance(counts, dict) else "Нет данных"
+        comparison = candidate.get("comparison") or {}
+        if not isinstance(comparison, dict):
+            comparison = {}
+        hint = comparison.get("review_hint", "не выполнялось")
+        cells = [candidate.get("domain", ""), signals, HINT_LABELS.get(str(hint), str(hint)),
+                 candidate.get("last_observed", "")]
+        rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
+    body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
+    return """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Сканер — ручная проверка</title>
+<style>body{font:16px system-ui,sans-serif;background:#101820;color:#edf2f6;margin:2rem;line-height:1.5}
+main{max-width:1100px;margin:auto}h1{font-size:1.8rem}p{color:#c6d2dc}table{width:100%;border-collapse:collapse}
+th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #354452;overflow-wrap:anywhere}
+th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7}</style></head>
+<body><main><h1>Случаи для ручной проверки</h1>
+<p>Это локальный снимок, а не текущее состояние сканера. Ошибки не доказывают блокировку; маршруты не менялись.</p>
+<p>Доменов в списке: <strong>""" + str(len(candidates)) + """</strong>. Отчёт содержит историю доменов — храните его приватно.</p>
+<div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
+<tbody>""" + body + """</tbody></table></div>
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>
+</main></body></html>"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("queue", type=Path)
+    parser.add_argument("--out", type=Path, required=True, help="new HTML file; will not overwrite")
+    args = parser.parse_args()
+    try:
+        queue = json.loads(args.queue.read_text(encoding="utf-8-sig"))
+        html = render(queue)
+        with args.out.open("x", encoding="utf-8", newline="\n") as out:
+            out.write(html)
+        print("Private offline report created.")
+    except (OSError, ValueError, TypeError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
