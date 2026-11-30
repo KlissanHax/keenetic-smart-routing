@@ -418,6 +418,14 @@ def probe_domain(
     if not ips:
         return _done("dns_block", "нет A/AAAA-записей")
 
+    # This observer may see names from the local network. Never probe private
+    # services, including when DNS changes between separate lookups.
+    try:
+        if any(not ipaddress.ip_address(ip).is_global for ip in ips):
+            return _done("non_public_destination", "address is not public", resolved_ips=ips)
+    except ValueError:
+        return _done("invalid_destination", "invalid IP address")
+
     hijacked, reason = looks_hijacked(ips)
     if hijacked:
         return _done("dns_hijack", reason, resolved_ips=ips)

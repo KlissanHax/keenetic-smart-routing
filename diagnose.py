@@ -26,9 +26,14 @@ def fetch_redirects(domain, limit=3):
     url = "https://" + domain + "/"
     hops = []
     for _ in range(limit + 1):
-        parts = urlsplit(url)
-        host = parts.hostname
-        if parts.scheme != "https" or not host or parts.port not in (None, 443):
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            valid_port = parts.port in (None, 443)
+        except ValueError:
+            hops.append({"error": "unsupported_redirect"})
+            break
+        if parts.scheme != "https" or not host or not valid_port or parts.username or parts.password:
             hops.append({"error": "unsupported_redirect"})
             break
         if host != domain and not host.endswith("." + domain):
@@ -39,15 +44,20 @@ def fetch_redirects(domain, limit=3):
             if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
                 hops.append({"host": host, "error": "non_public_or_unresolved"})
                 break
-            connection = http.client.HTTPSConnection(host, timeout=4, context=ssl.create_default_context())
             path = parts.path or "/"
             if parts.query:
                 path += "?" + parts.query
-            connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0", "Connection": "close"})
-            response = connection.getresponse()
-            location = response.getheader("Location")
-            hops.append({"host": host, "status": response.status})
-            connection.close()
+            # Connect to the checked address, avoiding a second DNS lookup that
+            # could otherwise return a private address after validation.
+            with socket.create_connection((addresses[0], 443), timeout=4) as raw:
+                with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as tls:
+                    connection = http.client.HTTPSConnection(host, timeout=4)
+                    connection.sock = tls
+                    connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0", "Connection": "close"})
+                    response = connection.getresponse()
+                    location = response.getheader("Location")
+                    hops.append({"host": host, "status": response.status})
+                    connection.close()
             if response.status not in (301, 302, 303, 307, 308) or not location:
                 break
             url = urljoin(url, location)

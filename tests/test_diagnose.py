@@ -4,9 +4,24 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import diagnose
+from core.testers import probe as core_probe
 
 
 class DiagnoseTests(unittest.TestCase):
+    @patch("core.testers.probe.probe_mark.create_connection")
+    @patch("core.testers.probe._resolve", return_value=["192.168.1.1"])
+    def test_private_destination_is_not_probed(self, _resolve, connect):
+        result = core_probe.probe_domain("router.example")
+        self.assertEqual(result.code, "non_public_destination")
+        connect.assert_not_called()
+
+    @patch("diagnose.resolve", return_value={"addresses": ["192.168.1.1"], "error": None})
+    @patch("diagnose.socket.create_connection")
+    def test_redirect_probe_rejects_private_addresses(self, connect, _resolve):
+        result = diagnose.fetch_redirects("example.com")
+        self.assertEqual(result[0]["error"], "non_public_or_unresolved")
+        connect.assert_not_called()
+
     @patch("diagnose.time.sleep")
     @patch("diagnose.resolve", return_value={"addresses": [], "error": {"code": socket.EAI_NONAME}})
     @patch("diagnose.probe_domain")
