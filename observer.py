@@ -44,11 +44,13 @@ def name_from_query(packet):
     if packet[ip] >> 4 != 4 or packet[ip+9] != 17: return None
     ihl = (packet[ip] & 15) * 4
     if ihl < 20 or struct.unpack('!H', packet[ip+6:ip+8])[0] & 0x3fff: return None
+    ip_length = struct.unpack('!H', packet[ip+2:ip+4])[0]
+    if ip_length < ihl + 20 or ip + ip_length > len(packet): return None
     udp = ip + ihl
     if len(packet) < udp + 20: return None
     if struct.unpack('!H', packet[udp+2:udp+4])[0] != 53: return None
     udp_length = struct.unpack('!H', packet[udp+4:udp+6])[0]
-    if udp_length < 20 or udp + udp_length > len(packet): return None
+    if udp_length < 20 or udp + udp_length > ip + ip_length: return None
     dns = packet[udp+8:udp+udp_length]
     if dns[2] & 0x80 or dns[4:6] != b'\x00\x01': return None
     p, parts = 12, []

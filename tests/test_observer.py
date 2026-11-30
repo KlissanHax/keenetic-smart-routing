@@ -13,6 +13,7 @@ def packet(domain="example.com"):
     ip = bytearray(20)
     ip[0] = 0x45
     ip[9] = 17
+    ip[2:4] = struct.pack("!H", len(ip) + len(udp))
     return b"\x00" * 12 + b"\x08\x00" + bytes(ip) + udp
 
 
@@ -38,6 +39,11 @@ class ObserverTests(unittest.TestCase):
     def test_fragment_skipped(self):
         bad = bytearray(packet())
         bad[20] = 0x20
+        self.assertIsNone(name_from_query(bad))
+
+    def test_udp_data_beyond_ip_datagram_skipped(self):
+        bad = bytearray(packet())
+        bad[16:18] = struct.pack("!H", 40)
         self.assertIsNone(name_from_query(bad))
 
 
