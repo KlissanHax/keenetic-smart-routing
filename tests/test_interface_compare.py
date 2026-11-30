@@ -1,10 +1,36 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import interface_compare as comparison
 
 
 class InterfaceComparisonTests(unittest.TestCase):
+    @patch.object(comparison.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("interface_compare.http.client.HTTPResponse")
+    @patch("interface_compare.ssl.create_default_context")
+    @patch("interface_compare.socket.socket")
+    def test_socket_is_bound_before_connect(self, socket_factory, context, http_response):
+        raw = socket_factory.return_value.__enter__.return_value
+        tls = MagicMock()
+        context.return_value.wrap_socket.return_value.__enter__.return_value = tls
+        http_response.return_value.status = 200
+        status, _ = comparison.request("eth3", "example.com", "1.1.1.1")
+        self.assertEqual(status, 200)
+        raw.setsockopt.assert_called_once_with(comparison.socket.SOL_SOCKET, 25, b"eth3\0")
+        raw.connect.assert_called_once_with(("1.1.1.1", 443))
+        calls = raw.method_calls
+        self.assertLess(next(i for i, c in enumerate(calls) if c[0] == "setsockopt"),
+                        next(i for i, c in enumerate(calls) if c[0] == "connect"))
+
+    @patch.object(comparison.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("interface_compare.socket.socket")
+    def test_binding_failure_never_falls_back_to_unbound_connection(self, socket_factory):
+        raw = socket_factory.return_value.__enter__.return_value
+        raw.setsockopt.side_effect = PermissionError("not allowed")
+        with self.assertRaises(PermissionError):
+            comparison.request("eth3", "example.com", "1.1.1.1")
+        raw.connect.assert_not_called()
+
     def test_redirect_extracts_only_hostname(self):
         self.assertEqual(comparison.redirect_host("last.fm", "https://www.last.fm/music?private=value"), "www.last.fm")
         self.assertEqual(comparison.redirect_host("last.fm", "/music?private=value"), "last.fm")
