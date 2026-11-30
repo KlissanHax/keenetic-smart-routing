@@ -345,6 +345,14 @@ def _http_request(domain: str) -> bytes:
     ).encode("utf-8", errors="ignore")
 
 
+def _response_status(data: bytes) -> str:
+    """Return a complete, bounded HTTP status line if one was received."""
+    if not data.startswith(b"HTTP/") or b"\r\n" not in data:
+        return ""
+    line = data.split(b"\r\n", 1)[0][:100]
+    return line.decode("ascii", errors="ignore")
+
+
 def _looks_like_isp_page(body: bytes) -> str:
     """Найти маркер провайдерской заглушки в теле ответа.
 
@@ -497,11 +505,15 @@ def probe_domain(
 
         body = b"".join(chunks)
         elapsed_body = max(time.monotonic() - body_start, 0.001)
+        status_line = _response_status(body)
 
         if read_error is not None:
             label, detail, _ = classify_read_error(read_error, bytes_read)
             code, extra = _classify_cutoff(bytes_read, label)
-            return _done(code, (extra or detail), resolved_ips=ips,
+            description = extra or detail
+            if status_line:
+                description = "%s; %s" % (description, status_line)
+            return _done(code, description, resolved_ips=ips,
                          connected_ip=connected_ip, bytes_read=bytes_read)
 
         if not body:
@@ -510,11 +522,11 @@ def probe_domain(
 
         marker = _looks_like_isp_page(body)
         if marker:
-            return _done("isp_page", "маркер заглушки: %s" % marker,
+            return _done("isp_page", "маркер заглушки: %s; %s" % (marker, status_line),
                          resolved_ips=ips, connected_ip=connected_ip,
                          bytes_read=bytes_read)
 
-        if not body.startswith(b"HTTP/"):
+        if not status_line:
             return _done("http_cutoff", "ответ не похож на HTTP (%d B)" % bytes_read,
                          resolved_ips=ips, connected_ip=connected_ip,
                          bytes_read=bytes_read)
@@ -524,12 +536,11 @@ def probe_domain(
         kbps = (bytes_read / 1024.0) / elapsed_body
         if bytes_read >= PROBE_THROTTLE_MIN_BYTES and kbps < THROTTLE_MIN_KBPS:
             return _done("throttled",
-                         "%.1f КБ/с на %d B (порог %.0f КБ/с)"
-                         % (kbps, bytes_read, THROTTLE_MIN_KBPS),
+                         "%.1f КБ/с на %d B (порог %.0f КБ/с); %s"
+                         % (kbps, bytes_read, THROTTLE_MIN_KBPS, status_line),
                          resolved_ips=ips, connected_ip=connected_ip,
                          bytes_read=bytes_read)
 
-        status_line = body.split(b"\r\n", 1)[0].decode("ascii", errors="ignore")
         detail = status_line[:60]
         if tls_version:
             detail = "%s, %s" % (tls_version, detail)

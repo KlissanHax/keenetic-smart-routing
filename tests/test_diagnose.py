@@ -1,13 +1,38 @@
 import socket
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import diagnose
 from core.testers import probe as core_probe
 
 
 class DiagnoseTests(unittest.TestCase):
+    def test_partial_status_line_not_treated_as_complete(self):
+        self.assertEqual(core_probe._response_status(b"HTTP/1.1 403 Forbidden"), "")
+        self.assertEqual(core_probe._response_status(b"HTTP/1.1 403 Forbidden\r\nX: y\r\n"), "HTTP/1.1 403 Forbidden")
+
+    @patch("core.testers.probe._resolve", return_value=["1.1.1.1"])
+    @patch("core.testers.probe.probe_mark.create_connection")
+    @patch("core.testers.probe._ssl_context")
+    def test_probe_preserves_403_if_body_times_out(self, context, connect, _resolve):
+        tls = Mock()
+        tls.version.return_value = "TLSv1.3"
+        tls.recv.side_effect = [b"HTTP/1.1 403 Forbidden\r\nContent-Length: 50\r\n\r\n", socket.timeout()]
+        context.return_value.wrap_socket.return_value = tls
+        result = core_probe.probe_domain("example.com")
+        self.assertIn("HTTP/1.1 403", result.detail)
+        self.assertNotEqual(result.code, "ok")
+
+    @patch("diagnose.fetch_redirects", return_value=[])
+    @patch("diagnose.time.sleep")
+    @patch("diagnose.resolve", return_value={"addresses": ["1.1.1.1"], "error": None})
+    @patch("diagnose.probe_domain")
+    def test_http_status_is_preserved_even_if_body_read_times_out(self, probe, _resolve, _sleep, _redirects):
+        probe.return_value = SimpleNamespace(code="http_timeout", detail="read timeout; HTTP/1.1 403 Forbidden", connected_ip="1.1.1.1", ok=False)
+        result = diagnose.diagnose("example.com")
+        self.assertEqual(result["attempts"][0]["http_status"], 403)
+
     @patch("diagnose.time.sleep")
     @patch("diagnose.resolve", return_value={"addresses": ["1.1.1.1"], "error": None})
     @patch("diagnose.probe_domain")

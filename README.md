@@ -29,7 +29,7 @@ python3 diagnose.py example.com last.fm
 ## Происхождение кода
 
 Каталог `core/` содержит отдельные модули из [avatarDD/zapret-gui](https://github.com/avatarDD/zapret-gui), версия `b73165a`, используемые по лицензии MIT. Текст лицензии находится в `core/UPSTREAM-LICENSE`.
-В `core/testers/probe.py` добавлена проверка непубличных адресов перед подключением.
+В `core/testers/probe.py` добавлены проверка непубличных адресов перед подключением и сохранение уже полученного HTTP-статуса при ошибке чтения ответа.
 
 ## Локальный отчёт
 
