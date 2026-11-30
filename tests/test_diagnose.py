@@ -24,6 +24,18 @@ class DiagnoseTests(unittest.TestCase):
         self.assertIn("HTTP/1.1 403", result.detail)
         self.assertNotEqual(result.code, "ok")
 
+    @patch("core.testers.probe.time.monotonic", side_effect=[0, 0, 9, 9, 9])
+    @patch("core.testers.probe._resolve", return_value=["1.1.1.1"])
+    @patch("core.testers.probe.probe_mark.create_connection")
+    @patch("core.testers.probe._ssl_context")
+    def test_overall_body_deadline_stops_stalled_worker(self, context, connect, _resolve, _clock):
+        tls = Mock()
+        tls.version.return_value = "TLSv1.3"
+        context.return_value.wrap_socket.return_value = tls
+        result = core_probe.probe_domain("example.com", timeout=4)
+        self.assertNotEqual(result.code, "ok")
+        tls.recv.assert_not_called()
+
     @patch("diagnose.fetch_redirects", return_value=[])
     @patch("diagnose.time.sleep")
     @patch("diagnose.resolve", return_value={"addresses": ["1.1.1.1"], "error": None})

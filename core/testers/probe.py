@@ -493,8 +493,13 @@ def probe_domain(
 
         chunks: list[bytes] = []
         read_error: Exception | None = None
+        body_deadline = body_start + timeout * 2
         try:
             while bytes_read < max_body:
+                remaining = body_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise socket.timeout("overall response deadline exceeded")
+                tls.settimeout(min(timeout, remaining))
                 chunk = tls.recv(8192)
                 if not chunk:
                     break
