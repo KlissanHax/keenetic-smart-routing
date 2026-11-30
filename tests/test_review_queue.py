@@ -21,6 +21,23 @@ class ReviewQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_queue.make_queue(summary, 0)
 
+    def test_saved_comparison_never_creates_or_approves_candidate(self):
+        summary = {"domains": [{"domain": "example.com", "last": "time", "counts": {"tcp_error": 2}}],
+                   "invalid_results": 0}
+        queue = review_queue.make_queue(summary)
+        comparison = {"domain": "example.com", "observations": [], "automatic_route_change": False,
+                      "review_hint": "repeated_difference_review_manually", "egress_distinct": True}
+        result = review_queue.attach_comparison(queue, comparison)
+        self.assertEqual(result["candidates"][0]["decision"], "manual_review_only")
+        self.assertEqual(result["candidates"][0]["comparison"]["source"], "saved_file_not_independently_verified")
+        comparison["domain"] = "other.example"
+        with self.assertRaises(ValueError):
+            review_queue.attach_comparison(queue, comparison)
+
+    def test_comparison_without_safety_metadata_rejected(self):
+        with self.assertRaises(ValueError):
+            review_queue.attach_comparison({"candidates": []}, {"domain": "example.com"})
+
 
 if __name__ == "__main__":
     unittest.main()

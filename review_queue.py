@@ -28,14 +28,36 @@ def make_queue(summary, minimum=2):
             "note": "Observations are not proof of blocking; no comparisons or route changes were made."}
 
 
+def attach_comparison(queue, comparison):
+    """Attach one saved comparison to an existing candidate; never add a route."""
+    if not isinstance(comparison, dict) or not isinstance(comparison.get("domain"), str):
+        raise ValueError("comparison must be an interface-comparison object")
+    if comparison.get("automatic_route_change") is not False or not isinstance(comparison.get("observations"), list):
+        raise ValueError("comparison is missing expected safety metadata")
+    for item in queue["candidates"]:
+        if item["domain"] == comparison["domain"]:
+            item["comparison"] = {"source": "saved_file_not_independently_verified",
+                                  "review_hint": comparison.get("review_hint"),
+                                  "egress_distinct": comparison.get("egress_distinct"),
+                                  "observations": comparison["observations"]}
+            queue["note"] = "Comparison came from a local file; no route changes were made."
+            return queue
+    raise ValueError("comparison domain is not present in the review queue")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--minimum", type=int, default=2, help="minimum separate recorded results (default: 2)")
+    parser.add_argument("--comparison", type=Path, help="attach one previously saved interface comparison")
     args = parser.parse_args()
     try:
         with args.log.open(encoding="utf-8", errors="replace") as source:
-            print(json.dumps(make_queue(summarize(source), args.minimum), ensure_ascii=False, indent=2))
+            queue = make_queue(summarize(source), args.minimum)
+        if args.comparison:
+            comparison = json.loads(args.comparison.read_text(encoding="utf-8-sig"))
+            queue = attach_comparison(queue, comparison)
+        print(json.dumps(queue, ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
