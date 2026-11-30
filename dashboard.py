@@ -1,8 +1,11 @@
 """Read-only local preview of a saved queue, with no scanner controls."""
 import argparse
+import base64
+import binascii
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import secrets
 
 from static_report import render
 
@@ -29,6 +32,7 @@ class Dashboard(HTTPServer):
     def __init__(self, queue_path, port=0, log_path=None):
         self.queue_path = Path(queue_path)
         self.log_path = Path(log_path) if log_path is not None else None
+        self.password = secrets.token_urlsafe(24)
         super().__init__(("127.0.0.1", port), Handler)
 
 
@@ -41,6 +45,8 @@ class Handler(BaseHTTPRequestHandler):
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        if status == 401:
+            self.send_header("WWW-Authenticate", 'Basic realm="Scanner", charset="UTF-8"')
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -57,9 +63,22 @@ class Handler(BaseHTTPRequestHandler):
         hosts = self.headers.get_all("Host", [])
         return hosts == ["127.0.0.1:" + str(self.server.server_port)]
 
+    def authenticated(self):
+        values = self.headers.get_all("Authorization", [])
+        if len(values) != 1 or not values[0].startswith("Basic "):
+            return False
+        try:
+            supplied = base64.b64decode(values[0][6:].encode("ascii"), validate=True)
+        except (ValueError, UnicodeError, binascii.Error):
+            return False
+        expected = ("viewer:" + self.server.password).encode("ascii")
+        return secrets.compare_digest(supplied, expected)
+
     def do_GET(self):
         if not self.valid_host():
             return self.reply(400, "Invalid host")
+        if not self.authenticated():
+            return self.reply(401, "Authentication required")
         if self.path != "/":
             return self.reply(404, "Not found")
         try:
@@ -94,7 +113,9 @@ def main():
         parser.error("invalid port")
     server = Dashboard(args.queue, args.port, args.log)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
-    print("No authentication: only use on a trusted computer. Stop with Ctrl+C.", flush=True)
+    print("Login: viewer", flush=True)
+    print("Session password: " + server.password, flush=True)
+    print("Only use on a trusted computer. Stop with Ctrl+C.", flush=True)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

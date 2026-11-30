@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 from pathlib import Path
@@ -32,7 +33,11 @@ class DashboardTests(unittest.TestCase):
     def request(self, method="GET", path="/", headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
         try:
-            connection.request(method, path, headers=headers or {})
+            headers = dict(headers or {})
+            if "Authorization" not in headers:
+                token = base64.b64encode(("viewer:" + self.server.password).encode("ascii")).decode("ascii")
+                headers["Authorization"] = "Basic " + token
+            connection.request(method, path, headers=headers)
             response = connection.getresponse()
             return response.status, response.getheaders(), response.read().decode("utf-8")
         finally:
@@ -55,6 +60,14 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"Host": "example.com"})[0], 400)
         self.assertEqual(self.request(path="/../../queue.json")[0], 404)
         self.assertEqual(self.request(method="POST")[0], 405)
+
+    def test_authentication_is_required_and_no_private_data_leaks(self):
+        for auth in ("", "Basic not-base64!", "Basic dmlld2VyOndyb25n"):
+            with self.subTest(auth=auth):
+                code, headers, page = self.request(headers={"Authorization": auth})
+                self.assertEqual(code, 401)
+                self.assertIn("WWW-Authenticate", dict(headers))
+                self.assertNotIn("first.example", page)
 
     def test_missing_queue_does_not_expose_path(self):
         self.queue.unlink()
