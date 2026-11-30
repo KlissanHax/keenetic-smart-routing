@@ -53,7 +53,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None):
+def render(queue, live=False, recent_events=None, process_status=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -70,8 +70,11 @@ def render(queue, live=False, recent_events=None):
                  candidate.get("last_observed", "")]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
-    source_description = ("Очередь перечитывается при обновлении страницы. Состояние процесса сканера не определяется."
-                          if live else "Это локальный снимок, а не текущее состояние сканера.")
+    if live:
+        state = process_status or "Состояние процесса сканера не определяется."
+        source_description = "Очередь перечитывается при обновлении страницы. " + text(state)
+    else:
+        source_description = "Это локальный снимок, а не текущее состояние сканера."
     events_section = ""
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):

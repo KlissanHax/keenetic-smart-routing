@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from dashboard import Dashboard, read_recent_events
 
@@ -88,6 +89,14 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("Журнал недоступен", page)
         self.assertNotIn(str(self.log), page)
+
+    def test_optional_status_is_visible_and_escaped(self):
+        self.server.observer_pid = 123
+        with patch("dashboard.inspect_observer", return_value="Найден <observer>"):
+            code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("Найден &lt;observer&gt;", page)
+        self.assertNotIn("Найден <observer>", page)
 
 
 if __name__ == "__main__":
