@@ -11,6 +11,7 @@ import json
 import re
 import socket
 import ssl
+from urllib.parse import urljoin, urlsplit
 
 
 def public_ipv4(host):
@@ -19,6 +20,19 @@ def public_ipv4(host):
     if not addresses or any(not ipaddress.ip_address(a).is_global for a in addresses):
         raise ValueError("unresolved or non-public destination")
     return addresses[0]
+
+
+def redirect_host(host, location):
+    if not location or len(location) > 2048:
+        return None
+    try:
+        parts = urlsplit(urljoin("https://" + host + "/", location))
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+            return None
+        name = parts.hostname.lower()
+        return name if re.fullmatch(r"[a-z0-9.-]{1,253}", name) else None
+    except ValueError:
+        return None
 
 
 def request(interface, host, address, read_body=False):
@@ -34,7 +48,9 @@ def request(interface, host, address, read_body=False):
             tls.sendall(request_bytes)
             response = http.client.HTTPResponse(tls)
             response.begin()
-            body = response.read(100).decode("ascii").strip() if read_body else None
+            body = response.read(100).decode("ascii").strip() if read_body else (
+                redirect_host(host, response.getheader("Location"))
+                if response.status in (301, 302, 303, 307, 308) else None)
             return response.status, body
 
 
@@ -55,6 +71,8 @@ def review_hint(observations, egress_distinct):
     second = observations[1].get("attempts", [])
     if len(first) < 2 or len(second) < 2:
         return "insufficient_evidence"
+    if any(a.get("redirect_host") for a in first + second):
+        return "redirect_requires_separate_check"
     if (all(a.get("http_status") in (403, 451) for a in first)
             and all(isinstance(a.get("http_status"), int) and 200 <= a["http_status"] < 300 for a in second)):
         return "repeated_difference_review_manually"
@@ -84,8 +102,11 @@ def measure(domain, first, second, repeats=2):
             attempts = []
             for _ in range(repeats):
                 try:
-                    status, _ = request(interface, domain, target_ip)
-                    attempts.append({"http_status": status})
+                    status, target = request(interface, domain, target_ip)
+                    attempt = {"http_status": status}
+                    if target:
+                        attempt["redirect_host"] = target
+                    attempts.append(attempt)
                 except (OSError, ValueError, http.client.HTTPException) as exc:
                     attempts.append({"error": type(exc).__name__})
             observation["attempts"] = attempts

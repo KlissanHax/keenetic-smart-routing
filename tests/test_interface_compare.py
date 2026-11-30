@@ -5,6 +5,12 @@ import interface_compare as comparison
 
 
 class InterfaceComparisonTests(unittest.TestCase):
+    def test_redirect_extracts_only_hostname(self):
+        self.assertEqual(comparison.redirect_host("last.fm", "https://www.last.fm/music?private=value"), "www.last.fm")
+        self.assertEqual(comparison.redirect_host("last.fm", "/music?private=value"), "last.fm")
+        self.assertIsNone(comparison.redirect_host("last.fm", "https://user:password@example.com/"))
+        self.assertIsNone(comparison.redirect_host("last.fm", "javascript:alert(1)"))
+
     @patch("interface_compare.socket.if_nametoindex", return_value=1)
     @patch("interface_compare.public_ipv4", return_value="1.1.1.1")
     @patch("interface_compare.request", return_value=(403, None))
@@ -48,6 +54,12 @@ class InterfaceComparisonTests(unittest.TestCase):
         self.assertEqual(comparison.review_hint(observations, False), "insufficient_evidence")
         observations[0]["attempts"].pop()
         self.assertEqual(comparison.review_hint(observations, True), "insufficient_evidence")
+
+    def test_redirect_needs_separate_check(self):
+        attempt = {"http_status": 301, "redirect_host": "www.last.fm"}
+        observations = [{"egress_stable": True, "attempts": [attempt, attempt]},
+                        {"egress_stable": True, "attempts": [attempt, attempt]}]
+        self.assertEqual(comparison.review_hint(observations, True), "redirect_requires_separate_check")
 
 
 if __name__ == "__main__":
