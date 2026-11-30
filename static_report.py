@@ -53,7 +53,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search=""):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -62,6 +62,9 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     candidates = [c for c in candidates if not excluded_from_vpn(c.get("domain"))]
     if not isinstance(search, str) or len(search) > 100 or any(ord(ch) < 32 or ord(ch) == 127 for ch in search):
         raise ValueError("invalid search")
+    if (not isinstance(refresh_seconds, int) or isinstance(refresh_seconds, bool)
+            or (refresh_seconds != 0 and not 30 <= refresh_seconds <= 300) or (refresh_seconds and not live)):
+        raise ValueError("invalid refresh interval")
     total_candidates = len(candidates)
     if search:
         candidates = [c for c in candidates if search.casefold() in str(c.get("domain", "")).casefold()]
@@ -88,6 +91,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                    '<button type="submit">Найти</button></form>') if live else ""
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
                     if queue.get("partial_history") is True else "")
+    refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
+    refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
@@ -103,6 +108,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     return """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'">
+""" + refresh_meta + """
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Сканер — ручная проверка</title>
 <style>body{font:16px system-ui,sans-serif;background:#101820;color:#edf2f6;margin:2rem;line-height:1.5}
@@ -111,6 +117,7 @@ th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #
 th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#192530;padding:1rem} input,button{font:inherit;padding:.35rem}</style></head>
 <body><main><h1>Случаи для ручной проверки</h1>
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
+""" + refresh_note + """
 """ + search_form + """
 <p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
 """ + partial_note + """

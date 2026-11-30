@@ -33,13 +33,17 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.log_path = Path(log_path) if log_path is not None else None
         if observer_pid is not None and (not isinstance(observer_pid, int) or isinstance(observer_pid, bool) or not 1 <= observer_pid <= 4194304):
             raise ValueError("invalid observer PID")
         self.observer_pid = observer_pid
+        if (not isinstance(refresh_seconds, int) or isinstance(refresh_seconds, bool)
+                or (refresh_seconds != 0 and not 30 <= refresh_seconds <= 300)):
+            raise ValueError("invalid refresh interval")
+        self.refresh_seconds = refresh_seconds
         self.password = secrets.token_urlsafe(24)
         super().__init__(("127.0.0.1", port), Handler)
 
@@ -149,7 +153,8 @@ class Handler(BaseHTTPRequestHandler):
                 state = inspect_observer(self.server.observer_pid, expected_identity=identity)
             if lifecycle is not None:
                 state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + ". " + lifecycle_freshness(lifecycle)
-            page = render(queue, live=True, recent_events=events, process_status=state, search=search)
+            page = render(queue, live=True, recent_events=events, process_status=state, search=search,
+                          refresh_seconds=self.server.refresh_seconds)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
         self.reply(200, page)
@@ -165,12 +170,15 @@ def main():
     parser.add_argument("--log", type=Path, help="optional local observer log (contains private domains)")
     parser.add_argument("--from-log", action="store_true", help="treat queue input as observer log and derive a fresh review queue")
     parser.add_argument("--pid", type=int, help="optional local observer PID; process presence is not proof of activity")
+    parser.add_argument("--refresh", type=int, default=0, help="optional browser refresh in seconds (30 to 300)")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
     if args.pid is not None and not 1 <= args.pid <= 4194304:
         parser.error("invalid observer PID")
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log)
+    if args.refresh != 0 and not 30 <= args.refresh <= 300:
+        parser.error("refresh must be 0 or between 30 and 300 seconds")
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
     print("Session password: " + server.password, flush=True)

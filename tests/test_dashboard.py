@@ -54,8 +54,18 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("тест <script>", page)
         self.assertIn("Журнал может включать и .ru", page)
         self.assertEqual(dict(headers).get("Cache-Control"), "no-store")
+        self.assertNotIn('http-equiv="refresh"', page)
         self.write_queue(["second.example"])
         self.assertIn("second.example", self.request()[2])
+
+    def test_optional_refresh_is_bounded(self):
+        self.server.refresh_seconds = 30
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('http-equiv="refresh" content="30"', page)
+        self.assertIn("Наблюдатель не запускается из панели", page)
+        with self.assertRaises(ValueError):
+            Dashboard(self.queue, refresh_seconds=1)
 
     def test_other_hosts_paths_and_post_are_rejected(self):
         self.assertEqual(self.request(headers={"Host": "example.com"})[0], 400)
