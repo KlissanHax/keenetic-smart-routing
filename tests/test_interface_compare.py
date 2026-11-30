@@ -72,6 +72,7 @@ class InterfaceComparisonTests(unittest.TestCase):
     def test_inconsistent_attempts_remain_visible(self, _egress, _request, _resolve, _index):
         result = comparison.measure("example.com", "eth3", "nwg0")
         self.assertEqual(result["observations"][0]["attempts"], [{"http_status": 403}, {"error": "OSError"}])
+        self.assertEqual(result["review_hint"], "inconsistent_or_incomplete")
 
     def test_review_hint_requires_repeated_denial_and_success(self):
         observations = [{"egress_stable": True, "attempts": [{"http_status": 403}, {"http_status": 403}]},

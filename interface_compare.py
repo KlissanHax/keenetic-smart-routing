@@ -71,6 +71,10 @@ def review_hint(observations, egress_distinct):
     second = observations[1].get("attempts", [])
     if len(first) < 2 or len(second) < 2:
         return "insufficient_evidence"
+    for attempts in (first, second):
+        statuses = [a.get("http_status") for a in attempts]
+        if any(not isinstance(status, int) for status in statuses) or len(set(statuses)) != 1:
+            return "inconsistent_or_incomplete"
     if any(a.get("redirect_host") for a in first + second):
         return "redirect_requires_separate_check"
     if (all(a.get("http_status") in (403, 451) for a in first)
