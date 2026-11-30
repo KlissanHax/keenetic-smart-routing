@@ -30,6 +30,27 @@ def text(value):
     return escape(str(value), quote=True)
 
 
+def comparison_text(comparison):
+    if not isinstance(comparison, dict):
+        return "Не выполнялось"
+    hint = comparison.get("review_hint", "не выполнялось")
+    lines = [HINT_LABELS.get(str(hint), str(hint))]
+    observations = comparison.get("observations", [])
+    if not isinstance(observations, list):
+        return lines[0]
+    for item in observations[:2]:
+        if not isinstance(item, dict):
+            continue
+        attempts = item.get("attempts", [])
+        if not isinstance(attempts, list):
+            continue
+        values = [str(a.get("http_status", a.get("error", "нет результата")))
+                  for a in attempts[:3] if isinstance(a, dict)]
+        if values:
+            lines.append(str(item.get("interface", "интерфейс")) + ": " + ", ".join(values))
+    return "; ".join(lines)
+
+
 def render(queue):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
@@ -41,11 +62,8 @@ def render(queue):
         counts = candidate.get("all_results", {})
         signals = "; ".join(SIGNAL_LABELS.get(str(k), str(k)) + ": " + str(v)
                             for k, v in sorted(counts.items())) if isinstance(counts, dict) else "Нет данных"
-        comparison = candidate.get("comparison") or {}
-        if not isinstance(comparison, dict):
-            comparison = {}
-        hint = comparison.get("review_hint", "не выполнялось")
-        cells = [candidate.get("domain", ""), signals, HINT_LABELS.get(str(hint), str(hint)),
+        comparison = candidate.get("comparison")
+        cells = [candidate.get("domain", ""), signals, comparison_text(comparison),
                  candidate.get("last_observed", "")]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'

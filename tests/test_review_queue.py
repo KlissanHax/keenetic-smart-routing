@@ -1,9 +1,34 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 import review_queue
 
 
 class ReviewQueueTests(unittest.TestCase):
+    def test_cli_attaches_multiple_comparison_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "observer.log"
+            domains = ("one.example", "two.example")
+            with log.open("w", encoding="utf-8") as f:
+                for domain in domains:
+                    f.write("2026-11-30 12:00:00 result " + domain + " tcp_timeout\n")
+            paths = []
+            for index, domain in enumerate(domains):
+                path = root / (str(index) + ".json")
+                path.write_text(json.dumps({"domain": domain, "observations": [], "automatic_route_change": False}), encoding="utf-8")
+                paths.append(path)
+            result = subprocess.run([sys.executable, "review_queue.py", str(log), "--minimum", "1",
+                                     "--comparison", str(paths[0]), "--comparison", str(paths[1])],
+                                    check=True, capture_output=True, text=True, encoding="utf-8")
+            queue = json.loads(result.stdout)
+            self.assertEqual(len(queue["candidates"]), 2)
+            self.assertTrue(all("comparison" in entry for entry in queue["candidates"]))
+
     def test_ru_domains_are_excluded_from_vpn_queue(self):
         summary = {"domains": [{"domain": n, "last": "time", "counts": {"tcp_error": 2}}
                                for n in ("example.ru", "API.EXAMPLE.RU.", "example.ru.com", "example.com")],
@@ -44,6 +69,19 @@ class ReviewQueueTests(unittest.TestCase):
     def test_comparison_without_safety_metadata_rejected(self):
         with self.assertRaises(ValueError):
             review_queue.attach_comparison({"candidates": []}, {"domain": "example.com"})
+
+    def test_old_ru_queue_cannot_receive_comparison(self):
+        queue = {"candidates": [{"domain": "example.ru"}]}
+        comparison = {"domain": "example.ru", "observations": [], "automatic_route_change": False}
+        with self.assertRaises(ValueError):
+            review_queue.attach_comparison(queue, comparison)
+
+    def test_duplicate_comparison_is_not_silently_overwritten(self):
+        queue = {"candidates": [{"domain": "example.com"}]}
+        comparison = {"domain": "example.com", "observations": [], "automatic_route_change": False}
+        review_queue.attach_comparison(queue, comparison)
+        with self.assertRaises(ValueError):
+            review_queue.attach_comparison(queue, comparison)
 
 
 if __name__ == "__main__":

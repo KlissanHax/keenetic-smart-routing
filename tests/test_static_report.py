@@ -24,6 +24,16 @@ class StaticReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             static_report.render({"candidates": "invalid"})
 
+    def test_interface_observations_are_visible_and_escaped(self):
+        queue = {"candidates": [{"domain": "example.com", "comparison": {
+            "review_hint": "repeated_difference_review_manually",
+            "observations": [{"interface": "<wan>", "attempts": [{"http_status": 403}, {"http_status": 403}]},
+                             {"interface": "vpn", "attempts": [{"http_status": 200}]}]}}]}
+        page = static_report.render(queue)
+        self.assertIn("&lt;wan&gt;: 403, 403", page)
+        self.assertIn("vpn: 200", page)
+        self.assertNotIn("<wan>", page)
+
     def test_cli_does_not_overwrite_report(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
