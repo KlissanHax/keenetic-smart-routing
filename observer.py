@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import queue
@@ -72,17 +73,48 @@ def name_from_query(packet):
     if not all(c.isalnum() or c in '-.' for c in name): return None
     return name
 
-def main():
+
+def validate_drop_ids(uid, gid):
+    for value in (uid, gid):
+        if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 2147483647:
+            raise ValueError('UID and GID must be non-root positive integers')
+
+
+def verify_drop_ids(uid, gid):
+    if not hasattr(os, 'getresuid') or not hasattr(os, 'getresgid'):
+        raise RuntimeError('saved user and group IDs cannot be verified')
+    if os.getresuid() != (uid, uid, uid) or os.getresgid() != (gid, gid, gid) or os.getgroups():
+        raise RuntimeError('user or supplementary group privileges were not dropped')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Experimental bounded DNS observer.')
+    parser.add_argument('--uid', type=int, default=None, help='pre-provisioned non-root UID')
+    parser.add_argument('--gid', type=int, default=None, help='pre-provisioned non-root GID')
+    args = parser.parse_args(argv)
+    if (args.uid is None) != (args.gid is None):
+        parser.error('specify both --uid and --gid, or neither')
+    uid = args.uid if args.uid is not None else 65534
+    gid = args.gid if args.gid is not None else 65534
+    try:
+        validate_drop_ids(uid, gid)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if not hasattr(os, 'getresuid') or not hasattr(os, 'getresgid'):
+        raise RuntimeError('saved user and group IDs cannot be verified')
     seen = {}
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
     os.setgroups([])
-    os.setgid(65534)
-    os.setuid(65534)
+    os.setgid(gid)
+    os.setuid(uid)
+    verify_drop_ids(uid, gid)
     with open('/proc/self/status') as f:
         status = f.read()
     if 'CapEff:\t0000000000000000' not in status:
         raise RuntimeError('effective capabilities were not dropped')
     print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
+    if args.uid is None:
+        print('WARNING: default nobody UID/GID may be shared with other services', flush=True)
     identity = read_identity(os.getpid())
     lifecycle = json.dumps({'pid': os.getpid(), 'identity': identity}, separators=(',', ':'))
     log_event('started', '-', lifecycle)

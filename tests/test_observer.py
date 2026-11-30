@@ -2,8 +2,11 @@ import struct
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from unittest.mock import patch
 
-from observer import name_from_query
+from observer import main, name_from_query, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -18,6 +21,31 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_drop_ids_must_be_non_root_integers(self):
+        validate_drop_ids(1234, 2345)
+        for uid, gid in ((0, 1), (1, 0), (-1, 2), (1, True), (2147483648, 1)):
+            with self.subTest(uid=uid, gid=gid), self.assertRaises(ValueError):
+                validate_drop_ids(uid, gid)
+
+    def test_invalid_drop_ids_fail_before_opening_raw_socket(self):
+        with patch("observer.socket.socket") as socket_factory, redirect_stderr(StringIO()):
+            for args in (["--uid", "0", "--gid", "1"], ["--uid", "1234"]):
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    main(args)
+            socket_factory.assert_not_called()
+
+    def test_saved_root_id_and_supplementary_groups_are_rejected(self):
+        with patch("observer.os.getresuid", return_value=(123, 123, 0), create=True), \
+             patch("observer.os.getresgid", return_value=(456, 456, 456), create=True), \
+             patch("observer.os.getgroups", return_value=[], create=True):
+            with self.assertRaises(RuntimeError):
+                verify_drop_ids(123, 456)
+        with patch("observer.os.getresuid", return_value=(123, 123, 123), create=True), \
+             patch("observer.os.getresgid", return_value=(456, 456, 456), create=True), \
+             patch("observer.os.getgroups", return_value=[0], create=True):
+            with self.assertRaises(RuntimeError):
+                verify_drop_ids(123, 456)
+
     def test_probe_dependencies_are_loaded_before_privilege_drop(self):
         code = ("import observer,sys; "
                 "assert 'core.testers.isp_detector' in sys.modules; "
