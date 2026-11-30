@@ -161,6 +161,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", page)
         self.assertNotIn("<script>", page)
 
+    def test_empty_query_does_not_depend_on_parser_version(self):
+        with patch("dashboard.parse_qsl", side_effect=AssertionError("should not parse empty query")):
+            code, _, page = self.request(path="/")
+        self.assertEqual(code, 200)
+        self.assertIn("first.example", page)
+
 
 if __name__ == "__main__":
     unittest.main()

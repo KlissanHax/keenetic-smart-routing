@@ -96,7 +96,8 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
         try:
-            params = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            params = (parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+                      if parsed.query else [])
             if params and params[0][0] != "q":
                 raise ValueError("invalid parameter")
             search = params[0][1] if params else ""
