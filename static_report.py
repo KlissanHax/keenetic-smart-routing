@@ -3,6 +3,7 @@ import argparse
 from html import escape
 import json
 from pathlib import Path
+from domain_policy import excluded_from_vpn
 from private_file import write_private_new
 
 SIGNAL_LABELS = {
@@ -52,12 +53,13 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue):
+def render(queue, live=False):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
     if len(candidates) > 5000 or any(not isinstance(c, dict) for c in candidates):
         raise ValueError("invalid or oversized queue")
+    candidates = [c for c in candidates if not excluded_from_vpn(c.get("domain"))]
     rows = []
     for candidate in candidates:
         counts = candidate.get("all_results", {})
@@ -68,6 +70,8 @@ def render(queue):
                  candidate.get("last_observed", "")]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
+    source_description = ("Очередь перечитывается при обновлении страницы. Состояние процесса сканера не определяется."
+                          if live else "Это локальный снимок, а не текущее состояние сканера.")
     return """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -78,7 +82,7 @@ main{max-width:1100px;margin:auto}h1{font-size:1.8rem}p{color:#c6d2dc}table{widt
 th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #354452;overflow-wrap:anywhere}
 th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7}</style></head>
 <body><main><h1>Случаи для ручной проверки</h1>
-<p>Это локальный снимок, а не текущее состояние сканера. Ошибки не доказывают блокировку; маршруты не менялись.</p>
+<p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 <p>Доменов в списке: <strong>""" + str(len(candidates)) + """</strong>. Отчёт содержит историю доменов — храните его приватно.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>

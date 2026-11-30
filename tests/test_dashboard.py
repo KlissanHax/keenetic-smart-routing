@@ -1,0 +1,62 @@
+import http.client
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+from dashboard import Dashboard
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.queue = Path(self.temp.name) / "queue.json"
+        self.write_queue(["first.example", "service.ru"])
+        self.server = Dashboard(self.queue)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.temp.cleanup()
+
+    def write_queue(self, domains):
+        data = {"candidates": [{"domain": name, "all_results": {"tcp_error": 2}} for name in domains]}
+        self.queue.write_text(json.dumps(data), encoding="utf-8")
+
+    def request(self, method="GET", path="/", headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+        try:
+            connection.request(method, path, headers=headers or {})
+            response = connection.getresponse()
+            return response.status, response.getheaders(), response.read().decode("utf-8")
+        finally:
+            connection.close()
+
+    def test_queue_is_read_only_and_refreshed(self):
+        code, headers, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("first.example", page)
+        self.assertNotIn("service.ru", page)
+        self.assertIn("Состояние процесса сканера не определяется", page)
+        self.assertEqual(dict(headers).get("Cache-Control"), "no-store")
+        self.write_queue(["second.example"])
+        self.assertIn("second.example", self.request()[2])
+
+    def test_other_hosts_paths_and_post_are_rejected(self):
+        self.assertEqual(self.request(headers={"Host": "example.com"})[0], 400)
+        self.assertEqual(self.request(path="/../../queue.json")[0], 404)
+        self.assertEqual(self.request(method="POST")[0], 405)
+
+    def test_missing_queue_does_not_expose_path(self):
+        self.queue.unlink()
+        code, _, page = self.request()
+        self.assertEqual(code, 503)
+        self.assertNotIn(str(self.queue), page)
+
+
+if __name__ == "__main__":
+    unittest.main()
