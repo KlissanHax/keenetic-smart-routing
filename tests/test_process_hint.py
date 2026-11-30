@@ -2,7 +2,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from process_hint import inspect_observer
+from process_hint import inspect_observer, latest_lifecycle
+from process_identity import read_identity
 
 
 class ProcessHintTests(unittest.TestCase):
@@ -33,6 +34,30 @@ class ProcessHintTests(unittest.TestCase):
         for value in (-1, 0, "../1", True):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 inspect_observer(value)
+
+    def test_identity_checks_start_ticks_and_boot_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = root / "123"
+            process.mkdir()
+            (process / "cmdline").write_bytes(b"python3\0/opt/app/observer.py\0")
+            (process / "stat").write_bytes(b"123 (python3) S " + b"0 " * 18 + b"987")
+            boot = root / "sys/kernel/random/boot_id"
+            boot.parent.mkdir(parents=True)
+            boot.write_text("11111111-1111-1111-1111-111111111111\n", encoding="ascii")
+            identity = read_identity(123, root)
+            self.assertEqual(identity["start_ticks"], 987)
+            self.assertIn("совпадает", inspect_observer(123, root, identity))
+            identity["start_ticks"] = 988
+            self.assertIn("другому запуску", inspect_observer(123, root, identity))
+
+    def test_last_valid_lifecycle_and_malformed_entries(self):
+        lines = ["2026-11-30 12:00:00 started - {\"pid\":123,\"identity\":null}",
+                 "2026-11-30 12:01:00 heartbeat - {\"pid\":123,\"identity\":null}",
+                 "2026-11-30 12:02:00 heartbeat - {\"pid\":true}"]
+        result = latest_lifecycle(lines)
+        self.assertEqual(result["stage"], "heartbeat")
+        self.assertEqual(result["timestamp"], "2026-11-30 12:01:00")
 
 
 if __name__ == "__main__":

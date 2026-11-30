@@ -9,7 +9,7 @@ import secrets
 from urllib.parse import parse_qsl, urlsplit
 
 from static_report import render
-from process_hint import inspect_observer
+from process_hint import inspect_observer, latest_lifecycle
 from report import summarize
 from review_queue import make_queue
 
@@ -19,7 +19,7 @@ MAX_LOG_LINES = 30
 MAX_LOG_LINE_CHARS = 1000
 
 
-def read_recent_events(path):
+def read_recent_events(path, limit=MAX_LOG_LINES):
     with Path(path).open("rb") as source:
         source.seek(0, 2)
         end = source.tell()
@@ -29,7 +29,7 @@ def read_recent_events(path):
     lines = data.decode("utf-8", errors="replace").splitlines()
     if start and lines:
         lines = lines[1:]
-    return [line[:MAX_LOG_LINE_CHARS] for line in lines[-MAX_LOG_LINES:]]
+    return [line[:MAX_LOG_LINE_CHARS] for line in lines[-limit:]]
 
 
 class Dashboard(HTTPServer):
@@ -123,14 +123,31 @@ class Handler(BaseHTTPRequestHandler):
             queue = make_queue(summarize(decoded.splitlines())) if self.server.queue_from_log else json.loads(decoded)
             if self.server.queue_from_log:
                 queue["partial_history"] = start > 0
-            if self.server.log_path is None:
-                events = None
-            else:
+            lifecycle_path = self.server.log_path or (self.server.queue_path if self.server.queue_from_log else None)
+            lifecycle = None
+            events = None
+            if lifecycle_path is not None:
                 try:
-                    events = read_recent_events(self.server.log_path)
+                    recent = read_recent_events(lifecycle_path, limit=2000)
+                    lifecycle = latest_lifecycle(recent)
+                    if self.server.log_path is not None:
+                        events = recent[-MAX_LOG_LINES:]
                 except OSError:
-                    events = ["Журнал недоступен"]
-            state = inspect_observer(self.server.observer_pid) if self.server.observer_pid is not None else None
+                    if self.server.log_path is not None:
+                        events = ["Журнал недоступен"]
+            state = None
+            if lifecycle is not None and self.server.observer_pid is None:
+                if lifecycle["stage"] == "stopped":
+                    state = "В журнале отмечена остановка; текущее состояние не подтверждено."
+                elif lifecycle["identity"] is None:
+                    state = "У записи нет идентификатора запуска; состояние не подтверждено."
+                else:
+                    state = inspect_observer(lifecycle["pid"], expected_identity=lifecycle["identity"])
+            elif self.server.observer_pid is not None:
+                identity = lifecycle["identity"] if lifecycle and lifecycle["pid"] == self.server.observer_pid else None
+                state = inspect_observer(self.server.observer_pid, expected_identity=identity)
+            if lifecycle is not None:
+                state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + "."
             page = render(queue, live=True, recent_events=events, process_status=state, search=search)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")

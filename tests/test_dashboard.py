@@ -98,6 +98,25 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Найден &lt;observer&gt;", page)
         self.assertNotIn("Найден <observer>", page)
 
+    def test_lifecycle_identity_is_checked_and_time_shown(self):
+        identity = {"boot_id": "11111111-1111-1111-1111-111111111111", "start_ticks": 1234}
+        event = {"pid": 4321, "identity": identity}
+        self.log.write_text("2026-11-30 12:00:00 heartbeat - " + json.dumps(event) + "\n", encoding="utf-8")
+        with patch("dashboard.inspect_observer", return_value="Идентификатор совпал; активность не подтверждена") as inspect:
+            code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("Последняя служебная запись: 2026-11-30 12:00:00", page)
+        self.assertIn("активность не подтверждена", page)
+        inspect.assert_called_once_with(4321, expected_identity=identity)
+
+    def test_stopped_log_does_not_assert_current_process_state(self):
+        self.log.write_text('2026-11-30 12:01:00 stopped - {"pid":123,"identity":null}\n', encoding="utf-8")
+        with patch("dashboard.inspect_observer") as inspect:
+            code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("текущее состояние не подтверждено", page)
+        inspect.assert_not_called()
+
     def test_queue_can_be_derived_from_log_on_refresh(self):
         self.server.queue_from_log = True
         line = "2026-11-30 12:00:00 result sample.example tcp_timeout\n"

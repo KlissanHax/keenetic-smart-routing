@@ -2,12 +2,14 @@ import json
 import os
 import queue
 import select
+import signal
 import socket
 import struct
 import threading
 import time
 
 from diagnose import diagnose
+from process_identity import read_identity
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
 import core.testers.isp_detector  # noqa: F401
@@ -81,12 +83,27 @@ def main():
     if 'CapEff:\t0000000000000000' not in status:
         raise RuntimeError('effective capabilities were not dropped')
     print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
+    identity = read_identity(os.getpid())
+    lifecycle = json.dumps({'pid': os.getpid(), 'identity': identity}, separators=(',', ':'))
+    log_event('started', '-', lifecycle)
+    interrupted = [None]
+    def handle_signal(signum, _frame):
+        interrupted[0] = signum
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
     threading.Thread(target=worker, daemon=True).start()
     deadline = time.monotonic() + 4 * 60 * 60
-    while not stop.is_set() and time.monotonic() < deadline:
-        if not select.select([sock], [], [], 5)[0]: continue
-        domain = name_from_query(sock.recv(65535))
+    next_heartbeat = time.monotonic() + 60
+    while not stop.is_set() and interrupted[0] is None and time.monotonic() < deadline:
+        ready = select.select([sock], [], [], 5)[0]
+        if interrupted[0] is not None:
+            break
         now = time.monotonic()
+        if now >= next_heartbeat:
+            log_event('heartbeat', '-', lifecycle)
+            next_heartbeat = now + 60
+        if not ready: continue
+        domain = name_from_query(sock.recv(65535))
         if domain and now - seen.get(domain, -3601) >= 3600:
             if len(seen) >= 4096: seen = {k:v for k,v in seen.items() if now-v < 3600}
             if len(seen) >= 4096: continue
@@ -100,7 +117,10 @@ def main():
                 # Avoid flooding the log when a busy client retries the same
                 # request; allow another attempt after one minute.
                 seen[domain] = now - 3540
-    print('observer stopped: time or log limit reached', flush=True)
+    reason = 'signal' if interrupted[0] is not None else ('log_limit' if stop.is_set() else 'time_limit')
+    with log_lock:
+        print('%s stopped - %s' % (time.strftime('%Y-%m-%d %H:%M:%S'),
+                                  json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason}, separators=(',', ':'))), flush=True)
 
 
 if __name__ == "__main__":

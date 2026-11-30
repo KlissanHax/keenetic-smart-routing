@@ -1,8 +1,11 @@
 """Conservative local process hint; never starts, signals, or modifies a process."""
 from pathlib import Path
+import datetime
+import json
+from process_identity import read_identity
 
 
-def inspect_observer(pid, proc_root=Path("/proc")):
+def inspect_observer(pid, proc_root=Path("/proc"), expected_identity=None):
     if pid is None:
         return "PID наблюдателя не задан; состояние не определяется."
     if not isinstance(pid, int) or isinstance(pid, bool) or not 1 <= pid <= 4194304:
@@ -30,4 +33,36 @@ def inspect_observer(pid, proc_root=Path("/proc")):
     arguments = [part.decode("utf-8", errors="replace") for part in raw.split(b"\0") if part]
     if not any(Path(arg).name == "observer.py" for arg in arguments):
         return "PID не соответствует observer.py; состояние наблюдателя не подтверждено."
+    if expected_identity is not None:
+        actual = read_identity(pid, proc_root)
+        if (not isinstance(expected_identity, dict) or set(expected_identity) != {"boot_id", "start_ticks"}
+                or not isinstance(expected_identity.get("boot_id"), str)
+                or not isinstance(expected_identity.get("start_ticks"), int)
+                or isinstance(expected_identity.get("start_ticks"), bool) or actual is None):
+            return "Идентификатор запуска недоступен; состояние наблюдателя не подтверждено."
+        if actual != expected_identity:
+            return "PID относится к другому запуску; состояние наблюдателя не подтверждено."
+        return "Идентификатор процесса совпадает с записью; обработка трафика не подтверждена."
     return "Найден процесс с аргументом observer.py; обработка трафика не подтверждена, PID мог измениться."
+
+
+def latest_lifecycle(lines):
+    """Find the last well-formed lifecycle entry in the already bounded log tail."""
+    for line in reversed(lines):
+        parts = line.split(" ", 4)
+        if len(parts) != 5 or parts[2] not in ("started", "heartbeat", "stopped") or parts[3] != "-":
+            continue
+        try:
+            timestamp = parts[0] + " " + parts[1]
+            datetime.datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S")
+            data = json.loads(parts[4])
+            pid = data.get("pid") if isinstance(data, dict) else None
+            if not isinstance(pid, int) or isinstance(pid, bool) or not 1 <= pid <= 4194304:
+                continue
+            identity = data.get("identity")
+            if identity is not None and not isinstance(identity, dict):
+                continue
+            return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity}
+        except (ValueError, TypeError):
+            continue
+    return None
