@@ -45,9 +45,11 @@ def egress(interface, host, address):
     return body
 
 
-def measure(domain, first, second):
+def measure(domain, first, second, repeats=2):
     if first == second:
         raise ValueError("interfaces must differ")
+    if repeats not in (1, 2, 3):
+        raise ValueError("repeat count must be 1 to 3")
     for interface in (first, second):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface):
             raise ValueError("invalid interface name")
@@ -63,9 +65,16 @@ def measure(domain, first, second):
         observation = {"interface": interface}
         try:
             before = egress(interface, check_host, check_ip)
-            status, _ = request(interface, domain, target_ip)
+            attempts = []
+            for _ in range(repeats):
+                try:
+                    status, _ = request(interface, domain, target_ip)
+                    attempts.append({"http_status": status})
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    attempts.append({"error": type(exc).__name__})
+            observation["attempts"] = attempts
             after = egress(interface, check_host, check_ip)
-            observation.update({"http_status": status, "egress_stable": before == after})
+            observation["egress_stable"] = before == after
             observation["_egress"] = before if before == after else None
         except (OSError, ValueError, http.client.HTTPException) as exc:
             observation.update({"error": type(exc).__name__, "_egress": None})
@@ -82,9 +91,10 @@ def main():
     parser.add_argument("domain")
     parser.add_argument("first_interface")
     parser.add_argument("second_interface")
+    parser.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     args = parser.parse_args()
     try:
-        print(json.dumps(measure(args.domain, args.first_interface, args.second_interface), ensure_ascii=False, indent=2))
+        print(json.dumps(measure(args.domain, args.first_interface, args.second_interface, args.repeats), ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:
         parser.exit(1, "Comparison failed: " + type(exc).__name__ + "\n")
 

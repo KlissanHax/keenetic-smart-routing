@@ -12,7 +12,7 @@ class InterfaceComparisonTests(unittest.TestCase):
     def test_compares_interfaces_without_storing_egress_ip(self, _egress, _request, _resolve, _index):
         result = comparison.measure("example.com", "eth3", "nwg0")
         self.assertTrue(result["egress_distinct"])
-        self.assertEqual([x["http_status"] for x in result["observations"]], [403, 403])
+        self.assertEqual([[a["http_status"] for a in x["attempts"]] for x in result["observations"]], [[403, 403], [403, 403]])
         self.assertNotIn("8.8.8.8", str(result))
         self.assertEqual(result["dns_route"], "system_default_unverified")
 
@@ -32,6 +32,14 @@ class InterfaceComparisonTests(unittest.TestCase):
     def test_non_public_target_rejected_before_socket(self):
         with self.assertRaises(ValueError):
             comparison.request("eth3", "example.com", "192.168.1.1")
+
+    @patch("interface_compare.socket.if_nametoindex", return_value=1)
+    @patch("interface_compare.public_ipv4", return_value="1.1.1.1")
+    @patch("interface_compare.request", side_effect=[(403, None), OSError("timeout"), (200, None), (200, None)])
+    @patch("interface_compare.egress", side_effect=["8.8.8.8", "8.8.8.8", "1.1.1.1", "1.1.1.1"])
+    def test_inconsistent_attempts_remain_visible(self, _egress, _request, _resolve, _index):
+        result = comparison.measure("example.com", "eth3", "nwg0")
+        self.assertEqual(result["observations"][0]["attempts"], [{"http_status": 403}, {"error": "OSError"}])
 
 
 if __name__ == "__main__":
