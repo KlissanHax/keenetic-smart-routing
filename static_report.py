@@ -53,7 +53,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False):
+def render(queue, live=False, recent_events=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -72,6 +72,14 @@ def render(queue, live=False):
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
     source_description = ("Очередь перечитывается при обновлении страницы. Состояние процесса сканера не определяется."
                           if live else "Это локальный снимок, а не текущее состояние сканера.")
+    events_section = ""
+    if recent_events is not None:
+        if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
+            raise ValueError("invalid event list")
+        events_section = ('<section><h2>Последние записи журнала</h2>'
+                          '<p>Записи не подтверждают, что наблюдатель сейчас запущен. '
+                          'Журнал может включать и .ru: он не является VPN-списком.</p><pre>' +
+                          text("\n".join(recent_events[-30:])) + '</pre></section>')
     return """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -80,13 +88,13 @@ def render(queue, live=False):
 <style>body{font:16px system-ui,sans-serif;background:#101820;color:#edf2f6;margin:2rem;line-height:1.5}
 main{max-width:1100px;margin:auto}h1{font-size:1.8rem}p{color:#c6d2dc}table{width:100%;border-collapse:collapse}
 th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #354452;overflow-wrap:anywhere}
-th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7}</style></head>
+th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#192530;padding:1rem}</style></head>
 <body><main><h1>Случаи для ручной проверки</h1>
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 <p>Доменов в списке: <strong>""" + str(len(candidates)) + """</strong>. Отчёт содержит историю доменов — храните его приватно.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + events_section + """
 </main></body></html>"""
 
 

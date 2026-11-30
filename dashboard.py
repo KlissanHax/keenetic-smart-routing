@@ -7,11 +7,28 @@ from pathlib import Path
 from static_report import render
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
+MAX_LOG_TAIL_BYTES = 64 * 1024
+MAX_LOG_LINES = 30
+MAX_LOG_LINE_CHARS = 1000
+
+
+def read_recent_events(path):
+    with Path(path).open("rb") as source:
+        source.seek(0, 2)
+        end = source.tell()
+        start = max(0, end - MAX_LOG_TAIL_BYTES)
+        source.seek(start)
+        data = source.read(MAX_LOG_TAIL_BYTES)
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if start and lines:
+        lines = lines[1:]
+    return [line[:MAX_LOG_LINE_CHARS] for line in lines[-MAX_LOG_LINES:]]
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0):
+    def __init__(self, queue_path, port=0, log_path=None):
         self.queue_path = Path(queue_path)
+        self.log_path = Path(log_path) if log_path is not None else None
         super().__init__(("127.0.0.1", port), Handler)
 
 
@@ -51,7 +68,14 @@ class Handler(BaseHTTPRequestHandler):
             if len(data) > MAX_QUEUE_BYTES:
                 raise ValueError("queue too large")
             queue = json.loads(data.decode("utf-8-sig"))
-            page = render(queue, live=True)
+            if self.server.log_path is None:
+                events = None
+            else:
+                try:
+                    events = read_recent_events(self.server.log_path)
+                except OSError:
+                    events = ["Журнал недоступен"]
+            page = render(queue, live=True, recent_events=events)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
         self.reply(200, page)
@@ -64,10 +88,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("queue", type=Path)
     parser.add_argument("--port", type=int, default=0, help="localhost port, or 0 for automatic")
+    parser.add_argument("--log", type=Path, help="optional local observer log (contains private domains)")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
-    server = Dashboard(args.queue, args.port)
+    server = Dashboard(args.queue, args.port, args.log)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("No authentication: only use on a trusted computer. Stop with Ctrl+C.", flush=True)
     try:

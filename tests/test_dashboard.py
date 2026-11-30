@@ -5,15 +5,17 @@ import tempfile
 import threading
 import unittest
 
-from dashboard import Dashboard
+from dashboard import Dashboard, read_recent_events
 
 
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.queue = Path(self.temp.name) / "queue.json"
+        self.log = Path(self.temp.name) / "observer.log"
+        self.log.write_text("тест <script>\n", encoding="utf-8")
         self.write_queue(["first.example", "service.ru"])
-        self.server = Dashboard(self.queue)
+        self.server = Dashboard(self.queue, log_path=self.log)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
 
@@ -42,6 +44,9 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("first.example", page)
         self.assertNotIn("service.ru", page)
         self.assertIn("Состояние процесса сканера не определяется", page)
+        self.assertIn("тест &lt;script&gt;", page)
+        self.assertNotIn("тест <script>", page)
+        self.assertIn("Журнал может включать и .ru", page)
         self.assertEqual(dict(headers).get("Cache-Control"), "no-store")
         self.write_queue(["second.example"])
         self.assertIn("second.example", self.request()[2])
@@ -56,6 +61,20 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request()
         self.assertEqual(code, 503)
         self.assertNotIn(str(self.queue), page)
+
+    def test_log_tail_is_bounded(self):
+        self.log.write_text("".join("line-%d\n" % i for i in range(45)), encoding="utf-8")
+        lines = read_recent_events(self.log)
+        self.assertEqual(len(lines), 30)
+        self.assertEqual(lines[0], "line-15")
+        self.assertEqual(lines[-1], "line-44")
+
+    def test_missing_log_does_not_expose_path(self):
+        self.log.unlink()
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("Журнал недоступен", page)
+        self.assertNotIn(str(self.log), page)
 
 
 if __name__ == "__main__":
