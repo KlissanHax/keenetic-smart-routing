@@ -1,0 +1,93 @@
+"""Explicit, short-lived HTTPS comparison on two Linux interfaces.
+
+This program opens bound sockets and does not modify routes or DNS. It must be
+run explicitly with sufficient privileges for SO_BINDTODEVICE; it is not part
+of the unprivileged background observer.
+"""
+import argparse
+import http.client
+import ipaddress
+import json
+import re
+import socket
+import ssl
+
+
+def public_ipv4(host):
+    records = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    addresses = list(dict.fromkeys(record[4][0] for record in records))
+    if not addresses or any(not ipaddress.ip_address(a).is_global for a in addresses):
+        raise ValueError("unresolved or non-public destination")
+    return addresses[0]
+
+
+def request(interface, host, address, read_body=False):
+    if not ipaddress.ip_address(address).is_global:
+        raise ValueError("non-public destination")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+        raw.settimeout(5)
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode("ascii") + b"\0")
+        raw.connect((address, 443))
+        with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as tls:
+            request_bytes = ("GET / HTTP/1.1\r\nHost: " + host +
+                             "\r\nUser-Agent: network-observer/0.1\r\nConnection: close\r\n\r\n").encode("ascii")
+            tls.sendall(request_bytes)
+            response = http.client.HTTPResponse(tls)
+            response.begin()
+            body = response.read(100).decode("ascii").strip() if read_body else None
+            return response.status, body
+
+
+def egress(interface, host, address):
+    status, body = request(interface, host, address, read_body=True)
+    if status != 200 or not ipaddress.ip_address(body).is_global:
+        raise ValueError("egress service did not return a public IP")
+    return body
+
+
+def measure(domain, first, second):
+    if first == second:
+        raise ValueError("interfaces must differ")
+    for interface in (first, second):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface):
+            raise ValueError("invalid interface name")
+        socket.if_nametoindex(interface)
+    if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", domain) or "." not in domain:
+        raise ValueError("expected a domain name")
+    domain = domain.lower().strip(".")
+    check_host = "api.ipify.org"
+    check_ip = public_ipv4(check_host)
+    target_ip = public_ipv4(domain)
+    observations = []
+    for interface in (first, second):
+        observation = {"interface": interface}
+        try:
+            before = egress(interface, check_host, check_ip)
+            status, _ = request(interface, domain, target_ip)
+            after = egress(interface, check_host, check_ip)
+            observation.update({"http_status": status, "egress_stable": before == after})
+            observation["_egress"] = before if before == after else None
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            observation.update({"error": type(exc).__name__, "_egress": None})
+        observations.append(observation)
+    first_ip, second_ip = (item.pop("_egress") for item in observations)
+    return {"domain": domain, "observations": observations,
+            "egress_distinct": first_ip != second_ip if first_ip and second_ip else None,
+            "dns_route": "system_default_unverified",
+            "note": "HTTPS root only; interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("domain")
+    parser.add_argument("first_interface")
+    parser.add_argument("second_interface")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(measure(args.domain, args.first_interface, args.second_interface), ensure_ascii=False, indent=2))
+    except (OSError, ValueError) as exc:
+        parser.exit(1, "Comparison failed: " + type(exc).__name__ + "\n")
+
+
+if __name__ == "__main__":
+    main()
