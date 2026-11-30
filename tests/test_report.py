@@ -1,0 +1,37 @@
+import json
+import unittest
+
+import report
+
+
+def line(name, attempts, http=None):
+    data = {"domain": name, "attempts": attempts, "http": http or []}
+    return "2026-11-30 12:00:00 result " + name + " " + json.dumps(data)
+
+
+class ReportTests(unittest.TestCase):
+    def test_denial_is_not_called_geoblock(self):
+        result = report.summarize([line("example.com", [{"code": "ok", "http_status": 403}])])
+        self.assertEqual(result["domains"][0]["counts"], {"http_access_denied": 1})
+
+    def test_redirect_denial_and_malformed_record(self):
+        result = report.summarize([line("example.com", [{"code": "ok"}], [{"status": 403}]),
+                                   "2026-11-30 12:00:00 result example.com not-json"])
+        self.assertEqual(result["invalid_results"], 1)
+        self.assertEqual(result["domains"][0]["counts"], {"http_access_denied": 1})
+
+    def test_dns_error_and_repeated_results(self):
+        entry = line("missing.example", [{"code": "dns_name_unresolved"}])
+        result = report.summarize([entry, entry])
+        self.assertEqual(result["domains"][0]["counts"], {"dns_error": 2})
+
+    def test_missing_or_empty_attempts_are_not_success(self):
+        self.assertEqual(report.verdict({"attempts": []}), "needs_review")
+
+    def test_legacy_ok_does_not_assert_http_access(self):
+        result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])
+        self.assertEqual(result["domains"][0]["counts"], {"legacy_ok_http_status_unknown": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

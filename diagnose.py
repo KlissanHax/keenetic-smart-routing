@@ -77,10 +77,14 @@ def diagnose(domain, retries=2):
             result = probe_domain(domain, timeout=4)
             status = re.search(r"HTTP/\S+\s+(\d{3})", result.detail or "")
             code = result.code
+            detail = result.detail
             if code == "dns_block":
                 code = "dns_name_unresolved" if dns["error"] and dns["error"]["code"] == socket.EAI_NONAME else "dns_error"
+            if code == "tls_mitm":
+                code = "tls_certificate_error"
+                detail = "certificate verification failed; cause not established"
             attempts.append({"code": code, "http_status": int(status.group(1)) if status else None,
-                             "connected_ip": result.connected_ip, "detail": result.detail})
+                             "connected_ip": result.connected_ip, "detail": detail})
             if result.ok and (not status or int(status.group(1)) not in (403, 451)):
                 break
         except Exception as exc:

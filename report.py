@@ -1,0 +1,77 @@
+"""Summarize observer output locally without modifying network settings."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+
+
+def verdict(result):
+    """Group observations, never assert a cause from one measurement."""
+    attempts = result.get("attempts", [])
+    statuses = {hop.get("status") for hop in result.get("http", [])}
+    statuses.update(a.get("http_status") for a in attempts)
+    codes = {a.get("code") for a in attempts}
+    if statuses & {403, 451}:
+        return "http_access_denied"
+    if "non_public_destination" in codes:
+        return "not_public_skipped"
+    if codes & {"dns_error", "dns_name_unresolved", "dns_block", "dns_hijack"}:
+        return "dns_error"
+    if any(code and (code.startswith("tls_") or code == "tls_mitm") for code in codes):
+        return "tls_error"
+    if any(code and code.startswith("tcp_") for code in codes):
+        return "tcp_error"
+    if codes & {"http_timeout", "http_cutoff", "throttled", "isp_page"}:
+        return "http_issue_needs_review"
+    if attempts and all(a.get("code") == "ok" for a in attempts):
+        return "responded"
+    return "needs_review"
+
+
+def summarize(lines):
+    domains = defaultdict(lambda: {"counts": Counter(), "last": None})
+    invalid = 0
+    for line in lines:
+        # date time stage domain result; other events are intentionally ignored
+        parts = line.rstrip("\n").split(" ", 4)
+        if len(parts) < 4 or parts[2] != "result":
+            continue
+        if len(parts) < 5:
+            invalid += 1
+            continue
+        try:
+            # Early observer versions stored only the probe code, not JSON.
+            # Preserve that uncertainty; old "ok" records have no HTTP status.
+            if parts[4].replace("_", "").isalnum() and " " not in parts[4]:
+                result = {"domain": parts[3], "attempts": [{"code": parts[4]}]}
+                legacy = True
+            else:
+                result = json.loads(parts[4])
+                legacy = False
+            if not isinstance(result, dict) or result.get("domain") != parts[3]:
+                raise ValueError("inconsistent record")
+            group = verdict(result)
+            if legacy and group == "responded":
+                group = "legacy_ok_http_status_unknown"
+        except (ValueError, TypeError, AttributeError):
+            invalid += 1
+            continue
+        item = domains[parts[3]]
+        item["counts"][group] += 1
+        item["last"] = parts[0] + " " + parts[1]
+    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "last": item["last"]}
+                        for name, item in sorted(domains.items())],
+            "invalid_results": invalid,
+            "route": "unverified; not evidence of location or cause"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Summarize a private observer log locally.")
+    parser.add_argument("log", type=Path)
+    args = parser.parse_args()
+    with args.log.open(encoding="utf-8", errors="replace") as source:
+        print(json.dumps(summarize(source), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

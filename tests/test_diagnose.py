@@ -8,6 +8,15 @@ from core.testers import probe as core_probe
 
 
 class DiagnoseTests(unittest.TestCase):
+    @patch("diagnose.time.sleep")
+    @patch("diagnose.resolve", return_value={"addresses": ["1.1.1.1"], "error": None})
+    @patch("diagnose.probe_domain")
+    def test_bad_certificate_does_not_assert_interception(self, probe, _resolve, _sleep):
+        probe.return_value = SimpleNamespace(code="tls_mitm", detail="Unknown CA (possible MITM)", connected_ip="1.1.1.1", ok=False)
+        result = diagnose.diagnose("example.com")
+        self.assertEqual(result["attempts"][0]["code"], "tls_certificate_error")
+        self.assertNotIn("MITM", result["attempts"][0]["detail"])
+
     @patch("core.testers.probe.probe_mark.create_connection")
     @patch("core.testers.probe._resolve", return_value=["192.168.1.1"])
     def test_private_destination_is_not_probed(self, _resolve, connect):

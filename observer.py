@@ -10,7 +10,6 @@ import time
 from diagnose import diagnose
 
 events = queue.Queue(maxsize=256)
-seen = {}
 stop = threading.Event()
 records = 0
 log_lock = threading.Lock()
@@ -39,47 +38,61 @@ def name_from_query(packet):
     if len(packet) < 42 or packet[12:14] != b'\x08\x00': return None
     ip = 14
     if packet[ip] >> 4 != 4 or packet[ip+9] != 17: return None
-    udp = ip + (packet[ip] & 15) * 4
+    ihl = (packet[ip] & 15) * 4
+    if ihl < 20 or struct.unpack('!H', packet[ip+6:ip+8])[0] & 0x3fff: return None
+    udp = ip + ihl
     if len(packet) < udp + 20: return None
     if struct.unpack('!H', packet[udp+2:udp+4])[0] != 53: return None
-    dns = packet[udp+8:]
-    if dns[2] & 0x80 or dns[4:6] == b'\x00\x00': return None
+    udp_length = struct.unpack('!H', packet[udp+4:udp+6])[0]
+    if udp_length < 20 or udp + udp_length > len(packet): return None
+    dns = packet[udp+8:udp+udp_length]
+    if dns[2] & 0x80 or dns[4:6] != b'\x00\x01': return None
     p, parts = 12, []
+    terminated = False
     while p < len(dns):
         n = dns[p]; p += 1
-        if not n: break
+        if not n:
+            terminated = True
+            break
         if n > 63 or p+n > len(dns): return None
         try: parts.append(dns[p:p+n].decode('ascii').lower())
         except UnicodeError: return None
         p += n
+    if not terminated or p + 4 > len(dns): return None
     name = '.'.join(parts)
     if len(parts) < 2 or len(name) > 253 or name.endswith(('.lan','.local','.arpa','.home','.internal','.localhost')): return None
     if not all(c.isalnum() or c in '-.' for c in name): return None
     return name
 
-sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
-os.setgroups([])
-os.setgid(65534)
-os.setuid(65534)
-with open('/proc/self/status') as f:
-    status = f.read()
-if 'CapEff:\t0000000000000000' not in status:
-    raise RuntimeError('effective capabilities were not dropped')
-print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
-threading.Thread(target=worker, daemon=True).start()
-deadline = time.monotonic() + 4 * 60 * 60
-while not stop.is_set() and time.monotonic() < deadline:
-    if not select.select([sock], [], [], 5)[0]: continue
-    domain = name_from_query(sock.recv(65535))
-    now = time.monotonic()
-    if domain and now - seen.get(domain, -3601) >= 3600:
-        if len(seen) >= 4096: seen = {k:v for k,v in seen.items() if now-v < 3600}
-        if len(seen) >= 4096: continue
-        log_event('seen', domain)
-        try:
-            events.put_nowait(domain)
-            seen[domain] = now
-            log_event('queued', domain)
-        except queue.Full:
-            log_event('dropped', domain, 'queue_full')
-print('observer stopped: time or log limit reached', flush=True)
+def main():
+    seen = {}
+    sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+    os.setgroups([])
+    os.setgid(65534)
+    os.setuid(65534)
+    with open('/proc/self/status') as f:
+        status = f.read()
+    if 'CapEff:\t0000000000000000' not in status:
+        raise RuntimeError('effective capabilities were not dropped')
+    print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
+    threading.Thread(target=worker, daemon=True).start()
+    deadline = time.monotonic() + 4 * 60 * 60
+    while not stop.is_set() and time.monotonic() < deadline:
+        if not select.select([sock], [], [], 5)[0]: continue
+        domain = name_from_query(sock.recv(65535))
+        now = time.monotonic()
+        if domain and now - seen.get(domain, -3601) >= 3600:
+            if len(seen) >= 4096: seen = {k:v for k,v in seen.items() if now-v < 3600}
+            if len(seen) >= 4096: continue
+            log_event('seen', domain)
+            try:
+                events.put_nowait(domain)
+                seen[domain] = now
+                log_event('queued', domain)
+            except queue.Full:
+                log_event('dropped', domain, 'queue_full')
+    print('observer stopped: time or log limit reached', flush=True)
+
+
+if __name__ == "__main__":
+    main()
