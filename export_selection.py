@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 from domain_policy import excluded_from_vpn
+from private_file import write_private_new
 
 
 def domain_name(value):
@@ -55,8 +56,7 @@ def main():
     try:
         queue = json.loads(args.queue.read_text(encoding="utf-8-sig"))
         selected = make_selection(queue, args.domains)
-        with args.out.open("x", encoding="utf-8", newline="\n") as target:
-            target.write("\n".join(selected) + "\n")
+        write_private_new(args.out, "\n".join(selected) + "\n")
         print("Local file created. Review routing scope before importing; router settings were not changed.")
     except (OSError, ValueError, TypeError) as exc:
         parser.error(str(exc))

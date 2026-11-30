@@ -3,6 +3,7 @@ import argparse
 from html import escape
 import json
 from pathlib import Path
+from private_file import write_private_new
 
 SIGNAL_LABELS = {
     "http_access_denied": "Отказ HTTP (403/451)",
@@ -93,8 +94,7 @@ def main():
     try:
         queue = json.loads(args.queue.read_text(encoding="utf-8-sig"))
         html = render(queue)
-        with args.out.open("x", encoding="utf-8", newline="\n") as out:
-            out.write(html)
+        write_private_new(args.out, html)
         print("Private offline report created.")
     except (OSError, ValueError, TypeError) as exc:
         parser.error(str(exc))
