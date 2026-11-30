@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import secrets
+from urllib.parse import parse_qsl, urlsplit
 
 from static_report import render
 from process_hint import inspect_observer
@@ -60,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
@@ -86,8 +87,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid host")
         if not self.authenticated():
             return self.reply(401, "Authentication required")
-        if self.path != "/":
+        if len(self.path) > 2048:
+            return self.reply(400, "Invalid query")
+        try:
+            parsed = urlsplit(self.path)
+        except ValueError:
+            return self.reply(400, "Invalid query")
+        if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
+        try:
+            params = parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if params and params[0][0] != "q":
+                raise ValueError("invalid parameter")
+            search = params[0][1] if params else ""
+            if len(search) > 100 or any(ord(ch) < 32 or ord(ch) == 127 for ch in search):
+                raise ValueError("invalid search")
+        except ValueError:
+            return self.reply(400, "Invalid query")
         try:
             with self.server.queue_path.open("rb") as source:
                 data = source.read(MAX_QUEUE_BYTES + 1)
@@ -103,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     events = ["Журнал недоступен"]
             state = inspect_observer(self.server.observer_pid) if self.server.observer_pid is not None else None
-            page = render(queue, live=True, recent_events=events, process_status=state)
+            page = render(queue, live=True, recent_events=events, process_status=state, search=search)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
         self.reply(200, page)

@@ -53,13 +53,18 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None):
+def render(queue, live=False, recent_events=None, process_status=None, search=""):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
     if len(candidates) > 5000 or any(not isinstance(c, dict) for c in candidates):
         raise ValueError("invalid or oversized queue")
     candidates = [c for c in candidates if not excluded_from_vpn(c.get("domain"))]
+    if not isinstance(search, str) or len(search) > 100 or any(ord(ch) < 32 or ord(ch) == 127 for ch in search):
+        raise ValueError("invalid search")
+    total_candidates = len(candidates)
+    if search:
+        candidates = [c for c in candidates if search.casefold() in str(c.get("domain", "")).casefold()]
     invalid_results = queue.get("invalid_results", 0)
     if not isinstance(invalid_results, int) or isinstance(invalid_results, bool) or invalid_results < 0:
         raise ValueError("invalid result count")
@@ -78,26 +83,34 @@ def render(queue, live=False, recent_events=None, process_status=None):
         source_description = "Очередь перечитывается при обновлении страницы. " + text(state)
     else:
         source_description = "Это локальный снимок, а не текущее состояние сканера."
+    search_form = ('<form method="get" action="/"><label for="q">Поиск по домену и журналу</label> '
+                   '<input id="q" name="q" maxlength="100" value="' + text(search) + '"> '
+                   '<button type="submit">Найти</button></form>') if live else ""
     events_section = ""
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
             raise ValueError("invalid event list")
+        events = recent_events[-30:]
+        if search:
+            events = [line for line in events if search.casefold() in line.casefold()]
         events_section = ('<section><h2>Последние записи журнала</h2>'
                           '<p>Записи не подтверждают, что наблюдатель сейчас запущен. '
-                          'Журнал может включать и .ru: он не является VPN-списком.</p><pre>' +
-                          text("\n".join(recent_events[-30:])) + '</pre></section>')
+                          'Журнал может включать и .ru: он не является VPN-списком. '
+                          'Поиск проверяет только последние 30 строк.</p><pre>' +
+                          text("\n".join(events)) + '</pre></section>')
     return """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'self'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Сканер — ручная проверка</title>
 <style>body{font:16px system-ui,sans-serif;background:#101820;color:#edf2f6;margin:2rem;line-height:1.5}
 main{max-width:1100px;margin:auto}h1{font-size:1.8rem}p{color:#c6d2dc}table{width:100%;border-collapse:collapse}
 th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #354452;overflow-wrap:anywhere}
-th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#192530;padding:1rem}</style></head>
+th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#192530;padding:1rem} input,button{font:inherit;padding:.35rem}</style></head>
 <body><main><h1>Случаи для ручной проверки</h1>
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
-<p>Доменов в списке: <strong>""" + str(len(candidates)) + """</strong>. Отчёт содержит историю доменов — храните его приватно.</p>
+""" + search_form + """
+<p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>

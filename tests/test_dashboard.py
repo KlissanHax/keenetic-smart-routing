@@ -114,6 +114,25 @@ class DashboardTests(unittest.TestCase):
         self.queue.write_bytes(b" " * (5 * 1024 * 1024 + 1))
         self.assertEqual(self.request()[0], 503)
 
+    def test_search_filters_domains_and_recent_log(self):
+        self.write_queue(["first.example", "second.example"])
+        self.log.write_text("first.example error\nsecond.example error\n", encoding="utf-8")
+        code, headers, page = self.request(path="/?q=FIRST")
+        self.assertEqual(code, 200)
+        self.assertIn("first.example", page)
+        self.assertNotIn("second.example", page)
+        self.assertIn("value=\"FIRST\"", page)
+        self.assertIn("form-action 'self'", dict(headers)["Content-Security-Policy"])
+
+    def test_search_rejects_bad_parameters_and_escapes_value(self):
+        for path in ("/?q=one&q=two", "/?other=value", "/?q=%0a", "/?q=" + "a" * 101):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path=path)[0], 400)
+        code, _, page = self.request(path="/?q=%3Cscript%3E")
+        self.assertEqual(code, 200)
+        self.assertIn("&lt;script&gt;", page)
+        self.assertNotIn("<script>", page)
+
 
 if __name__ == "__main__":
     unittest.main()
