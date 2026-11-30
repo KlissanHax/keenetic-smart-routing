@@ -60,6 +60,9 @@ def render(queue, live=False, recent_events=None, process_status=None):
     if len(candidates) > 5000 or any(not isinstance(c, dict) for c in candidates):
         raise ValueError("invalid or oversized queue")
     candidates = [c for c in candidates if not excluded_from_vpn(c.get("domain"))]
+    invalid_results = queue.get("invalid_results", 0)
+    if not isinstance(invalid_results, int) or isinstance(invalid_results, bool) or invalid_results < 0:
+        raise ValueError("invalid result count")
     rows = []
     for candidate in candidates:
         counts = candidate.get("all_results", {})
@@ -95,6 +98,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <body><main><h1>Случаи для ручной проверки</h1>
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 <p>Доменов в списке: <strong>""" + str(len(candidates)) + """</strong>. Отчёт содержит историю доменов — храните его приватно.</p>
+<p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
 <p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + events_section + """

@@ -98,6 +98,22 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Найден &lt;observer&gt;", page)
         self.assertNotIn("Найден <observer>", page)
 
+    def test_queue_can_be_derived_from_log_on_refresh(self):
+        self.server.queue_from_log = True
+        line = "2026-11-30 12:00:00 result sample.example tcp_timeout\n"
+        ru = "2026-11-30 12:00:00 result service.ru tcp_timeout\n"
+        self.queue.write_text(line + ru + ru, encoding="utf-8")
+        self.assertNotIn("sample.example", self.request()[2])
+        with self.queue.open("a", encoding="utf-8") as source:
+            source.write(line)
+        page = self.request()[2]
+        self.assertIn("sample.example", page)
+        self.assertNotIn("service.ru", page)
+
+    def test_oversized_queue_is_not_read(self):
+        self.queue.write_bytes(b" " * (5 * 1024 * 1024 + 1))
+        self.assertEqual(self.request()[0], 503)
+
 
 if __name__ == "__main__":
     unittest.main()

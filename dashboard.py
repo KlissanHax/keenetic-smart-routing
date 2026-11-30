@@ -9,6 +9,8 @@ import secrets
 
 from static_report import render
 from process_hint import inspect_observer
+from report import summarize
+from review_queue import make_queue
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
@@ -30,8 +32,9 @@ def read_recent_events(path):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False):
         self.queue_path = Path(queue_path)
+        self.queue_from_log = queue_from_log
         self.log_path = Path(log_path) if log_path is not None else None
         if observer_pid is not None and (not isinstance(observer_pid, int) or isinstance(observer_pid, bool) or not 1 <= observer_pid <= 4194304):
             raise ValueError("invalid observer PID")
@@ -90,7 +93,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = source.read(MAX_QUEUE_BYTES + 1)
             if len(data) > MAX_QUEUE_BYTES:
                 raise ValueError("queue too large")
-            queue = json.loads(data.decode("utf-8-sig"))
+            decoded = data.decode("utf-8-sig")
+            queue = make_queue(summarize(decoded.splitlines())) if self.server.queue_from_log else json.loads(decoded)
             if self.server.log_path is None:
                 events = None
             else:
@@ -113,13 +117,14 @@ def main():
     parser.add_argument("queue", type=Path)
     parser.add_argument("--port", type=int, default=0, help="localhost port, or 0 for automatic")
     parser.add_argument("--log", type=Path, help="optional local observer log (contains private domains)")
+    parser.add_argument("--from-log", action="store_true", help="treat queue input as observer log and derive a fresh review queue")
     parser.add_argument("--pid", type=int, help="optional local observer PID; process presence is not proof of activity")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
     if args.pid is not None and not 1 <= args.pid <= 4194304:
         parser.error("invalid observer PID")
-    server = Dashboard(args.queue, args.port, args.log, args.pid)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
     print("Session password: " + server.password, flush=True)
