@@ -17,7 +17,9 @@ def verdict(result):
         return "http_redirect_or_probe_incomplete"
     if "non_public_destination" in codes:
         return "not_public_skipped"
-    if codes & {"dns_error", "dns_name_unresolved", "dns_block", "dns_hijack"}:
+    if "dns_hijack" in codes:
+        return "dns_suspicious_answer"
+    if codes & {"dns_error", "dns_name_unresolved", "dns_block"}:
         return "dns_error"
     if any(code and (code.startswith("tls_") or code == "tls_mitm") for code in codes):
         return "tls_error"

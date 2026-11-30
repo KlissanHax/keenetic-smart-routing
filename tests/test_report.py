@@ -25,6 +25,10 @@ class ReportTests(unittest.TestCase):
         result = report.summarize([entry, entry])
         self.assertEqual(result["domains"][0]["counts"], {"dns_error": 2})
 
+    def test_legacy_dns_hijack_is_only_a_suspicious_answer(self):
+        result = report.summarize(["2026-11-29 16:31:18 result example.com dns_hijack"])
+        self.assertEqual(result["domains"][0]["counts"], {"dns_suspicious_answer": 1})
+
     def test_missing_or_empty_attempts_are_not_success(self):
         self.assertEqual(report.verdict({"attempts": []}), "needs_review")
 
