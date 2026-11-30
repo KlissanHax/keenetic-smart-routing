@@ -11,6 +11,9 @@ class DiagnoseTests(unittest.TestCase):
     def test_partial_status_line_not_treated_as_complete(self):
         self.assertEqual(core_probe._response_status(b"HTTP/1.1 403 Forbidden"), "")
         self.assertEqual(core_probe._response_status(b"HTTP/1.1 403 Forbidden\r\nX: y\r\n"), "HTTP/1.1 403 Forbidden")
+        self.assertEqual(core_probe._response_status(b"HTTP/no nonsense\r\n"), "")
+        self.assertEqual(core_probe._response_status(b"HTTP/1.1 999 unexpected\r\n"), "")
+        self.assertEqual(core_probe._response_status(b"HTTP/1.1 103 Early Hints\r\n"), "")
 
     @patch("core.testers.probe._resolve", return_value=["1.1.1.1"])
     @patch("core.testers.probe.probe_mark.create_connection")

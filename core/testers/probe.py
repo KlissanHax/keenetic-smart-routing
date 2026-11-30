@@ -350,6 +350,11 @@ def _response_status(data: bytes) -> str:
     if not data.startswith(b"HTTP/") or b"\r\n" not in data:
         return ""
     line = data.split(b"\r\n", 1)[0][:100]
+    fields = line.split(b" ", 2)
+    if (len(fields) < 2 or fields[0] not in (b"HTTP/1.0", b"HTTP/1.1")
+            or len(fields[1]) != 3 or not fields[1].isdigit()
+            or not 200 <= int(fields[1]) <= 599):
+        return ""
     return line.decode("ascii", errors="ignore")
 
 
