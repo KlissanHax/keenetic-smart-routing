@@ -91,6 +91,9 @@ def main():
                 log_event('queued', domain)
             except queue.Full:
                 log_event('dropped', domain, 'queue_full')
+                # Avoid flooding the log when a busy client retries the same
+                # request; allow another attempt after one minute.
+                seen[domain] = now - 3540
     print('observer stopped: time or log limit reached', flush=True)
 
 

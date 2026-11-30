@@ -13,6 +13,8 @@ def verdict(result):
     codes = {a.get("code") for a in attempts}
     if statuses & {403, 451}:
         return "http_access_denied"
+    if any(hop.get("error") for hop in result.get("http", [])):
+        return "http_redirect_or_probe_incomplete"
     if "non_public_destination" in codes:
         return "not_public_skipped"
     if codes & {"dns_error", "dns_name_unresolved", "dns_block", "dns_hijack"}:
