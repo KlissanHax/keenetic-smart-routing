@@ -8,6 +8,10 @@ import threading
 import time
 
 from diagnose import diagnose
+# Load modules that the upstream probe imports lazily before dropping rights.
+# The installation directory need not be readable by the unprivileged account.
+import core.testers.isp_detector  # noqa: F401
+import core.testers.tls_tester  # noqa: F401
 
 events = queue.Queue(maxsize=256)
 stop = threading.Event()

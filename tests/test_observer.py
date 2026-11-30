@@ -1,4 +1,6 @@
 import struct
+import subprocess
+import sys
 import unittest
 
 from observer import name_from_query
@@ -15,6 +17,12 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_probe_dependencies_are_loaded_before_privilege_drop(self):
+        code = ("import observer,sys; "
+                "assert 'core.testers.isp_detector' in sys.modules; "
+                "assert 'core.testers.tls_tester' in sys.modules")
+        subprocess.run([sys.executable, "-c", code], check=True, capture_output=True)
+
     def test_regular_query(self):
         self.assertEqual(name_from_query(packet()), "example.com")
 
