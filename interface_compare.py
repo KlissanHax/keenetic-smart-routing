@@ -45,6 +45,22 @@ def egress(interface, host, address):
     return body
 
 
+def review_hint(observations, egress_distinct):
+    """Flag a repeatable difference for review; never authorize a route."""
+    if egress_distinct is not True or len(observations) != 2:
+        return "insufficient_evidence"
+    if any(item.get("egress_stable") is not True for item in observations):
+        return "insufficient_evidence"
+    first = observations[0].get("attempts", [])
+    second = observations[1].get("attempts", [])
+    if len(first) < 2 or len(second) < 2:
+        return "insufficient_evidence"
+    if (all(a.get("http_status") in (403, 451) for a in first)
+            and all(isinstance(a.get("http_status"), int) and 200 <= a["http_status"] < 300 for a in second)):
+        return "repeated_difference_review_manually"
+    return "no_matching_pattern"
+
+
 def measure(domain, first, second, repeats=2):
     if first == second:
         raise ValueError("interfaces must differ")
@@ -80,8 +96,10 @@ def measure(domain, first, second, repeats=2):
             observation.update({"error": type(exc).__name__, "_egress": None})
         observations.append(observation)
     first_ip, second_ip = (item.pop("_egress") for item in observations)
+    distinct = first_ip != second_ip if first_ip and second_ip else None
     return {"domain": domain, "observations": observations,
-            "egress_distinct": first_ip != second_ip if first_ip and second_ip else None,
+            "egress_distinct": distinct, "review_hint": review_hint(observations, distinct),
+            "automatic_route_change": False,
             "dns_route": "system_default_unverified",
             "note": "HTTPS root only; interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
 

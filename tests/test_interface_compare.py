@@ -41,6 +41,14 @@ class InterfaceComparisonTests(unittest.TestCase):
         result = comparison.measure("example.com", "eth3", "nwg0")
         self.assertEqual(result["observations"][0]["attempts"], [{"http_status": 403}, {"error": "OSError"}])
 
+    def test_review_hint_requires_repeated_denial_and_success(self):
+        observations = [{"egress_stable": True, "attempts": [{"http_status": 403}, {"http_status": 403}]},
+                        {"egress_stable": True, "attempts": [{"http_status": 200}, {"http_status": 200}]}]
+        self.assertEqual(comparison.review_hint(observations, True), "repeated_difference_review_manually")
+        self.assertEqual(comparison.review_hint(observations, False), "insufficient_evidence")
+        observations[0]["attempts"].pop()
+        self.assertEqual(comparison.review_hint(observations, True), "insufficient_evidence")
+
 
 if __name__ == "__main__":
     unittest.main()
