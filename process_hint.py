@@ -66,3 +66,19 @@ def latest_lifecycle(lines):
         except (ValueError, TypeError):
             continue
     return None
+
+
+def lifecycle_freshness(entry, now=None):
+    """Describe timestamp age without treating it as proof of scanner health."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("timestamp"), str):
+        return "Время служебной записи не определено."
+    try:
+        when = datetime.datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S")
+        delta = ((now or datetime.datetime.now()) - when).total_seconds()
+    except (ValueError, TypeError, OverflowError):
+        return "Время служебной записи не определено."
+    if delta < -30:
+        return "Время записи впереди локальных часов; свежесть неизвестна."
+    if delta > 180:
+        return "Последняя служебная запись старше трёх минут; проверьте часы и журнал."
+    return "Служебная запись получена недавно по локальным часам; обработка трафика не подтверждена."

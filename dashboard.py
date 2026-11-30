@@ -9,7 +9,7 @@ import secrets
 from urllib.parse import parse_qsl, urlsplit
 
 from static_report import render
-from process_hint import inspect_observer, latest_lifecycle
+from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
 from review_queue import make_queue
 
@@ -148,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
                 identity = lifecycle["identity"] if lifecycle and lifecycle["pid"] == self.server.observer_pid else None
                 state = inspect_observer(self.server.observer_pid, expected_identity=identity)
             if lifecycle is not None:
-                state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + "."
+                state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + ". " + lifecycle_freshness(lifecycle)
             page = render(queue, live=True, recent_events=events, process_status=state, search=search)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")

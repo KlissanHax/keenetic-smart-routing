@@ -1,8 +1,9 @@
 from pathlib import Path
+import datetime
 import tempfile
 import unittest
 
-from process_hint import inspect_observer, latest_lifecycle
+from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from process_identity import read_identity
 
 
@@ -58,6 +59,15 @@ class ProcessHintTests(unittest.TestCase):
         result = latest_lifecycle(lines)
         self.assertEqual(result["stage"], "heartbeat")
         self.assertEqual(result["timestamp"], "2026-11-30 12:01:00")
+
+    def test_freshness_never_claims_success_and_handles_clock_skew(self):
+        entry = {"timestamp": "2026-11-30 12:00:00"}
+        recent = lifecycle_freshness(entry, datetime.datetime(2026, 11, 30, 12, 1))
+        self.assertIn("не подтверждена", recent)
+        stale = lifecycle_freshness(entry, datetime.datetime(2026, 11, 30, 12, 5))
+        self.assertIn("старше трёх минут", stale)
+        future = lifecycle_freshness(entry, datetime.datetime(2026, 11, 30, 11, 55))
+        self.assertIn("впереди локальных часов", future)
 
 
 if __name__ == "__main__":
