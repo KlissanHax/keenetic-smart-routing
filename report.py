@@ -67,12 +67,23 @@ def summarize(lines):
             "route": "unverified; not evidence of location or cause"}
 
 
+def totals(summary):
+    """Remove domain names and timestamps for a shareable aggregate view."""
+    counts = Counter()
+    for item in summary["domains"]:
+        counts.update(item["counts"])
+    return {"domain_count": len(summary["domains"]), "result_counts": dict(counts),
+            "invalid_results": summary["invalid_results"], "route": summary["route"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Summarize a private observer log locally.")
     parser.add_argument("log", type=Path)
+    parser.add_argument("--summary-only", action="store_true", help="omit domain names and timestamps")
     args = parser.parse_args()
     with args.log.open(encoding="utf-8", errors="replace") as source:
-        print(json.dumps(summarize(source), ensure_ascii=False, indent=2))
+        summary = summarize(source)
+        print(json.dumps(totals(summary) if args.summary_only else summary, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

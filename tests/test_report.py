@@ -32,6 +32,13 @@ class ReportTests(unittest.TestCase):
         result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])
         self.assertEqual(result["domains"][0]["counts"], {"legacy_ok_http_status_unknown": 1})
 
+    def test_summary_omits_domain_and_time(self):
+        result = report.summarize([line("example.com", [{"code": "tcp_timeout"}])])
+        aggregate = json.dumps(report.totals(result))
+        self.assertNotIn("example.com", aggregate)
+        self.assertNotIn("2026-11-30", aggregate)
+        self.assertIn("tcp_error", aggregate)
+
 
 if __name__ == "__main__":
     unittest.main()
