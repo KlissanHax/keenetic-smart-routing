@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.log
+*.conf
+*.dmp
+.env
+logs/

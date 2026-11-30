@@ -1,0 +1,90 @@
+"""Read-only diagnostics for known domains using zapret-gui's probe module."""
+
+import argparse
+import http.client
+import ipaddress
+import json
+import re
+import socket
+import ssl
+import time
+from urllib.parse import urljoin, urlsplit
+
+from core.testers.probe import probe_domain
+
+
+def resolve(domain):
+    try:
+        records = socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
+        return {"addresses": sorted({item[4][0] for item in records}), "error": None}
+    except socket.gaierror as exc:
+        return {"addresses": [], "error": {"code": exc.errno, "message": str(exc)}}
+
+
+def fetch_redirects(domain, limit=3):
+    """Fetch only public HTTPS hosts, report host and status without URL paths."""
+    url = "https://" + domain + "/"
+    hops = []
+    for _ in range(limit + 1):
+        parts = urlsplit(url)
+        host = parts.hostname
+        if parts.scheme != "https" or not host or parts.port not in (None, 443):
+            hops.append({"error": "unsupported_redirect"})
+            break
+        if host != domain and not host.endswith("." + domain):
+            hops.append({"host": host, "error": "cross_domain_redirect_not_followed"})
+            break
+        try:
+            addresses = resolve(host)["addresses"]
+            if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+                hops.append({"host": host, "error": "non_public_or_unresolved"})
+                break
+            connection = http.client.HTTPSConnection(host, timeout=4, context=ssl.create_default_context())
+            path = parts.path or "/"
+            if parts.query:
+                path += "?" + parts.query
+            connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0", "Connection": "close"})
+            response = connection.getresponse()
+            location = response.getheader("Location")
+            hops.append({"host": host, "status": response.status})
+            connection.close()
+            if response.status not in (301, 302, 303, 307, 308) or not location:
+                break
+            url = urljoin(url, location)
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            hops.append({"host": host, "error": type(exc).__name__})
+            break
+    return hops
+
+
+def diagnose(domain, retries=2):
+    dns = resolve(domain)
+    attempts = []
+    for attempt in range(retries):
+        if attempt:
+            time.sleep(1)
+        try:
+            result = probe_domain(domain, timeout=4)
+            status = re.search(r"HTTP/\S+\s+(\d{3})", result.detail or "")
+            code = result.code
+            if code == "dns_block":
+                code = "dns_name_unresolved" if dns["error"] and dns["error"]["code"] == socket.EAI_NONAME else "dns_error"
+            attempts.append({"code": code, "http_status": int(status.group(1)) if status else None,
+                             "connected_ip": result.connected_ip, "detail": result.detail})
+            if result.ok and (not status or int(status.group(1)) not in (403, 451)):
+                break
+        except Exception as exc:
+            attempts.append({"code": "probe_error", "detail": type(exc).__name__})
+    redirects = fetch_redirects(domain) if any(a.get("http_status") in (301, 302, 303, 307, 308, 403, 451) for a in attempts) else []
+    return {"domain": domain, "dns": dns, "attempts": attempts, "http": redirects,
+            "route": "system_default_unverified", "note": "Result is not proof of blocking or geolocation."}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check explicitly named domains without changing routes.")
+    parser.add_argument("domains", nargs="+")
+    args = parser.parse_args()
+    for name in args.domains:
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", name) or "." not in name:
+            parser.error("Expected domain names only")
+        print(json.dumps(diagnose(name.lower().strip(".")), ensure_ascii=False), flush=True)
