@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from report import summarize
+from domain_policy import excluded_from_vpn
 
 
 ISSUES = frozenset({"http_access_denied", "http_redirect_or_probe_incomplete",
@@ -16,6 +17,8 @@ def make_queue(summary, minimum=2):
         raise ValueError("minimum must be positive")
     queue = []
     for item in summary["domains"]:
+        if excluded_from_vpn(item.get("domain")):
+            continue
         counts = item["counts"]
         issues = {key: value for key, value in counts.items() if key in ISSUES and value > 0}
         total = sum(issues.values())

@@ -4,6 +4,13 @@ import review_queue
 
 
 class ReviewQueueTests(unittest.TestCase):
+    def test_ru_domains_are_excluded_from_vpn_queue(self):
+        summary = {"domains": [{"domain": n, "last": "time", "counts": {"tcp_error": 2}}
+                               for n in ("example.ru", "API.EXAMPLE.RU.", "example.ru.com", "example.com")],
+                   "invalid_results": 0}
+        names = {item["domain"] for item in review_queue.make_queue(summary)["candidates"]}
+        self.assertEqual(names, {"example.ru.com", "example.com"})
+
     def test_repeated_issues_and_successes_are_shown_for_review(self):
         summary = {"domains": [{"domain": "example.com", "last": "time",
                                 "counts": {"tcp_error": 2, "responded": 1}},

@@ -9,6 +9,12 @@ from export_selection import make_selection
 
 
 class ExportSelectionTests(unittest.TestCase):
+    def test_ru_export_rejected_even_from_old_queue(self):
+        queue = {"candidates": [{"domain": "example.ru", "decision": "manual_review_only"}]}
+        for name in ("example.ru", "EXAMPLE.RU", "example.ru."):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                make_selection(queue, [name])
+
     def setUp(self):
         self.queue = {"candidates": [{"domain": "www.example.com", "decision": "manual_review_only"}]}
 

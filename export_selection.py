@@ -4,6 +4,7 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+from domain_policy import excluded_from_vpn
 
 
 def domain_name(value):
@@ -12,6 +13,8 @@ def domain_name(value):
     name = value.lower()
     if name.endswith("."):
         name = name[:-1]
+    if excluded_from_vpn(name):
+        raise ValueError(".ru domains are excluded from VPN exports")
     if len(name) > 253 or len(name.split(".")) < 2:
         raise ValueError("invalid domain")
     if name.endswith((".local", ".lan", ".home", ".internal", ".localhost", ".arpa")) or name.rsplit(".", 1)[1].isdigit():
