@@ -92,9 +92,14 @@ def measure(domain, first, second, repeats=2):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface):
             raise ValueError("invalid interface name")
         socket.if_nametoindex(interface)
-    if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", domain) or "." not in domain:
+    if not isinstance(domain, str) or len(domain) > 253:
         raise ValueError("expected a domain name")
-    domain = domain.lower().strip(".")
+    domain = domain.lower()
+    if domain.endswith("."):
+        domain = domain[:-1]
+    labels = domain.split(".")
+    if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
+        raise ValueError("expected a domain name")
     check_host = "api.ipify.org"
     check_ip = public_ipv4(check_host)
     target_ip = public_ipv4(domain)

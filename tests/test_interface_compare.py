@@ -53,6 +53,14 @@ class InterfaceComparisonTests(unittest.TestCase):
             comparison.measure("example.com", "eth3", "eth3")
 
     @patch("interface_compare.socket.if_nametoindex", return_value=1)
+    @patch("interface_compare.public_ipv4")
+    def test_malformed_names_never_trigger_dns(self, resolve, _index):
+        for name in ("..example.com", "example.com..", "-bad.example", "example.com/path"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                comparison.measure(name, "eth3", "nwg0")
+        resolve.assert_not_called()
+
+    @patch("interface_compare.socket.if_nametoindex", return_value=1)
     @patch("interface_compare.public_ipv4", return_value="1.1.1.1")
     @patch("interface_compare.request", return_value=(200, None))
     @patch("interface_compare.egress", side_effect=["8.8.8.8", "1.1.1.1", "8.8.8.8", "8.8.8.8"])
