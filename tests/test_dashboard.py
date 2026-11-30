@@ -114,6 +114,15 @@ class DashboardTests(unittest.TestCase):
         self.queue.write_bytes(b" " * (5 * 1024 * 1024 + 1))
         self.assertEqual(self.request()[0], 503)
 
+    def test_large_log_uses_tail_and_marks_partial_history(self):
+        self.server.queue_from_log = True
+        line = b"2026-11-30 12:00:00 result tail.example tcp_timeout\n"
+        self.queue.write_bytes(b"x" * (5 * 1024 * 1024) + b"\n" + line * 2)
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("tail.example", page)
+        self.assertIn("История ограничена концом журнала", page)
+
     def test_search_filters_domains_and_recent_log(self):
         self.write_queue(["first.example", "second.example"])
         self.log.write_text("first.example error\nsecond.example error\n", encoding="utf-8")

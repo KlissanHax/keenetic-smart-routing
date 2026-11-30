@@ -86,6 +86,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     search_form = ('<form method="get" action="/"><label for="q">Поиск по домену и журналу</label> '
                    '<input id="q" name="q" maxlength="100" value="' + text(search) + '"> '
                    '<button type="submit">Найти</button></form>') if live else ""
+    partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
+                    if queue.get("partial_history") is True else "")
     events_section = ""
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
@@ -111,6 +113,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 """ + search_form + """
 <p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
+""" + partial_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>

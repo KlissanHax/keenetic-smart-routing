@@ -106,11 +106,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         try:
             with self.server.queue_path.open("rb") as source:
-                data = source.read(MAX_QUEUE_BYTES + 1)
-            if len(data) > MAX_QUEUE_BYTES:
-                raise ValueError("queue too large")
+                if self.server.queue_from_log:
+                    source.seek(0, 2)
+                    end = source.tell()
+                    start = max(0, end - MAX_QUEUE_BYTES)
+                    source.seek(start)
+                    data = source.read(end - start)
+                    if start:
+                        newline = data.find(b"\n")
+                        data = data[newline + 1:] if newline >= 0 else b""
+                else:
+                    data = source.read(MAX_QUEUE_BYTES + 1)
+                    if len(data) > MAX_QUEUE_BYTES:
+                        raise ValueError("queue too large")
             decoded = data.decode("utf-8-sig")
             queue = make_queue(summarize(decoded.splitlines())) if self.server.queue_from_log else json.loads(decoded)
+            if self.server.queue_from_log:
+                queue["partial_history"] = start > 0
             if self.server.log_path is None:
                 events = None
             else:
