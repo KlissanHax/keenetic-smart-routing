@@ -2,6 +2,7 @@ import base64
 import http.client
 import json
 from pathlib import Path
+import socket
 import tempfile
 import threading
 import unittest
@@ -71,6 +72,22 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"Host": "example.com"})[0], 400)
         self.assertEqual(self.request(path="/../../queue.json")[0], 404)
         self.assertEqual(self.request(method="POST")[0], 405)
+
+    def test_duplicate_host_headers_are_rejected(self):
+        port = self.server.server_port
+        token = base64.b64encode(("viewer:" + self.server.password).encode("ascii")).decode("ascii")
+        request = ("GET / HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nHost: evil.example\r\n"
+                   "Authorization: Basic %s\r\nConnection: close\r\n\r\n" % (port, token)).encode("ascii")
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as connection:
+            connection.sendall(request)
+            chunks = []
+            while True:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            response = b"".join(chunks)
+        self.assertIn(b" 400 ", response.split(b"\r\n", 1)[0])
 
     def test_authentication_is_required_and_no_private_data_leaks(self):
         for auth in ("", "Basic not-base64!", "Basic dmlld2VyOndyb25n"):
