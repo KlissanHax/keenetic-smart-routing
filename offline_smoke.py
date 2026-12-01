@@ -1,0 +1,51 @@
+"""Small synthetic offline check, usable even if Python lacks unittest."""
+import sys
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+
+import json
+import struct
+
+
+def run():
+    # Imports and checks below use synthetic in-memory data only.
+    from domain_policy import excluded_from_vpn
+    from dns_reply import dns_error_from_frame
+    from dns_compare import question, parse_response
+    from keenetic_inventory import inventory
+    from report import summarize
+    from review_queue import make_queue
+
+    results = {}
+    results['ru_exclusion'] = excluded_from_vpn('site.ru') and not excluded_from_vpn('site.ru.com')
+    q = question('example.com', 1)
+    dns = struct.pack('!HHHHHH', 10, 0x8183, 1, 0, 0, 0) + q
+    results['dns_response_parser'] = parse_response(dns, 'example.com', 1, 10)['rcode'] == 3
+    udp = struct.pack('!HHHH', 53, 50000, len(dns) + 8, 0) + dns
+    ip = b'\x45\x00' + struct.pack('!H', len(udp) + 20) + b'\x00\x00\x00\x00\x40\x11\x00\x00' + b'\x01\x01\x01\x01\xc0\xa8\x01\x01'
+    frame = b'\x00' * 12 + b'\x08\x00' + ip + udp
+    reply = dns_error_from_frame(frame)
+    results['passive_dns_parser'] = bool(reply and reply['response'] == 'NXDOMAIN')
+    groups = 'config, name = fqdn:\n name: test\nconfig, name = include:\n address: example.ru\n'
+    routes = 'config, name = route:\n group: test\n interface: tunnel0\n'
+    results['route_inventory_parser'] = inventory(groups, routes)['groups'][0]['ru_entries'] == ['example.ru']
+    sample = '2026-01-01 00:00:00 result site.ru dns_error'
+    results['review_does_not_propose_ru'] = not make_queue(summarize([sample]), minimum=1)['candidates']
+    return results
+
+
+def main():
+    try:
+        results = run()
+        ok = all(results.values())
+        print(json.dumps({'synthetic_checks': results, 'ok': ok, 'network_changes': False,
+                          'note': 'No network requests, capture, installation or router changes. '
+                                  'This is not the complete test suite or proof of readiness.'}, indent=2))
+        return 0 if ok else 1
+    except Exception as exc:
+        print(json.dumps({'ok': False, 'error_type': type(exc).__name__, 'network_changes': False}))
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
