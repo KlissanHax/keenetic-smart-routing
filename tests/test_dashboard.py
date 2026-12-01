@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from dashboard import Dashboard, read_recent_events
+from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
@@ -187,6 +189,32 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("&lt;script&gt;", page)
         self.assertNotIn("<script>", page)
+
+    def test_comparisons_are_attached_without_network_actions(self):
+        directory = Path(self.temp.name) / "comparisons"
+        directory.mkdir(mode=0o700)
+        for domain in ("first.example", "other.example", "service.ru"):
+            name = "comparison-" + hashlib.sha256(domain.encode("ascii")).hexdigest()[:16] + ".json"
+            item = {"domain": domain, "automatic_route_change": False,
+                    "review_hint": "repeated_difference_review_manually", "egress_distinct": True,
+                    "observations": [{"interface": "wan", "attempts": [{"http_status": 403}]},
+                                     {"interface": "vpn", "attempts": [{"http_status": 200}]}]}
+            write_private_new(directory / name, json.dumps(item))
+        self.server.comparison_dir = directory
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("прикреплено 1, нет в очереди 1, исключено 1", page)
+        self.assertIn("wan: 403", page)
+        self.assertIn("vpn: 200", page)
+        self.assertNotIn("service.ru", page)
+
+    def test_comparison_directory_error_does_not_hide_queue_or_path(self):
+        self.server.comparison_dir = Path(self.temp.name) / "missing"
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn("Не удалось прочитать сравнения", page)
+        self.assertIn("first.example", page)
+        self.assertNotIn(str(self.server.comparison_dir), page)
 
     def test_empty_query_does_not_depend_on_parser_version(self):
         with patch("dashboard.parse_qsl", side_effect=AssertionError("should not parse empty query")):

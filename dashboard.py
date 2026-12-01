@@ -11,7 +11,8 @@ from urllib.parse import parse_qsl, urlsplit
 from static_report import render
 from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
-from review_queue import make_queue
+from review_queue import make_queue, attach_available
+from comparison_store import load_directory
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
@@ -33,9 +34,10 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
+        self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
         self.log_path = Path(log_path) if log_path is not None else None
         if observer_pid is not None and (not isinstance(observer_pid, int) or isinstance(observer_pid, bool) or not 1 <= observer_pid <= 4194304):
             raise ValueError("invalid observer PID")
@@ -128,6 +130,11 @@ class Handler(BaseHTTPRequestHandler):
             queue = make_queue(summarize(decoded.splitlines())) if self.server.queue_from_log else json.loads(decoded)
             if self.server.queue_from_log:
                 queue["partial_history"] = start > 0
+            if self.server.comparison_dir is not None:
+                try:
+                    queue = attach_available(queue, load_directory(self.server.comparison_dir))
+                except (OSError, ValueError, TypeError, UnicodeError):
+                    queue["comparison_error"] = True
             lifecycle_path = self.server.log_path or (self.server.queue_path if self.server.queue_from_log else None)
             lifecycle = None
             events = None
@@ -171,6 +178,7 @@ def main():
     parser.add_argument("--from-log", action="store_true", help="treat queue input as observer log and derive a fresh review queue")
     parser.add_argument("--pid", type=int, help="optional local observer PID; process presence is not proof of activity")
     parser.add_argument("--refresh", type=int, default=0, help="optional browser refresh in seconds (30 to 300)")
+    parser.add_argument("--comparison-dir", type=Path, help="optional private directory with saved comparison files")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
@@ -178,7 +186,7 @@ def main():
         parser.error("invalid observer PID")
     if args.refresh != 0 and not 30 <= args.refresh <= 300:
         parser.error("refresh must be 0 or between 30 and 300 seconds")
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
     print("Session password: " + server.password, flush=True)

@@ -91,6 +91,15 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                    '<button type="submit">Найти</button></form>') if live else ""
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
                     if queue.get("partial_history") is True else "")
+    comparison_note = ""
+    counts = queue.get("comparison_import")
+    if isinstance(counts, dict) and all(isinstance(counts.get(k), int) and not isinstance(counts.get(k), bool)
+                                        and 0 <= counts[k] <= 100 for k in ("attached", "unmatched", "excluded")):
+        comparison_note = ('<p>Локальные сравнения: прикреплено %d, нет в очереди %d, исключено %d. '
+                           'Сеть и маршруты панель не проверяла.</p>' %
+                           (counts["attached"], counts["unmatched"], counts["excluded"]))
+    if queue.get("comparison_error") is True:
+        comparison_note = '<p>Не удалось прочитать сравнения; очередь показана без новых данных из каталога.</p>'
     refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
@@ -121,6 +130,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + search_form + """
 <p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
 """ + partial_note + """
+""" + comparison_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>

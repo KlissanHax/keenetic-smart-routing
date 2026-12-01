@@ -7,7 +7,7 @@ import zipfile
 
 BUNDLE_FILES = (
     "README.md", "ROADMAP.md", "STATUS.md", "KEENETIC_ROUTING.md",
-    "build_bundle.py", "compare.py", "compare_selected.py", "dashboard.py", "diagnose.py", "domain_policy.py", "export_selection.py",
+    "build_bundle.py", "compare.py", "compare_selected.py", "comparison_store.py", "dashboard.py", "diagnose.py", "domain_policy.py", "export_selection.py",
     "interface_compare.py", "observer.py", "private_file.py", "process_hint.py", "process_identity.py",
     "report.py", "review_queue.py", "static_report.py",
     "core/UPSTREAM-LICENSE", "core/__init__.py", "core/log_buffer.py", "core/models.py", "core/probe_mark.py",

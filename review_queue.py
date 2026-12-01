@@ -52,6 +52,41 @@ def attach_comparison(queue, comparison):
     raise ValueError("comparison domain is not present in the review queue")
 
 
+def attach_available(queue, comparisons):
+    """Attach local comparisons only to matching, non-excluded review entries."""
+    if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
+        raise ValueError("expected a review queue")
+    if any(not isinstance(item, dict) for item in queue["candidates"]):
+        raise ValueError("invalid review entry")
+    domains = [item.get("domain") for item in queue["candidates"]]
+    if any(not isinstance(domain, str) for domain in domains) or len(set(domains)) != len(domains):
+        raise ValueError("invalid or duplicate review domains")
+    by_domain = dict(zip(domains, queue["candidates"]))
+    counts = {"attached": 0, "unmatched": 0, "excluded": 0}
+    pending = []
+    seen = set()
+    for comparison in comparisons:
+        domain = comparison.get("domain") if isinstance(comparison, dict) else None
+        if (not isinstance(domain, str) or comparison.get("automatic_route_change") is not False
+                or not isinstance(comparison.get("observations"), list)):
+            raise ValueError("invalid comparison domain")
+        if excluded_from_vpn(domain):
+            counts["excluded"] += 1
+        elif domain not in by_domain:
+            counts["unmatched"] += 1
+        else:
+            item = by_domain[domain]
+            if domain in seen or "comparison" in item:
+                raise ValueError("duplicate comparison for the same domain")
+            seen.add(domain)
+            pending.append(comparison)
+            counts["attached"] += 1
+    for comparison in pending:
+        attach_comparison(queue, comparison)
+    queue["comparison_import"] = counts
+    return queue
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
