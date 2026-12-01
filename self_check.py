@@ -1,5 +1,6 @@
 """Read-only environment hints; never opens capture sockets or changes settings."""
 import json
+import importlib.util
 import os
 import platform
 import shutil
@@ -10,6 +11,13 @@ try:
     import ssl
 except ImportError:
     ssl = None
+
+
+def module_available(name):
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
 
 
 def inspect():
@@ -26,6 +34,10 @@ def inspect():
         'bind_to_device_exposed': hasattr(socket, 'SO_BINDTODEVICE'),
         'ndmc_found': bool(shutil.which('ndmc') or os.path.isfile('/bin/ndmc')) if linux else False,
         'tls_support': bool(getattr(ssl, 'OPENSSL_VERSION', None)),
+        'test_runner_available': module_available('unittest'),
+        'basic_modules_missing': [name for name in ('dataclasses', 'hashlib', 'html', 'http.client',
+                                                     'ipaddress', 'json', 'queue', 'select', 'socket',
+                                                     'ssl', 'struct', 'threading') if not module_available(name)],
         'proc_identity_readable': os.access('/proc/self/stat', os.R_OK) if linux else False,
         'capture_test': 'not attempted',
         'route_and_dns_changes': False,

@@ -11,6 +11,7 @@ class SelfCheckTests(unittest.TestCase):
         self.assertIs(result['ready_to_install'], False)
         self.assertEqual(result['capture_test'], 'not attempted')
         self.assertIsInstance(result['python_supported'], bool)
+        self.assertIsInstance(result['test_runner_available'], bool)
 
     def test_self_check_opens_no_sockets_or_child_processes(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')), \
