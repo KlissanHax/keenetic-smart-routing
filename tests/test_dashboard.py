@@ -77,6 +77,30 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Не удалось прочитать снимок', self.request()[2])
         self.assertIn('first.example', self.request()[2])
 
+    def test_full_inventory_is_optional_private_and_escaped(self):
+        path = Path(self.temp.name) / 'full.json'
+        self.server.inventory_full_path = path
+        data = {'created_at': 'then', 'network_changes': False,
+                'groups': [{'name': '<group>', 'entries': ['site.ru', '<unsafe>'],
+                            'excluded_entries': ['excluded.example'],
+                            'routes': [{'interface': '<vpn>'}]}]}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('&lt;group&gt;', page)
+        self.assertIn('&lt;unsafe&gt;', page)
+        self.assertIn('&lt;vpn&gt;', page)
+        self.assertIn('site.ru', page)  # Existing routes, not VPN proposals.
+        self.assertNotIn('<unsafe>', page)
+        data['groups'][0]['entries'] = ['duplicate', 'duplicate']
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать полный снимок', self.request()[2])
+        self.assertIn('first.example', self.request()[2])
+
+    def test_both_inventory_modes_are_rejected(self):
+        with self.assertRaises(ValueError):
+            Dashboard(self.queue, inventory_path='summary', inventory_full_path='full')
+
     def test_optional_refresh_is_bounded(self):
         self.server.refresh_seconds = 30
         code, _, page = self.request()

@@ -56,7 +56,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -119,6 +119,21 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                  ', записей .ru: ' + str(sum(g['ru_count'] for g in groups)) +
                                  '. Это ранее сохранённый снимок настроек, а не проверка фактического маршрута. '
                                  'Панель не изменяет роутер.</p></section>')
+    if inventory_full is not None:
+        if inventory_full is False:
+            inventory_section = '<section><h2>Снимок маршрутизации</h2><p>Не удалось прочитать полный снимок.</p></section>'
+        else:
+            sections = []
+            for name, group in sorted(inventory_full['groups'].items()):
+                routes = ', '.join(', '.join('%s=%s' % (key, value) for key, value in route)
+                                   for route in sorted(group['routes'])) or 'не указаны'
+                sections.append('<details><summary>' + text(name) + ' — записей: ' + str(len(group['entries'])) +
+                                '</summary><p>DNS-маршруты: ' + text(routes) + '</p><p>Записи списка:</p><pre>' +
+                                text('\n'.join(sorted(group['entries']))) + '</pre><p>Исключения списка:</p><pre>' +
+                                text('\n'.join(sorted(group['excluded_entries']))) + '</pre></details>')
+            inventory_section = ('<section><h2>Сохранённые списки DNS-маршрутов</h2><p>Снимок от ' +
+                                 text(inventory_full['created_at']) + '. Имена приватны; это не подтверждает '
+                                 'фактический маршрут. Настройки не изменяются.</p>' + ''.join(sections) + '</section>')
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
             raise ValueError("invalid event list")
