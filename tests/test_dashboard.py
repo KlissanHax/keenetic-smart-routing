@@ -289,6 +289,31 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn('от 1 до 30 доменов', page)
 
+    def test_selection_shows_only_saved_snapshot_overlaps(self):
+        data = {'candidates': [{'domain': 'sub.example.com', 'decision': 'manual_review_only'}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        snapshot = Path(self.temp.name) / 'routes.json'
+        saved = {'created_at': 'then', 'network_changes': False,
+                 'groups': [{'name': 'vpn', 'entries': ['example.com'], 'excluded_entries': [],
+                             'routes': [{'interface': 'Wireguard0'}]}]}
+        snapshot.write_text(json.dumps(saved), encoding='utf-8')
+        self.server.inventory_full_path = snapshot
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&domain=sub.example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('родительские: example.com', page)
+        self.assertIn('Актуальный маршрут и общие IP не проверены', page)
+        snapshot.unlink()
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        _, _, page = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&domain=sub.example.com')
+        self.assertIn('пересечения не проверялись', page)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'

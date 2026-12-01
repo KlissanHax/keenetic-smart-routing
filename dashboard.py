@@ -522,10 +522,28 @@ class Handler(BaseHTTPRequestHandler):
             selected = make_selection(self.selection_queue(), names)
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
+        overlap_html = '<p>Снимок роутера не подключён; пересечения не проверялись.</p>'
+        if self.server.inventory_full_path is not None:
+            try:
+                snapshot = read_inventory_full(self.server.inventory_full_path)
+                findings = review_groups(snapshot['groups'], selected)['candidates']
+                lines = []
+                for item in findings:
+                    for group in item['overlaps']:
+                        detail = ('; родительские: ' + (', '.join(group['configured_parents']) or 'нет') +
+                                  '; дочерние: ' + (', '.join(group['configured_children']) or 'нет') +
+                                  '; исключения: ' + (', '.join(group['related_exclusions']) or 'нет'))
+                        lines.append('<li>' + escape(item['candidate']) + ' / ' + escape(group['group']) +
+                                     escape(detail) + '</li>')
+                overlap_html = ('<p>Текстовые пересечения со снимком от ' + escape(snapshot['created_at']) +
+                                '. Актуальный маршрут и общие IP не проверены.</p>' +
+                                ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>'))
+            except (OSError, UnicodeError, ValueError, TypeError):
+                overlap_html = '<p>Снимок недоступен или повреждён; пересечения не проверялись.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea><p><a href="/selection">Назад</a></p>')
+                          '</textarea>' + overlap_html + '<p><a href="/selection">Назад</a></p>')
 
 
 def serve_bounded(server, seconds, clock=time.monotonic):
