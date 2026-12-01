@@ -153,7 +153,11 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
             inventory_section = '<section><h2>Снимок маршрутизации</h2><p>Не удалось прочитать полный снимок.</p></section>'
         else:
             sections = []
+            ru_flags = []
             for name, group in sorted(inventory_full['groups'].items()):
+                flagged = sorted(entry for entry in group['entries'] if excluded_from_vpn(entry))
+                if flagged and group['routes']:
+                    ru_flags.append('<li>' + text(name) + ': ' + text(', '.join(flagged)) + '</li>')
                 entries = sorted(group['entries'])
                 excluded = sorted(group['excluded_entries'])
                 if search and search.casefold() not in name.casefold():
@@ -168,10 +172,12 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 '</summary><p>DNS-маршруты: ' + text(routes) + '</p><p>Записи списка:</p><pre>' +
                                 text('\n'.join(entries)) + '</pre><p>Исключения списка:</p><pre>' +
                                 text('\n'.join(excluded)) + '</pre></details>')
+            ru_warning = ('<p>Записи .ru найдены в списках, к которым привязаны DNS-маршруты. '
+                          'Проверьте интерфейс и фактический путь отдельно:</p><ul>' + ''.join(ru_flags) + '</ul>') if ru_flags else ''
             inventory_section = ('<section><h2>Сохранённые списки DNS-маршрутов</h2><p>Снимок от ' +
                                  text(inventory_full['created_at']) + '. Имена приватны; это не подтверждает '
                                  'фактический маршрут. Настройки не изменяются. Поиск также фильтрует '
-                                 'сохранённые списки.</p>' + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
+                                 'сохранённые списки.</p>' + ru_warning + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
     overlap_section = ''
     if overlap_review is not None:
         rows = []

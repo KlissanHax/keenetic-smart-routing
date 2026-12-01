@@ -91,6 +91,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('&lt;unsafe&gt;', page)
         self.assertIn('&lt;vpn&gt;', page)
         self.assertIn('site.ru', page)  # Existing routes, not VPN proposals.
+        self.assertIn('Записи .ru найдены в списках', page)
         self.assertNotIn('<unsafe>', page)
         code, _, filtered = self.request(path='/?q=site.ru')
         self.assertEqual(code, 200)
