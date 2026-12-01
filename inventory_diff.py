@@ -10,15 +10,26 @@ MAX_GROUPS = 1000
 MAX_ENTRIES = 30000
 
 
-def read_bounded_file(path, limit):
+def open_regular_file(path):
     path = Path(path)
     if path.is_symlink():
         raise ValueError('symlink input is not supported')
     flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
     fd = os.open(path, flags)
-    with os.fdopen(fd, 'rb') as source:
+    source = os.fdopen(fd, 'rb')
+    try:
         info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('input must be a regular file')
+        return source
+    except Exception:
+        source.close()
+        raise
+
+
+def read_bounded_file(path, limit):
+    with open_regular_file(path) as source:
+        if os.fstat(source.fileno()).st_size > limit:
             raise ValueError('input must be a bounded regular file')
         raw = source.read(limit + 1)
     if len(raw) > limit:

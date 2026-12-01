@@ -2,6 +2,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import socket
 import tempfile
@@ -158,6 +159,15 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"Host": "example.com"})[0], 400)
         self.assertEqual(self.request(path="/../../queue.json")[0], 404)
         self.assertEqual(self.request(method="POST")[0], 405)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
+    def test_fifo_queue_fails_without_blocking_panel(self):
+        fifo = Path(self.temp.name) / 'queue-fifo'
+        os.mkfifo(fifo)
+        self.server.queue_path = fifo
+        self.assertEqual(self.request()[0], 503)
+        self.server.queue_path = self.queue
+        self.assertEqual(self.request()[0], 200)
 
     def test_duplicate_host_headers_are_rejected(self):
         port = self.server.server_port

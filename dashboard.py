@@ -14,7 +14,7 @@ from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
 from review_queue import make_queue, attach_available
 from comparison_store import load_directory
-from inventory_diff import load_snapshot, normalize, read_bounded_file
+from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file
 from rule_review import review_groups
 from export_selection import domain_name
 
@@ -81,7 +81,7 @@ def read_dns_comparison(path):
 
 
 def read_recent_events(path, limit=MAX_LOG_LINES):
-    with Path(path).open("rb") as source:
+    with open_regular_file(path) as source:
         source.seek(0, 2)
         end = source.tell()
         start = max(0, end - MAX_LOG_TAIL_BYTES)
@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, "Invalid query")
         try:
-            with self.server.queue_path.open("rb") as source:
+            with open_regular_file(self.server.queue_path) as source:
                 if self.server.queue_from_log:
                     source.seek(0, 2)
                     end = source.tell()
@@ -209,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                     lifecycle = latest_lifecycle(recent)
                     if self.server.log_path is not None:
                         events = recent[-MAX_LOG_LINES:]
-                except OSError:
+                except (OSError, ValueError):
                     if self.server.log_path is not None:
                         events = ["Журнал недоступен"]
             state = None
