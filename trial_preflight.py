@@ -1,0 +1,108 @@
+"""Read-only hints before a temporary isolated trial; never starts services."""
+import argparse
+import json
+import os
+from pathlib import Path
+
+
+def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd'), Path('/opt/etc/passwd')),
+                 group_paths=(Path('/etc/group'), Path('/opt/etc/group'))):
+    if (not isinstance(uid, int) or isinstance(uid, bool) or not isinstance(gid, int) or isinstance(gid, bool)
+            or not 1 <= uid <= 2147483647 or not 1 <= gid <= 2147483647 or uid == 65534 or gid == 65534):
+        raise ValueError('explicit non-root IDs other than nobody are required')
+    active_uid = False
+    active_gid = False
+    process_check_complete = True
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        entries, process_check_complete = [], False
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            with (entry / 'status').open(encoding='ascii', errors='strict') as source:
+                lines = source.read(65537)
+            if len(lines) > 65536:
+                process_check_complete = False
+                continue
+            uid_lines = [line for line in lines.splitlines() if line.startswith('Uid:')]
+            values = uid_lines[0].split()[1:] if len(uid_lines) == 1 else []
+            if len(values) != 4 or any(not value.isdigit() for value in values):
+                process_check_complete = False
+            elif uid in [int(value) for value in values]:
+                active_uid = True
+            gid_lines = [line for line in lines.splitlines() if line.startswith('Gid:')]
+            gids = gid_lines[0].split()[1:] if len(gid_lines) == 1 else []
+            supplementary = [line for line in lines.splitlines() if line.startswith('Groups:')]
+            groups = supplementary[0].split()[1:] if len(supplementary) == 1 else None
+            if len(gids) != 4 or groups is None or any(not value.isdigit() for value in gids + groups):
+                process_check_complete = False
+            elif gid in [int(value) for value in gids + groups]:
+                active_gid = True
+        except FileNotFoundError:
+            continue  # process exited during the scan
+        except (OSError, UnicodeError):
+            process_check_complete = False
+    configured_uid = False
+    passwd_check_complete = True
+    passwd_found = False
+    for path in passwd_paths:
+        try:
+            with path.open(encoding='utf-8', errors='strict') as source:
+                passwd_found = True
+                for line in source:
+                    fields = line.rstrip('\n').split(':')
+                    if len(fields) >= 4 and fields[2].isdigit() and int(fields[2]) == uid:
+                        configured_uid = True
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError):
+            passwd_check_complete = False
+    configured_gid = False
+    group_found = False
+    for path in group_paths:
+        try:
+            with path.open(encoding='utf-8', errors='strict') as source:
+                group_found = True
+                for line in source:
+                    fields = line.rstrip('\n').split(':')
+                    if len(fields) >= 3 and fields[2].isdigit() and int(fields[2]) == gid:
+                        configured_gid = True
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError):
+            passwd_check_complete = False
+    return {'uid_active': active_uid, 'gid_active': active_gid, 'process_check_complete': process_check_complete,
+            'uid_in_account_files': configured_uid, 'account_check_complete': passwd_check_complete and passwd_found and group_found,
+            'gid_in_group_files': configured_gid,
+            'scope': 'snapshot only; another process may start later and other account databases may exist'}
+
+
+def inspect(uid, gid):
+    result = id_conflicts(uid, gid)
+    try:
+        space = os.statvfs('/tmp')
+        free_bytes = space.f_bavail * space.f_frsize
+    except (AttributeError, OSError):
+        free_bytes = None
+    return {'id_checks': result, 'temporary_free_bytes': free_bytes,
+            'root_now': (os.geteuid() == 0) if hasattr(os, 'geteuid') else None,
+            'changes_made': False, 'ready_to_start': False,
+            'note': ('Read-only hints, not a reservation or guarantee of isolation, free memory, '
+                     'network safety, test readiness or recovery. No service is started.')}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--uid', required=True, type=int)
+    parser.add_argument('--gid', required=True, type=int)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(inspect(args.uid, args.gid), ensure_ascii=False, indent=2))
+    except ValueError as exc:
+        parser.exit(1, 'Preflight failed: %s\n' % exc)
+
+
+if __name__ == '__main__':
+    main()

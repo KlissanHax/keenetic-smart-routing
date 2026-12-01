@@ -10,11 +10,21 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from dashboard import Dashboard, read_recent_events
+from dashboard import Dashboard, read_recent_events, serve_bounded
 from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
+    def test_bounded_server_stops_at_deadline(self):
+        class Fake:
+            calls = 0
+            def handle_request(self):
+                self.calls += 1
+        server = Fake()
+        ticks = iter([10, 10, 10.5, 11])
+        serve_bounded(server, 1, clock=lambda: next(ticks))
+        self.assertEqual(server.calls, 2)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.queue = Path(self.temp.name) / "queue.json"

@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 import secrets
+import time
 from urllib.parse import parse_qsl, urlsplit
 
 from static_report import render
@@ -164,6 +165,10 @@ class Dashboard(HTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
     def log_message(self, format, *args):
         # Paths and headers can contain private data; do not log requests.
         pass
@@ -380,16 +385,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authenticated():
             return self.reply(401, 'Authentication required')
         expected_origin = 'http://127.0.0.1:' + str(self.server.server_port)
-        if (self.headers.get_all('Origin', []) != [expected_origin]
-                or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']
-                or self.headers.get_all('Transfer-Encoding', [])):
-            return self.reply(403, 'Invalid request')
         lengths = self.headers.get_all('Content-Length', [])
-        if len(lengths) != 1 or not lengths[0].isdigit() or len(lengths[0]) > 3 or not 1 <= int(lengths[0]) <= 256:
+        if (self.headers.get_all('Transfer-Encoding', []) or len(lengths) != 1
+                or not re.fullmatch(r'[0-9]{1,3}', lengths[0]) or not 1 <= int(lengths[0]) <= 256):
             return self.reply(400, 'Invalid request')
         try:
             self.connection.settimeout(3)
-            form = parse_qsl(self.rfile.read(int(lengths[0])).decode('ascii'), strict_parsing=True, max_num_fields=1)
+            raw = self.rfile.read(int(lengths[0]))
+            if len(raw) != int(lengths[0]):
+                raise ValueError('incomplete request')
+            if (self.headers.get_all('Origin', []) != [expected_origin]
+                    or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
+                return self.reply(403, 'Invalid request')
+            form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=1)
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
         pending = self.server.pending_stop
@@ -416,6 +424,17 @@ class Handler(BaseHTTPRequestHandler):
                    '<a href="/stop-status">Проверить состояние</a>')
 
 
+def serve_bounded(server, seconds, clock=time.monotonic):
+    """Stop accepting requests at the deadline, independent of observer state."""
+    deadline = clock() + seconds
+    while True:
+        left = deadline - clock()
+        if left <= 0:
+            break
+        server.timeout = min(1.0, left)
+        server.handle_request()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("queue", type=Path)
@@ -431,6 +450,7 @@ def main():
     parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
+    parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
@@ -440,6 +460,8 @@ def main():
         parser.error("refresh must be 0 or between 30 and 300 seconds")
     if args.control_dir is not None and args.log is None and not args.from_log:
         parser.error('control requires the observer log')
+    if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
+        parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     if args.control_dir is not None:
@@ -448,7 +470,10 @@ def main():
     print("Session password: " + server.password, flush=True)
     print("Only use on a trusted computer. Stop with Ctrl+C.", flush=True)
     try:
-        server.serve_forever(poll_interval=0.5)
+        if args.lifetime_seconds:
+            serve_bounded(server, args.lifetime_seconds)
+        else:
+            server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
     finally:
