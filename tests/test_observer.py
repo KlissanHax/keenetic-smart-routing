@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from unittest.mock import patch
 
-from observer import main, name_from_query, validate_drop_ids, verify_drop_ids
+from observer import compact_seen, main, name_from_query, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -21,6 +21,16 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_capacity_pruning_is_rate_limited(self):
+        cache = {str(i): 10 for i in range(4096)}
+        compacted, next_prune = compact_seen(cache, 20, 0, 60)
+        self.assertEqual(len(compacted), 4096)
+        self.assertEqual(next_prune, 50)
+        same, deadline = compact_seen(compacted, 49, next_prune, 1)
+        self.assertIs(same, compacted)
+        self.assertEqual(deadline, 50)
+        cleared, _ = compact_seen(compacted, 50, deadline, 1)
+        self.assertEqual(cleared, {})
     def test_drop_ids_must_be_non_root_integers(self):
         validate_drop_ids(1234, 2345)
         for uid, gid in ((0, 1), (1, 0), (-1, 2), (1, True), (2147483648, 1)):

@@ -21,6 +21,15 @@ events = queue.Queue(maxsize=256)
 stop = threading.Event()
 records = 0
 log_lock = threading.Lock()
+
+
+def compact_seen(cache, now, next_prune, ttl):
+    """Avoid an O(capacity) scan for every packet during a name flood."""
+    if len(cache) >= 4096 and now >= next_prune:
+        return {key: value for key, value in cache.items() if now - value < ttl}, now + 30
+    return cache, next_prune
+
+
 def log_event(stage, domain, result=''):
     global records
     with log_lock:
@@ -106,6 +115,8 @@ def main(argv=None):
         raise RuntimeError('saved user and group IDs cannot be verified')
     seen = {}
     reply_seen = {}
+    next_seen_prune = 0
+    next_reply_prune = 0
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
     os.setgroups([])
     os.setgid(gid)
@@ -144,14 +155,13 @@ def main(argv=None):
             if reply:
                 reply_key = (reply['domain'], reply['type'], reply['response'])
                 if now - reply_seen.get(reply_key, -61) >= 60:
-                    if len(reply_seen) >= 4096:
-                        reply_seen = {k: v for k, v in reply_seen.items() if now - v < 60}
+                    reply_seen, next_reply_prune = compact_seen(reply_seen, now, next_reply_prune, 60)
                     if len(reply_seen) < 4096:
                         reply_seen[reply_key] = now
                         log_event('dns_reply', reply['domain'], json.dumps({'type': reply['type'], 'response': reply['response']}, separators=(',', ':')))
         domain = name_from_query(packet)
         if domain and now - seen.get(domain, -3601) >= 3600:
-            if len(seen) >= 4096: seen = {k:v for k,v in seen.items() if now-v < 3600}
+            seen, next_seen_prune = compact_seen(seen, now, next_seen_prune, 3600)
             if len(seen) >= 4096: continue
             log_event('seen', domain)
             try:
