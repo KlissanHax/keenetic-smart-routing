@@ -4,6 +4,7 @@ Output is local and can contain private domain names. It is not proof of the
 actual route of a connection: policies, DNS, IPv6 and shared IPs also matter.
 """
 import argparse
+from datetime import datetime, timezone
 import json
 import re
 import subprocess
@@ -109,7 +110,8 @@ def inventory(groups_text, routes_text):
         if fields['group'] not in groups or not NAME.fullmatch(fields['interface']):
             raise ValueError('route references unknown group or interface')
         groups[fields['group']]['routes'].append({k: fields[k] for k in ('interface', 'policy', 'auto', 'reject') if k in fields})
-    return {'groups': [{**group, 'ru_entries': [d for d in group['entries'] if excluded_from_vpn(d)]}
+    return {'created_at': datetime.now(timezone.utc).isoformat(),
+            'groups': [{**group, 'ru_entries': [d for d in group['entries'] if excluded_from_vpn(d)]}
                        for group in groups.values()],
             'scope': 'configured DNS routes only; effective traffic path is not verified',
             'network_changes': False}

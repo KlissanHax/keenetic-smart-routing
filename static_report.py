@@ -53,7 +53,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -103,6 +103,17 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
+    inventory_section = ""
+    if inventory_summary is not None:
+        if inventory_summary is False:
+            inventory_section = '<section><h2>Снимок маршрутизации</h2><p>Не удалось прочитать снимок.</p></section>'
+        else:
+            groups = inventory_summary['groups']
+            inventory_section = ('<section><h2>Снимок DNS-маршрутов</h2><p>Время создания: ' +
+                                 text(inventory_summary['created_at']) + '. Списков: ' + str(len(groups)) +
+                                 ', записей .ru: ' + str(sum(g['ru_count'] for g in groups)) +
+                                 '. Это ранее сохранённый снимок настроек, а не проверка фактического маршрута. '
+                                 'Панель не изменяет роутер.</p></section>')
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
             raise ValueError("invalid event list")
@@ -134,7 +145,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + inventory_section + events_section + """
 </main></body></html>"""
 
 

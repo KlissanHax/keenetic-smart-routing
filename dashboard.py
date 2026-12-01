@@ -18,6 +18,26 @@ MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
 MAX_LOG_LINES = 30
 MAX_LOG_LINE_CHARS = 1000
+MAX_INVENTORY_BYTES = 65536
+
+
+def read_inventory_summary(path):
+    with Path(path).open('rb') as source:
+        data = source.read(MAX_INVENTORY_BYTES + 1)
+    if len(data) > MAX_INVENTORY_BYTES:
+        raise ValueError('inventory summary too large')
+    item = json.loads(data.decode('utf-8-sig'))
+    if (not isinstance(item, dict) or item.get('network_changes') is not False
+            or not isinstance(item.get('created_at'), str) or len(item['created_at']) > 40
+            or not isinstance(item.get('groups'), list) or len(item['groups']) > 100):
+        raise ValueError('invalid inventory summary')
+    for group in item['groups']:
+        if not isinstance(group, dict) or set(group) != {'entry_count', 'ru_count', 'route_count'}:
+            raise ValueError('invalid inventory counts')
+        if any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100000
+               for value in group.values()) or group['ru_count'] > group['entry_count']:
+            raise ValueError('invalid inventory counts')
+    return item
 
 
 def read_recent_events(path, limit=MAX_LOG_LINES):
@@ -34,10 +54,11 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
+        self.inventory_path = Path(inventory_path) if inventory_path is not None else None
         self.log_path = Path(log_path) if log_path is not None else None
         if observer_pid is not None and (not isinstance(observer_pid, int) or isinstance(observer_pid, bool) or not 1 <= observer_pid <= 4194304):
             raise ValueError("invalid observer PID")
@@ -160,8 +181,14 @@ class Handler(BaseHTTPRequestHandler):
                 state = inspect_observer(self.server.observer_pid, expected_identity=identity)
             if lifecycle is not None:
                 state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + ". " + lifecycle_freshness(lifecycle)
+            inventory_summary = None
+            if self.server.inventory_path is not None:
+                try:
+                    inventory_summary = read_inventory_summary(self.server.inventory_path)
+                except (OSError, ValueError, UnicodeError, TypeError):
+                    inventory_summary = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
-                          refresh_seconds=self.server.refresh_seconds)
+                          refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
         self.reply(200, page)
@@ -179,6 +206,7 @@ def main():
     parser.add_argument("--pid", type=int, help="optional local observer PID; process presence is not proof of activity")
     parser.add_argument("--refresh", type=int, default=0, help="optional browser refresh in seconds (30 to 300)")
     parser.add_argument("--comparison-dir", type=Path, help="optional private directory with saved comparison files")
+    parser.add_argument("--inventory-summary", type=Path, help="optional saved read-only router summary")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
@@ -186,7 +214,7 @@ def main():
         parser.error("invalid observer PID")
     if args.refresh != 0 and not 30 <= args.refresh <= 300:
         parser.error("refresh must be 0 or between 30 and 300 seconds")
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
     print("Session password: " + server.password, flush=True)

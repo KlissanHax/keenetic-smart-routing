@@ -61,6 +61,22 @@ class DashboardTests(unittest.TestCase):
         self.write_queue(["second.example"])
         self.assertIn("second.example", self.request()[2])
 
+    def test_inventory_summary_is_read_only_bounded_and_escaped(self):
+        summary = Path(self.temp.name) / 'summary.json'
+        self.server.inventory_path = summary
+        data = {'created_at': '<script>', 'network_changes': False,
+                'groups': [{'entry_count': 4, 'ru_count': 2, 'route_count': 1}]}
+        summary.write_text(json.dumps(data), encoding='utf-8')
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('записей .ru: 2', page)
+        self.assertIn('&lt;script&gt;', page)
+        self.assertIn('не проверка фактического маршрута', page)
+        data['groups'][0]['ru_count'] = 5
+        summary.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать снимок', self.request()[2])
+        self.assertIn('first.example', self.request()[2])
+
     def test_optional_refresh_is_bounded(self):
         self.server.refresh_seconds = 30
         code, _, page = self.request()
