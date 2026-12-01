@@ -187,7 +187,9 @@ class DashboardTests(unittest.TestCase):
              patch('dashboard.open_control_dir', side_effect=lambda _: os.open(os.devnull, os.O_RDONLY)), \
              patch('dashboard.request_stop') as stop:
             self.assertIn('Остановить наблюдатель', self.request()[2])
-            self.assertEqual(self.request(path='/control')[0], 200)
+            code, response_headers, _ = self.request(path='/control')
+            self.assertEqual(code, 200)
+            self.assertEqual(dict(response_headers)['Referrer-Policy'], 'same-origin')
             token = self.server.pending_stop[0]
             body = 'token=' + token
             headers = {'Content-Type': 'application/x-www-form-urlencoded'}

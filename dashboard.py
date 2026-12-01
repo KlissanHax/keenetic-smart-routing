@@ -26,6 +26,13 @@ MAX_LOG_TAIL_BYTES = 64 * 1024
 MAX_LOG_LINES = 30
 MAX_LOG_LINE_CHARS = 1000
 MAX_INVENTORY_BYTES = 65536
+CONTROL_STYLE = ('<!doctype html><html lang="ru"><meta charset="utf-8">'
+                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                 '<style>body{font:16px system-ui,sans-serif;background:#101820;color:#edf2f6;'
+                 'max-width:760px;margin:3rem auto;padding:0 1.5rem;line-height:1.55}'
+                 'p{color:#c6d2dc}a{color:#9dc9ec}button{font:inherit;padding:.7rem 1rem;'
+                 'background:#b7313b;color:white;border:0;border-radius:.4rem;cursor:pointer}'
+                 'form{margin:1.4rem 0}</style>')
 
 
 def read_inventory_summary(path):
@@ -160,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
         # Paths and headers can contain private data; do not log requests.
         pass
 
-    def reply(self, status, body):
+    def reply(self, status, body, referrer_policy='no-referrer'):
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -170,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", referrer_policy)
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
         self.send_header("Connection", "close")
@@ -212,17 +219,18 @@ class Handler(BaseHTTPRequestHandler):
         self.server.pending_stop = None
         instance = self.current_control_instance()
         if instance is None:
-            return self.reply(200, '<meta charset="utf-8"><h1>Остановить наблюдатель</h1>'
+            return self.reply(200, CONTROL_STYLE + '<h1>Остановить наблюдатель</h1>'
                               '<p>Нельзя безопасно подтвердить работающий экземпляр или доступ к управлению. '
                               'Проверьте журнал, права и режим запуска.</p><a href="/">Назад</a>')
         nonce = secrets.token_urlsafe(32)
         self.server.pending_stop = (nonce, instance['pid'], instance['identity'], instance['control_token'])
-        return self.reply(200, '<meta charset="utf-8"><h1>Остановить наблюдатель?</h1>'
+        return self.reply(200, CONTROL_STYLE + '<h1>Остановить наблюдатель?</h1>'
                           '<p>Будет отправлен запрос конкретному запущенному наблюдателю. '
                           'VPN, DNS и маршруты кнопка не меняет. Запрос не гарантирует остановку: '
                           'после нажатия проверьте состояние в журнале.</p>'
                           '<form method="post" action="/stop"><input type="hidden" name="token" value="' + nonce + '">'
-                          '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>')
+                          '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>',
+                          referrer_policy='same-origin')
 
     def do_GET(self):
         if not self.valid_host():
@@ -378,8 +386,8 @@ class Handler(BaseHTTPRequestHandler):
                 os.close(fd)
         except (OSError, ValueError):
             return self.reply(503, '<meta charset="utf-8">Не удалось отправить запрос остановки. <a href="/control">Назад</a>')
-        self.reply(200, '<meta charset="utf-8">Запрос отправлен. Это ещё не подтверждение остановки; проверьте журнал. '
-                   'VPN, DNS и маршруты не изменены. <a href="/">К панели</a>')
+        self.reply(200, CONTROL_STYLE + '<h1>Запрос отправлен</h1><p>Это ещё не подтверждение остановки; проверьте журнал. '
+                   'VPN, DNS и маршруты не изменены.</p> <a href="/">К панели</a>')
 
 
 def main():
