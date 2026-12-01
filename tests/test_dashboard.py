@@ -92,6 +92,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('&lt;vpn&gt;', page)
         self.assertIn('site.ru', page)  # Existing routes, not VPN proposals.
         self.assertNotIn('<unsafe>', page)
+        code, _, filtered = self.request(path='/?q=site.ru')
+        self.assertEqual(code, 200)
+        self.assertIn('site.ru', filtered)
+        self.assertNotIn('&lt;unsafe&gt;', filtered)
+        self.assertIn('показано записей: 1 из 2', filtered)
         data['groups'][0]['entries'] = ['duplicate', 'duplicate']
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать полный снимок', self.request()[2])

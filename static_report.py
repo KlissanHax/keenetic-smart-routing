@@ -91,7 +91,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         source_description = "Очередь перечитывается при обновлении страницы. " + text(state)
     else:
         source_description = "Это локальный снимок, а не текущее состояние сканера."
-    search_form = ('<form method="get" action="/"><label for="q">Поиск по домену и журналу</label> '
+    search_form = ('<form method="get" action="/"><label for="q">Поиск по домену, спискам и журналу</label> '
                    '<input id="q" name="q" maxlength="100" value="' + text(search) + '"> '
                    '<button type="submit">Найти</button></form>') if live else ""
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
@@ -125,15 +125,24 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         else:
             sections = []
             for name, group in sorted(inventory_full['groups'].items()):
+                entries = sorted(group['entries'])
+                excluded = sorted(group['excluded_entries'])
+                if search and search.casefold() not in name.casefold():
+                    entries = [entry for entry in entries if search.casefold() in entry.casefold()]
+                    excluded = [entry for entry in excluded if search.casefold() in entry.casefold()]
+                    if not entries and not excluded:
+                        continue
                 routes = ', '.join(', '.join('%s=%s' % (key, value) for key, value in route)
                                    for route in sorted(group['routes'])) or 'не указаны'
-                sections.append('<details><summary>' + text(name) + ' — записей: ' + str(len(group['entries'])) +
+                sections.append('<details><summary>' + text(name) + ' — показано записей: ' + str(len(entries)) +
+                                ' из ' + str(len(group['entries'])) +
                                 '</summary><p>DNS-маршруты: ' + text(routes) + '</p><p>Записи списка:</p><pre>' +
-                                text('\n'.join(sorted(group['entries']))) + '</pre><p>Исключения списка:</p><pre>' +
-                                text('\n'.join(sorted(group['excluded_entries']))) + '</pre></details>')
+                                text('\n'.join(entries)) + '</pre><p>Исключения списка:</p><pre>' +
+                                text('\n'.join(excluded)) + '</pre></details>')
             inventory_section = ('<section><h2>Сохранённые списки DNS-маршрутов</h2><p>Снимок от ' +
                                  text(inventory_full['created_at']) + '. Имена приватны; это не подтверждает '
-                                 'фактический маршрут. Настройки не изменяются.</p>' + ''.join(sections) + '</section>')
+                                 'фактический маршрут. Настройки не изменяются. Поиск также фильтрует '
+                                 'сохранённые списки.</p>' + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
             raise ValueError("invalid event list")
