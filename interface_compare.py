@@ -38,6 +38,8 @@ def redirect_host(host, location):
 def request(interface, host, address, read_body=False):
     if not ipaddress.ip_address(address).is_global:
         raise ValueError("non-public destination")
+    if not hasattr(socket, "SO_BINDTODEVICE"):
+        raise OSError("interface binding is unavailable")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
         raw.settimeout(5)
         raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode("ascii") + b"\0")

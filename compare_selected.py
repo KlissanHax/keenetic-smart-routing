@@ -1,0 +1,89 @@
+"""Run bounded, explicitly selected comparisons; never modifies router settings."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+
+from export_selection import make_selection
+from interface_compare import measure
+from private_file import write_private_new
+
+MAX_SELECTED = 3
+MAX_QUEUE_BYTES = 5 * 1024 * 1024
+
+
+def private_directory(path):
+    directory = Path(path)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or directory.is_symlink():
+        raise ValueError("output must be an existing non-symlink directory")
+    if os.name == "posix" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
+        raise ValueError("output directory must be owned by this user and private (0700)")
+    return directory
+
+
+def selected_targets(queue, domains, directory):
+    if not 1 <= len(domains) <= MAX_SELECTED:
+        raise ValueError("select one to three domains")
+    selected = make_selection(queue, domains)
+    root = private_directory(directory)
+    paths = [(name, root / ("comparison-" + hashlib.sha256(name.encode("ascii")).hexdigest()[:16] + ".json"))
+             for name in selected]
+    if len({path for _, path in paths}) != len(paths):
+        raise ValueError("output filename collision")
+    if any(os.path.lexists(path) for _, path in paths):
+        raise FileExistsError("comparison output already exists; choose an empty private directory")
+    return paths
+
+
+def validate_interfaces(first, second):
+    if not hasattr(socket, "SO_BINDTODEVICE"):
+        raise ValueError("interface binding is unavailable")
+    if first == second:
+        raise ValueError("interfaces must differ")
+    for interface in (first, second):
+        if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface):
+            raise ValueError("invalid interface name")
+        socket.if_nametoindex(interface)
+
+
+def run_selected(queue, domains, first, second, directory):
+    paths = selected_targets(queue, domains, directory)
+    validate_interfaces(first, second)
+    for domain, output in paths:
+        try:
+            result = measure(domain, first, second)
+        except (OSError, ValueError) as exc:
+            result = {"domain": domain, "observations": [], "egress_distinct": None,
+                      "review_hint": "insufficient_evidence", "automatic_route_change": False,
+                      "dns_route": "system_default_unverified", "error": type(exc).__name__}
+        write_private_new(output, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    return len(paths)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("queue", type=Path)
+    parser.add_argument("first_interface")
+    parser.add_argument("second_interface")
+    parser.add_argument("domains", nargs="+")
+    parser.add_argument("--out-dir", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        with args.queue.open("rb") as source:
+            data = source.read(MAX_QUEUE_BYTES + 1)
+        if len(data) > MAX_QUEUE_BYTES:
+            raise ValueError("queue file exceeds size limit")
+        queue = json.loads(data.decode("utf-8-sig"))
+        count = run_selected(queue, args.domains, args.first_interface, args.second_interface, args.out_dir)
+        print("Saved %d local comparison files; no routing rules changed." % count)
+    except (OSError, ValueError, TypeError, UnicodeError) as exc:
+        parser.exit(1, "Comparison stopped: " + type(exc).__name__ + "\n")
+
+
+if __name__ == "__main__":
+    main()
