@@ -109,6 +109,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                    '<button type="submit">Найти</button></form>') if live else ""
     control_link = ('<p><a href="/control">Остановить наблюдатель</a> — потребуется подтверждение.</p>'
                     if live and control_enabled else '')
+    selection_link = ('<p><a href="/selection">Выбрать домены для предварительного просмотра</a></p>'
+                      if live else '')
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
                     if queue.get("partial_history") is True else "")
     comparison_note = ""
@@ -273,6 +275,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 """ + refresh_note + """
 """ + control_link + """
+""" + selection_link + """
 """ + search_form + """
 <p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
 """ + partial_note + """

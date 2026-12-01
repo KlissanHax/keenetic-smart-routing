@@ -232,6 +232,52 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('/control', self.request()[2])
         self.assertEqual(self.request(path='/control')[0], 200)
 
+    def test_selection_preview_never_selects_ru_or_changes_queue(self):
+        data = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'},
+                               {'domain': 'example.ru', 'decision': 'manual_review_only'}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        code, headers, page = self.request(path='/selection')
+        self.assertEqual(code, 200)
+        self.assertEqual(dict(headers)['Referrer-Policy'], 'same-origin')
+        self.assertIn('value="example.com"', page)
+        self.assertNotIn('value="example.ru"', page)
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        body = 'token=' + token + '&domain=example.com'
+        code, _, page = self.request('POST', '/selection', headers=headers, body=body)
+        self.assertEqual(code, 200)
+        self.assertIn('example.com</textarea>', page)
+        self.assertIn('Настройки не изменены', page)
+        self.assertEqual(json.loads(self.queue.read_text(encoding='utf-8')), data)
+        self.assertEqual(self.request('POST', '/selection', headers=headers, body=body)[0], 403)
+
+    def test_selection_rechecks_current_queue_and_rejects_ru(self):
+        data = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
+        self.assertEqual(self.request('POST', '/selection', headers=headers,
+                                      body='token=' + token + '&domain=example.com')[0], 409)
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        self.assertEqual(self.request('POST', '/selection', headers=headers,
+                                      body='token=' + token + '&domain=example.ru')[0], 409)
+
+    def test_selection_rejects_cross_origin_without_consuming_nonce(self):
+        data = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://attacker.example', 'Content-Type': 'application/x-www-form-urlencoded'}
+        self.assertEqual(self.request('POST', '/selection', headers=headers,
+                                      body='token=' + token + '&domain=example.com')[0], 403)
+        self.assertEqual(self.server.pending_selection, token)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'

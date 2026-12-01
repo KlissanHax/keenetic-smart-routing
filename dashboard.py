@@ -20,6 +20,8 @@ from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file
 from rule_review import review_groups
 from export_selection import domain_name
+from export_selection import make_selection
+from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
@@ -149,6 +151,7 @@ class Dashboard(HTTPServer):
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.pending_stop = None
+        self.pending_selection = None
         self.stop_watched = None
         if self.inventory_path is not None and self.inventory_full_path is not None:
             raise ValueError('choose one inventory display mode')
@@ -221,6 +224,59 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return None
 
+    def selection_queue(self):
+        with open_regular_file(self.server.queue_path) as source:
+            if self.server.queue_from_log:
+                source.seek(0, 2)
+                end = source.tell()
+                start = max(0, end - MAX_QUEUE_BYTES)
+                source.seek(start)
+                raw = source.read(end - start)
+                if start:
+                    index = raw.find(b'\n')
+                    raw = raw[index + 1:] if index >= 0 else b''
+            else:
+                raw = source.read(MAX_QUEUE_BYTES + 1)
+                if len(raw) > MAX_QUEUE_BYTES:
+                    raise ValueError('queue too large')
+        text = raw.decode('utf-8-sig')
+        return make_queue(summarize(text.splitlines())) if self.server.queue_from_log else json.loads(text)
+
+    def selection_page(self):
+        self.server.pending_selection = None
+        try:
+            queue = self.selection_queue()
+            if not isinstance(queue, dict) or not isinstance(queue.get('candidates'), list) or len(queue['candidates']) > 5000:
+                raise ValueError('invalid queue')
+            names, seen = [], set()
+            for item in queue['candidates']:
+                if not isinstance(item, dict) or item.get('decision') != 'manual_review_only':
+                    continue
+                try:
+                    name = domain_name(item.get('domain'))
+                    if name == item['domain'] and name not in seen:
+                        names.append(name)
+                        seen.add(name)
+                        if len(names) >= 1000:
+                            break
+                except ValueError:
+                    continue
+        except (OSError, ValueError, UnicodeError, TypeError):
+            return self.reply(503, CONTROL_STYLE + '<h1>Очередь недоступна</h1><a href="/">Назад</a>')
+        if not names:
+            return self.reply(200, CONTROL_STYLE + '<h1>Нет кандидатов для выбора</h1><a href="/">Назад</a>')
+        nonce = secrets.token_urlsafe(32)
+        self.server.pending_selection = nonce
+        options = ''.join('<label><input type="checkbox" name="domain" value="' + escape(name, quote=True) +
+                          '"> ' + escape(name) + '</label><br>' for name in names)
+        return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр выбранных доменов</h1>'
+                          '<p>Выбери до 30 имён. Домен и его поддомены могут затронуть другие сервисы; '
+                          'результат нужно проверить вручную. Настройки не изменятся.</p>'
+                          '<p>Показано не более 1000 кандидатов. .ru исключены.</p>'
+                          '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">' +
+                          options + '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
+                          referrer_policy='same-origin')
+
     def stop_status_page(self):
         watched = self.server.stop_watched
         path = self.server.log_path or (self.server.queue_path if self.server.queue_from_log else None)
@@ -273,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.control_page()
         if parsed.path == '/stop-status' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.stop_status_page()
+        if parsed.path == '/selection' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
+            return self.selection_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
         try:
@@ -382,6 +440,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, page)
 
     def do_POST(self):
+        if self.path == '/selection':
+            return self.do_selection()
         if self.path != '/stop':
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
@@ -426,6 +486,45 @@ class Handler(BaseHTTPRequestHandler):
                    '<h1>Запрос отправлен</h1><p>Это ещё не подтверждение остановки. '
                    'Панель проверит журнал; VPN, DNS и маршруты не изменены.</p> '
                    '<a href="/stop-status">Проверить состояние</a>')
+
+    def do_selection(self):
+        if not self.valid_host():
+            return self.reply(400, 'Invalid host')
+        if not self.authenticated():
+            return self.reply(401, 'Authentication required')
+        lengths = self.headers.get_all('Content-Length', [])
+        if (self.headers.get_all('Transfer-Encoding', []) or len(lengths) != 1
+                or not re.fullmatch(r'[0-9]{1,4}', lengths[0]) or not 1 <= int(lengths[0]) <= 8192):
+            return self.reply(400, 'Invalid request')
+        try:
+            self.connection.settimeout(3)
+            raw = self.rfile.read(int(lengths[0]))
+            if len(raw) != int(lengths[0]):
+                raise ValueError('incomplete request')
+            if (self.headers.get_all('Origin', []) != ['http://127.0.0.1:' + str(self.server.server_port)]
+                    or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
+                return self.reply(403, 'Invalid request')
+            form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=31)
+            tokens = [value for key, value in form if key == 'token']
+            names = [value for key, value in form if key == 'domain']
+            if any(key not in ('token', 'domain') for key, _ in form) or len(tokens) != 1 or not 1 <= len(names) <= 30:
+                raise ValueError('invalid selection')
+        except (OSError, UnicodeError, ValueError):
+            return self.reply(400, 'Invalid request')
+        nonce = self.server.pending_selection
+        self.server.pending_selection = None
+        if not nonce or not re.fullmatch(r'[A-Za-z0-9_-]{43}', tokens[0]) or not secrets.compare_digest(tokens[0], nonce):
+            return self.reply(403, 'Invalid confirmation')
+        try:
+            if len(set(names)) != len(names):
+                raise ValueError('duplicate domain')
+            selected = make_selection(self.selection_queue(), names)
+        except (OSError, UnicodeError, ValueError, TypeError):
+            return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
+        return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
+                          'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
+                          '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
+                          '</textarea><p><a href="/selection">Назад</a></p>')
 
 
 def serve_bounded(server, seconds, clock=time.monotonic):
