@@ -15,6 +15,7 @@ def run():
     from keenetic_inventory import inventory
     from report import summarize
     from review_queue import make_queue
+    import observer
 
     results = {}
     results['ru_exclusion'] = excluded_from_vpn('site.ru') and not excluded_from_vpn('site.ru.com')
@@ -31,6 +32,22 @@ def run():
     results['route_inventory_parser'] = inventory(groups, routes)['groups'][0]['ru_entries'] == ['example.ru']
     sample = '2026-01-01 00:00:00 result site.ru dns_error'
     results['review_does_not_propose_ru'] = not make_queue(summarize([sample]), minimum=1)['candidates']
+    original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
+    class NoActiveQueue:
+        def put_nowait(self, value):
+            raise RuntimeError('passive mode queued an active probe')
+    def no_thread(*args, **kwargs):
+        raise RuntimeError('passive mode started a worker')
+    try:
+        observer.events = NoActiveQueue()
+        observer.log_event = lambda *args: None
+        observer.threading.Thread = no_thread
+        seen = {}
+        observer.start_worker(True)
+        observer.dispatch_observation('example.com', 123, seen, True)
+        results['passive_mode_no_active_probe'] = seen.get('example.com') == 123
+    finally:
+        observer.events, observer.log_event, observer.threading.Thread = original_events, original_log, original_thread
     return results
 
 
