@@ -12,7 +12,11 @@ def at_or_below(name, parent):
 
 
 def review(snapshot, names):
-    groups = normalize(snapshot)
+    return review_groups(normalize(snapshot), names)
+
+
+def review_groups(groups, names):
+    """Review a previously normalized snapshot without network access."""
     if not isinstance(names, list) or not 1 <= len(names) <= 30:
         raise ValueError('select between 1 and 30 domains')
     selected = [domain_name(name) for name in names]

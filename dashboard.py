@@ -14,6 +14,7 @@ from report import summarize
 from review_queue import make_queue, attach_available
 from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize
+from rule_review import review_groups
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
@@ -198,6 +199,7 @@ class Handler(BaseHTTPRequestHandler):
                 state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + ". " + lifecycle_freshness(lifecycle)
             inventory_summary = None
             inventory_full = None
+            overlap_review = None
             if self.server.inventory_path is not None:
                 try:
                     inventory_summary = read_inventory_summary(self.server.inventory_path)
@@ -208,9 +210,14 @@ class Handler(BaseHTTPRequestHandler):
                     inventory_full = read_inventory_full(self.server.inventory_full_path)
                 except (OSError, ValueError, UnicodeError, TypeError):
                     inventory_full = False
+            if inventory_full and search:
+                try:
+                    overlap_review = review_groups(inventory_full['groups'], [search])['candidates'][0]
+                except ValueError:
+                    pass  # Search terms and excluded .ru names remain searchable.
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
-                          inventory_full=inventory_full)
+                          inventory_full=inventory_full, overlap_review=overlap_review)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
         self.reply(200, page)

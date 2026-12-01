@@ -56,7 +56,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -143,6 +143,17 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                  text(inventory_full['created_at']) + '. Имена приватны; это не подтверждает '
                                  'фактический маршрут. Настройки не изменяются. Поиск также фильтрует '
                                  'сохранённые списки.</p>' + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
+    overlap_section = ''
+    if overlap_review is not None:
+        rows = []
+        for overlap in overlap_review['overlaps']:
+            rows.append('<li>' + text(overlap['group']) + ': родительские записи — ' +
+                        text(', '.join(overlap['configured_parents']) or 'нет') + '; дочерние — ' +
+                        text(', '.join(overlap['configured_children']) or 'нет') + '; связанные исключения — ' +
+                        text(', '.join(overlap['related_exclusions']) or 'нет') + '</li>')
+        overlap_section = ('<section><h2>Пересечения для ' + text(overlap_review['candidate']) +
+                           '</h2><p>Сравнение имён в сохранённом снимке, а не проверка фактического маршрута '
+                           'или безопасности правила.</p>' + ('<ul>' + ''.join(rows) + '</ul>' if rows else '<p>Совпадений в снимке нет.</p>') + '</section>')
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
             raise ValueError("invalid event list")
@@ -174,7 +185,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + inventory_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + overlap_section + inventory_section + events_section + """
 </main></body></html>"""
 
 
