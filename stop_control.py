@@ -18,6 +18,8 @@ def eligible_instance(lifecycle, proc_root=Path('/proc')):
     pid, identity, token = lifecycle.get('pid'), lifecycle.get('identity'), lifecycle.get('control_token')
     if (not isinstance(pid, int) or isinstance(pid, bool) or not 1 <= pid <= 4194304
             or not isinstance(identity, dict) or set(identity) != {'boot_id', 'start_ticks'}
+            or not isinstance(identity['boot_id'], str) or not re.fullmatch(r'[0-9a-f-]{32,64}', identity['boot_id'])
+            or not isinstance(identity['start_ticks'], int) or isinstance(identity['start_ticks'], bool) or identity['start_ticks'] < 0
             or not isinstance(token, str) or not TOKEN.fullmatch(token)
             or not hasattr(os, 'geteuid') or os.geteuid() == 0):
         return False
@@ -42,6 +44,12 @@ def eligible_instance(lifecycle, proc_root=Path('/proc')):
 
 def instance_ended(pid, identity, proc_root=Path('/proc')):
     """Return True only when the recorded process is gone or a zombie."""
+    if (not isinstance(pid, int) or isinstance(pid, bool) or not 1 <= pid <= 4194304
+            or not isinstance(identity, dict) or set(identity) != {'boot_id', 'start_ticks'}
+            or not isinstance(identity['boot_id'], str) or not re.fullmatch(r'[0-9a-f-]{32,64}', identity['boot_id'])
+            or not isinstance(identity['start_ticks'], int)
+            or isinstance(identity['start_ticks'], bool) or identity['start_ticks'] < 0):
+        return None
     root = Path(proc_root)
     if not root.is_dir():
         return None

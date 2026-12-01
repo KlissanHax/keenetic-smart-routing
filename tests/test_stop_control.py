@@ -76,3 +76,5 @@ class StopControlTests(unittest.TestCase):
             (process / 'stat').write_bytes(b'123 (python) Z 1 2 3')
             self.assertTrue(instance_ended(123, identity, root))
             self.assertIsNone(instance_ended(123, identity, root / 'missing'))
+            self.assertIsNone(instance_ended('../123', identity, root))
+            self.assertIsNone(instance_ended(123, {'boot_id': 'a' * 32, 'start_ticks': True}, root))
