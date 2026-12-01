@@ -1,5 +1,6 @@
 """Explicit UDP DNS code comparison across interfaces; no route changes."""
 import argparse
+from datetime import datetime, timezone
 import ipaddress
 import json
 import secrets
@@ -62,7 +63,8 @@ def compare(name, resolver, interfaces, qtype=1):
             results.append({'interface': interface, 'result': measure_one(interface, str(address), name, qtype)})
         except (OSError, ValueError) as exc:
             results.append({'interface': interface, 'error': type(exc).__name__})
-    return {'domain': name, 'question_type': 'A' if qtype == 1 else 'AAAA',
+    return {'domain': name, 'created_at': datetime.now(timezone.utc).isoformat(),
+            'question_type': 'A' if qtype == 1 else 'AAAA',
             'results': results, 'network_changes': False,
             'note': ('Unencrypted DNS replies are not authenticated; answer records, actual egress, '
                      'VPN health and censorship are not established. No TCP fallback is performed.')}

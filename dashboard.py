@@ -15,6 +15,7 @@ from review_queue import make_queue, attach_available
 from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize
 from rule_review import review_groups
+from export_selection import domain_name
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
@@ -53,6 +54,32 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed}
 
 
+def read_dns_comparison(path):
+    with Path(path).open('rb') as source:
+        raw = source.read(65537)
+    if len(raw) > 65536:
+        raise ValueError('DNS comparison too large')
+    data = json.loads(raw.decode('utf-8-sig'))
+    if (not isinstance(data, dict) or data.get('network_changes') is not False
+            or data.get('question_type') not in ('A', 'AAAA') or not isinstance(data.get('created_at'), str)
+            or len(data['created_at']) > 40 or domain_name(data.get('domain')) != data['domain']
+            or not isinstance(data.get('results'), list) or len(data['results']) != 2):
+        raise ValueError('invalid DNS comparison')
+    for item in data['results']:
+        if not isinstance(item, dict) or not isinstance(item.get('interface'), str) or not 1 <= len(item['interface']) <= 15:
+            raise ValueError('invalid DNS observation')
+        if 'error' in item:
+            if not isinstance(item['error'], str) or len(item['error']) > 80:
+                raise ValueError('invalid DNS error')
+        else:
+            result = item.get('result')
+            if (not isinstance(result, dict) or not isinstance(result.get('rcode'), int) or isinstance(result['rcode'], bool)
+                    or not 0 <= result['rcode'] <= 15 or not isinstance(result.get('truncated'), bool)
+                    or result.get('answers_validated') is not False):
+                raise ValueError('invalid DNS response')
+    return data
+
+
 def read_recent_events(path, limit=MAX_LOG_LINES):
     with Path(path).open("rb") as source:
         source.seek(0, 2)
@@ -67,12 +94,13 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
         self.inventory_path = Path(inventory_path) if inventory_path is not None else None
         self.inventory_full_path = Path(inventory_full_path) if inventory_full_path is not None else None
+        self.dns_result_path = Path(dns_result_path) if dns_result_path is not None else None
         if self.inventory_path is not None and self.inventory_full_path is not None:
             raise ValueError('choose one inventory display mode')
         self.log_path = Path(log_path) if log_path is not None else None
@@ -200,6 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             inventory_summary = None
             inventory_full = None
             overlap_review = None
+            dns_comparison = None
             if self.server.inventory_path is not None:
                 try:
                     inventory_summary = read_inventory_summary(self.server.inventory_path)
@@ -215,9 +244,14 @@ class Handler(BaseHTTPRequestHandler):
                     overlap_review = review_groups(inventory_full['groups'], [search])['candidates'][0]
                 except ValueError:
                     pass  # Search terms and excluded .ru names remain searchable.
+            if self.server.dns_result_path is not None:
+                try:
+                    dns_comparison = read_dns_comparison(self.server.dns_result_path)
+                except (OSError, ValueError, UnicodeError, TypeError):
+                    dns_comparison = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
-                          inventory_full=inventory_full, overlap_review=overlap_review)
+                          inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison)
         except (OSError, ValueError, TypeError, UnicodeError):
             return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
         self.reply(200, page)
@@ -238,6 +272,7 @@ def main():
     inventory = parser.add_mutually_exclusive_group()
     inventory.add_argument("--inventory-summary", type=Path, help="optional saved read-only router summary")
     inventory.add_argument("--inventory-full", type=Path, help="optional private full router snapshot")
+    parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
@@ -245,7 +280,7 @@ def main():
         parser.error("invalid observer PID")
     if args.refresh != 0 and not 30 <= args.refresh <= 300:
         parser.error("refresh must be 0 or between 30 and 300 seconds")
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result)
     print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
     print("Session password: " + server.password, flush=True)

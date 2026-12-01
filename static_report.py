@@ -56,7 +56,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -179,6 +179,22 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                  'фактический маршрут. Настройки не изменяются. Поиск также фильтрует '
                                  'сохранённые списки.</p>' + ru_warning + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
     overlap_section = ''
+    dns_section = ''
+    if dns_comparison is False:
+        dns_section = '<section><h2>Сохранённое сравнение DNS</h2><p>Не удалось прочитать результат.</p></section>'
+    elif dns_comparison is not None:
+        observations = []
+        for item in dns_comparison['results']:
+            if 'error' in item:
+                status = 'ошибка: ' + item['error']
+            else:
+                result = item['result']
+                status = 'код DNS: ' + str(result['rcode']) + ('; ответ усечён' if result['truncated'] else '')
+            observations.append('<li>' + text(item['interface']) + ': ' + text(status) + '</li>')
+        dns_section = ('<section><h2>Сохранённое сравнение DNS</h2><p>' + text(dns_comparison['domain']) + ' (' +
+                       text(dns_comparison['question_type']) + '), время: ' + text(dns_comparison['created_at']) +
+                       '. Результат из локального файла, самостоятельно панель его не проверяла. '
+                       'Данные ответа и фактический путь не подтверждены.</p><ul>' + ''.join(observations) + '</ul></section>')
     if overlap_review is not None:
         rows = []
         for overlap in overlap_review['overlaps']:
@@ -221,7 +237,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных пассивных DNS-ответов: <strong>""" + str(invalid_passive) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + overlap_section + inventory_section + passive_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + dns_section + overlap_section + inventory_section + passive_section + events_section + """
 </main></body></html>"""
 
 
