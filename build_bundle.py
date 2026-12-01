@@ -9,7 +9,7 @@ BUNDLE_FILES = (
     "README.md", "ROADMAP.md", "STATUS.md", "KEENETIC_ROUTING.md",
     "build_bundle.py", "compare.py", "compare_selected.py", "comparison_store.py", "dashboard.py", "diagnose.py", "dns_compare.py", "dns_reply.py", "domain_policy.py", "export_selection.py",
     "interface_compare.py", "inventory_diff.py", "keenetic_inventory.py", "observer.py", "offline_smoke.py", "private_file.py", "process_hint.py", "process_identity.py",
-    "report.py", "review_queue.py", "rule_review.py", "self_check.py", "static_report.py",
+    "report.py", "review_queue.py", "rule_review.py", "selection_preview.py", "self_check.py", "static_report.py",
     "core/UPSTREAM-LICENSE", "core/__init__.py", "core/log_buffer.py", "core/models.py", "core/probe_mark.py",
     "core/testers/__init__.py", "core/testers/config.py", "core/testers/dpi_classifier.py",
     "core/testers/isp_detector.py", "core/testers/probe.py", "core/testers/proxy.py", "core/testers/tls_tester.py",
