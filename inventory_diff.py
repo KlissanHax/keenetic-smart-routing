@@ -1,0 +1,93 @@
+"""Compare two locally saved Keenetic inventory snapshots; never change routes."""
+import argparse
+import json
+from pathlib import Path
+
+MAX_BYTES = 2 * 1024 * 1024
+MAX_GROUPS = 1000
+MAX_ENTRIES = 30000
+
+
+def load_snapshot(path):
+    with Path(path).open('rb') as source:
+        raw = source.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError('snapshot is too large')
+    return json.loads(raw.decode('utf-8-sig'))
+
+
+def normalize(snapshot):
+    if not isinstance(snapshot, dict) or snapshot.get('network_changes') is not False:
+        raise ValueError('invalid snapshot')
+    groups = snapshot.get('groups')
+    if not isinstance(groups, list) or len(groups) > MAX_GROUPS:
+        raise ValueError('invalid group list')
+    result = {}
+    total = 0
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get('name'), str) or not 1 <= len(group['name']) <= 253 or group['name'] in result:
+            raise ValueError('invalid or duplicate group')
+        parsed = {}
+        for field in ('entries', 'excluded_entries'):
+            items = group.get(field)
+            if not isinstance(items, list) or any(not isinstance(i, str) or not 1 <= len(i) <= 253 for i in items):
+                raise ValueError('snapshot does not contain full valid entries')
+            if len(set(items)) != len(items):
+                raise ValueError('duplicate entries')
+            parsed[field] = set(items)
+            total += len(items)
+        routes = group.get('routes')
+        if not isinstance(routes, list) or len(routes) > 1000:
+            raise ValueError('invalid routes')
+        parsed_routes = []
+        for route in routes:
+            if (not isinstance(route, dict) or not isinstance(route.get('interface'), str)
+                    or not set(route) <= {'interface', 'policy', 'auto', 'reject'}
+                    or any(not isinstance(v, str) or len(v) > 253 for v in route.values())):
+                raise ValueError('invalid route')
+            parsed_routes.append(tuple(sorted(route.items())))
+        if len(set(parsed_routes)) != len(parsed_routes):
+            raise ValueError('duplicate routes')
+        parsed['routes'] = set(parsed_routes)
+        result[group['name']] = parsed
+    if total > MAX_ENTRIES:
+        raise ValueError('too many entries')
+    return result
+
+
+def compare(before, after):
+    old, new = normalize(before), normalize(after)
+    changes = []
+    empty = {'entries': set(), 'excluded_entries': set(), 'routes': set()}
+    for name in sorted(old.keys() | new.keys()):
+        previous, current = old.get(name, empty), new.get(name, empty)
+        change = {'group': name, 'group_added': name not in old, 'group_removed': name not in new}
+        for field in ('entries', 'excluded_entries', 'routes'):
+            added, removed = sorted(current[field] - previous[field]), sorted(previous[field] - current[field])
+            if field == 'routes':
+                added, removed = [dict(x) for x in added], [dict(x) for x in removed]
+            change[field + '_added'], change[field + '_removed'] = added, removed
+        if change['group_added'] or change['group_removed'] or any(change[f + suffix] for f in ('entries', 'excluded_entries', 'routes') for suffix in ('_added', '_removed')):
+            changes.append(change)
+    return {'changes': changes, 'network_changes': False,
+            'scope': 'saved DNS configuration snapshots only; not a backup or effective route test'}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('before', type=Path)
+    parser.add_argument('after', type=Path)
+    parser.add_argument('--summary', action='store_true', help='show counts without private names')
+    args = parser.parse_args()
+    try:
+        result = compare(load_snapshot(args.before), load_snapshot(args.after))
+        if args.summary:
+            result['changes'] = [{k: (len(v) if isinstance(v, list) else v)
+                                  for k, v in change.items() if k != 'group'} for change in result['changes']]
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    except (OSError, ValueError, UnicodeError) as exc:
+        parser.exit(1, 'Comparison failed: %s\n' % exc)
+
+
+if __name__ == '__main__':
+    main()
