@@ -73,8 +73,11 @@ def latest_lifecycle(lines):
             reason = data.get('reason')
             if reason not in ('control', 'signal', 'log_limit', 'time_limit'):
                 reason = None
+            mode = data.get('mode')
+            if mode not in ('active', 'passive'):
+                mode = None
             return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity,
-                    "skipped_capacity": skipped, "control_token": token, "reason": reason}
+                    "skipped_capacity": skipped, "control_token": token, "reason": reason, "mode": mode}
         except (ValueError, TypeError):
             continue
     return None

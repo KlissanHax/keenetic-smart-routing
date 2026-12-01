@@ -119,10 +119,11 @@ class DashboardTests(unittest.TestCase):
             Dashboard(self.queue, inventory_path='summary', inventory_full_path='full')
 
     def test_capacity_counters_are_shown_as_historical(self):
-        event = {'pid': 123, 'identity': None, 'skipped_capacity': {'queries': 4, 'dns_replies': 2}}
+        event = {'pid': 123, 'identity': None, 'mode': 'passive', 'skipped_capacity': {'queries': 4, 'dns_replies': 2}}
         self.log.write_text('2026-11-30 12:00:00 heartbeat - ' + json.dumps(event), encoding='utf-8')
         _, _, page = self.request()
         self.assertIn('Пропущено из-за заполнения кэша с запуска: запросов 4, ответов 2', page)
+        self.assertIn('пассивный, без активных проверок доменов', page)
 
     def test_domain_search_shows_suffix_overlap_without_modifying_snapshot(self):
         path = Path(self.temp.name) / 'full.json'

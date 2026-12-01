@@ -334,6 +334,10 @@ class Handler(BaseHTTPRequestHandler):
                 state = inspect_observer(self.server.observer_pid, expected_identity=identity)
             if lifecycle is not None:
                 state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + ". " + lifecycle_freshness(lifecycle)
+                if lifecycle.get('mode') == 'passive':
+                    state += ' Режим по журналу: пассивный, без активных проверок доменов.'
+                elif lifecycle.get('mode') == 'active':
+                    state += ' Режим по журналу: активные проверки доменов.'
                 skipped = lifecycle.get('skipped_capacity')
                 if skipped is not None:
                     state += (' Пропущено из-за заполнения кэша с запуска: запросов %d, ответов %d.' %

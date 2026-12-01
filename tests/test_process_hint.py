@@ -67,6 +67,8 @@ class ProcessHintTests(unittest.TestCase):
         invalid = valid.replace('"queries":3', '"queries":-1')
         self.assertIsNone(latest_lifecycle([invalid])['skipped_capacity'])
         self.assertIsNone(latest_lifecycle([prefix + '{"pid":123}'])['skipped_capacity'])
+        passive = prefix + '{"pid":123,"mode":"passive"}'
+        self.assertEqual(latest_lifecycle([passive])['mode'], 'passive')
 
     def test_freshness_never_claims_success_and_handles_clock_skew(self):
         entry = {"timestamp": "2026-11-30 12:00:00"}
