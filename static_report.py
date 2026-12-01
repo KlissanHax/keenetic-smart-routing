@@ -56,7 +56,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -104,6 +104,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     search_form = ('<form method="get" action="/"><label for="q">Поиск по домену, спискам и журналу</label> '
                    '<input id="q" name="q" maxlength="100" value="' + text(search) + '"> '
                    '<button type="submit">Найти</button></form>') if live else ""
+    control_link = ('<p><a href="/control">Остановить наблюдатель</a> — потребуется подтверждение.</p>'
+                    if live and control_enabled else '')
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
                     if queue.get("partial_history") is True else "")
     comparison_note = ""
@@ -194,6 +196,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                          ('; ответ усечён' if result['truncated'] else '; адреса: ' + (', '.join(result['addresses']) or 'нет')))
             entries.append('<li>' + text(item['resolver']) + ': ' + text(value) + '</li>')
         dns_answers_section = ('<section><h2>Сохранённые ответы DNS</h2><p>' + text(dns_answers['domain']) +
+                               ' (' + text(dns_answers.get('question_type', 'A')) + ')' +
                                ', время: ' + text(dns_answers['created_at']) +
                                '. Ответы из локального файла не проверены панелью. Разные адреса могут быть нормальными для CDN; '
                                'это не доказывает подмену или блокировку.</p><ul>' + ''.join(entries) + '</ul></section>')
@@ -247,6 +250,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <body><main><h1>Случаи для ручной проверки</h1>
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 """ + refresh_note + """
+""" + control_link + """
 """ + search_form + """
 <p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
 """ + partial_note + """

@@ -1,10 +1,12 @@
-"""Read-only local preview of a saved queue, with no scanner controls."""
+"""Local dashboard with optional, instance-specific cooperative stop."""
 import argparse
 import base64
 import binascii
 import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
+import re
 from pathlib import Path
 import secrets
 from urllib.parse import parse_qsl, urlsplit
@@ -17,6 +19,7 @@ from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file
 from rule_review import review_groups
 from export_selection import domain_name
+from stop_control import open_control_dir, request_stop, eligible_instance
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
@@ -88,6 +91,9 @@ def read_dns_answers(path):
             or not isinstance(data.get('created_at'), str) or len(data['created_at']) > 40
             or not isinstance(data.get('results'), list) or len(data['results']) != 2):
         raise ValueError('invalid DNS answer comparison')
+    qtype = data.get('question_type', 'A')
+    if qtype not in ('A', 'AAAA'):
+        raise ValueError('invalid DNS question type')
     for item in data['results']:
         if not isinstance(item, dict) or not isinstance(item.get('resolver'), str):
             raise ValueError('invalid resolver')
@@ -103,7 +109,8 @@ def read_dns_answers(path):
                     or not 0 <= result['rcode'] <= 15 or not isinstance(result.get('truncated'), bool)
                     or not isinstance(result.get('addresses'), list) or len(result['addresses']) > 128):
                 raise ValueError('invalid DNS answers')
-            if any(not isinstance(address, str) or ipaddress.ip_address(address).version != 4 for address in result['addresses']):
+            if any(not isinstance(address, str) or ipaddress.ip_address(address).version != (4 if qtype == 'A' else 6)
+                   for address in result['addresses']):
                 raise ValueError('invalid DNS address')
             if result['truncated'] and result['addresses']:
                 raise ValueError('truncated response cannot include parsed addresses')
@@ -124,7 +131,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -132,6 +139,8 @@ class Dashboard(HTTPServer):
         self.inventory_full_path = Path(inventory_full_path) if inventory_full_path is not None else None
         self.dns_result_path = Path(dns_result_path) if dns_result_path is not None else None
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
+        self.control_dir = Path(control_dir) if control_dir is not None else None
+        self.pending_stop = None
         if self.inventory_path is not None and self.inventory_full_path is not None:
             raise ValueError('choose one inventory display mode')
         self.log_path = Path(log_path) if log_path is not None else None
@@ -184,6 +193,37 @@ class Handler(BaseHTTPRequestHandler):
         expected = ("viewer:" + self.server.password).encode("ascii")
         return secrets.compare_digest(supplied, expected)
 
+    def current_control_instance(self):
+        path = self.server.log_path or (self.server.queue_path if self.server.queue_from_log else None)
+        if self.server.control_dir is None or path is None:
+            return None
+        try:
+            lifecycle = latest_lifecycle(read_recent_events(path, limit=2000))
+            if (not eligible_instance(lifecycle) or
+                    (self.server.observer_pid is not None and lifecycle['pid'] != self.server.observer_pid)):
+                return None
+            fd = open_control_dir(self.server.control_dir)
+            os.close(fd)
+            return lifecycle
+        except (OSError, ValueError):
+            return None
+
+    def control_page(self):
+        self.server.pending_stop = None
+        instance = self.current_control_instance()
+        if instance is None:
+            return self.reply(200, '<meta charset="utf-8"><h1>Остановить наблюдатель</h1>'
+                              '<p>Нельзя безопасно подтвердить работающий экземпляр или доступ к управлению. '
+                              'Проверьте журнал, права и режим запуска.</p><a href="/">Назад</a>')
+        nonce = secrets.token_urlsafe(32)
+        self.server.pending_stop = (nonce, instance['pid'], instance['identity'], instance['control_token'])
+        return self.reply(200, '<meta charset="utf-8"><h1>Остановить наблюдатель?</h1>'
+                          '<p>Будет отправлен запрос конкретному запущенному наблюдателю. '
+                          'VPN, DNS и маршруты кнопка не меняет. Запрос не гарантирует остановку: '
+                          'после нажатия проверьте состояние в журнале.</p>'
+                          '<form method="post" action="/stop"><input type="hidden" name="token" value="' + nonce + '">'
+                          '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>')
+
     def do_GET(self):
         if not self.valid_host():
             return self.reply(400, "Invalid host")
@@ -195,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urlsplit(self.path)
         except ValueError:
             return self.reply(400, "Invalid query")
+        if parsed.path == '/control' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
+            return self.control_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
         try:
@@ -293,13 +335,51 @@ class Handler(BaseHTTPRequestHandler):
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
                           inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison,
-                          dns_answers=dns_answers)
+                          dns_answers=dns_answers, control_enabled=self.server.control_dir is not None)
         except (OSError, ValueError, TypeError, UnicodeError):
-            return self.reply(503, "Не удалось прочитать очередь. Проверьте локальный файл.")
+            link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
+            return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
         self.reply(200, page)
 
     def do_POST(self):
-        self.reply(405, "Read only")
+        if self.path != '/stop':
+            return self.reply(405, 'Method not allowed')
+        if not self.valid_host():
+            return self.reply(400, 'Invalid host')
+        if not self.authenticated():
+            return self.reply(401, 'Authentication required')
+        expected_origin = 'http://127.0.0.1:' + str(self.server.server_port)
+        if (self.headers.get_all('Origin', []) != [expected_origin]
+                or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']
+                or self.headers.get_all('Transfer-Encoding', [])):
+            return self.reply(403, 'Invalid request')
+        lengths = self.headers.get_all('Content-Length', [])
+        if len(lengths) != 1 or not lengths[0].isdigit() or len(lengths[0]) > 3 or not 1 <= int(lengths[0]) <= 256:
+            return self.reply(400, 'Invalid request')
+        try:
+            self.connection.settimeout(3)
+            form = parse_qsl(self.rfile.read(int(lengths[0])).decode('ascii'), strict_parsing=True, max_num_fields=1)
+        except (OSError, UnicodeError, ValueError):
+            return self.reply(400, 'Invalid request')
+        pending = self.server.pending_stop
+        self.server.pending_stop = None
+        if (not pending or len(form) != 1 or form[0][0] != 'token'
+                or not re.fullmatch(r'[A-Za-z0-9_-]{43}', form[0][1])
+                or not secrets.compare_digest(form[0][1], pending[0])):
+            return self.reply(403, 'Invalid confirmation')
+        current = self.current_control_instance()
+        if current is None or (current['pid'], current['identity'], current['control_token']) != pending[1:]:
+            return self.reply(409, '<meta charset="utf-8">Состояние изменилось; запрос не отправлен. <a href="/control">Проверить заново</a>')
+        try:
+            fd = open_control_dir(self.server.control_dir)
+            try:
+                request_stop(fd, current['control_token'])
+            finally:
+                os.close(fd)
+        except (OSError, ValueError):
+            return self.reply(503, '<meta charset="utf-8">Не удалось отправить запрос остановки. <a href="/control">Назад</a>')
+        self.reply(200, '<meta charset="utf-8">Запрос отправлен. Это ещё не подтверждение остановки; проверьте журнал. '
+                   'VPN, DNS и маршруты не изменены. <a href="/">К панели</a>')
 
 
 def main():
@@ -316,6 +396,7 @@ def main():
     inventory.add_argument("--inventory-full", type=Path, help="optional private full router snapshot")
     parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
+    parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
@@ -323,8 +404,12 @@ def main():
         parser.error("invalid observer PID")
     if args.refresh != 0 and not 30 <= args.refresh <= 300:
         parser.error("refresh must be 0 or between 30 and 300 seconds")
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers)
-    print("Read-only local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
+    if args.control_dir is not None and args.log is None and not args.from_log:
+        parser.error('control requires the observer log')
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir)
+    print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
+    if args.control_dir is not None:
+        print("Emergency control: http://127.0.0.1:%d/control" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
     print("Session password: " + server.password, flush=True)
     print("Only use on a trusted computer. Stop with Ctrl+C.", flush=True)

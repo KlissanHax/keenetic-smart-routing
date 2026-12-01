@@ -2,6 +2,7 @@
 from pathlib import Path
 import datetime
 import json
+import re
 from process_identity import read_identity
 
 
@@ -66,8 +67,11 @@ def latest_lifecycle(lines):
             if (not isinstance(skipped, dict) or set(skipped) != {'queries', 'dns_replies'}
                     or any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 2**63 - 1 for value in skipped.values())):
                 skipped = None
+            token = data.get('control_token')
+            if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
+                token = None
             return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity,
-                    "skipped_capacity": skipped}
+                    "skipped_capacity": skipped, "control_token": token}
         except (ValueError, TypeError):
             continue
     return None

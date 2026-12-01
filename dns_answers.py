@@ -1,4 +1,4 @@
-"""Compare explicitly requested IPv4 DNS answers; no settings are changed."""
+"""Compare explicitly requested DNS answers; no settings are changed."""
 import argparse
 from datetime import datetime, timezone
 import ipaddress
@@ -54,7 +54,9 @@ def read_name(data, offset):
     return '.'.join(labels), after
 
 
-def parse_response(data, name, ident):
+def parse_response(data, name, ident, qtype=1):
+    if qtype not in (1, 28):
+        raise ValueError('unsupported DNS question type')
     # recv() cannot distinguish a full 4096-byte datagram from one cut off
     # at that limit, so do not present either as a complete answer.
     if len(data) < 12 or len(data) >= 4096:
@@ -63,7 +65,7 @@ def parse_response(data, name, ident):
     if response_id != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or an > MAX_RECORDS:
         raise ValueError('invalid DNS response header')
     qname, pos = read_name(data, 12)
-    if pos + 4 > len(data) or qname != name or data[pos:pos + 4] != struct.pack('!HH', 1, 1):
+    if pos + 4 > len(data) or qname != name or data[pos:pos + 4] != struct.pack('!HH', qtype, 1):
         raise ValueError('mismatched DNS question')
     pos += 4
     if flags & 0x0200:
@@ -83,10 +85,10 @@ def parse_response(data, name, ident):
             if consumed != end or (owner in aliases and aliases[owner] != target):
                 raise ValueError('invalid or ambiguous CNAME')
             aliases[owner] = target
-        elif cls == 1 and typ == 1:
-            if length != 4:
-                raise ValueError('invalid IPv4 answer')
-            records.append((owner, str(ipaddress.IPv4Address(data[pos:end]))))
+        elif cls == 1 and typ == qtype:
+            if length != (4 if qtype == 1 else 16):
+                raise ValueError('invalid address answer')
+            records.append((owner, str(ipaddress.ip_address(data[pos:end]))))
         pos = end
     reachable, current = set(), name
     while True:
@@ -100,18 +102,20 @@ def parse_response(data, name, ident):
     return {'rcode': flags & 15, 'truncated': False, 'addresses': addresses}
 
 
-def query(resolver, name):
+def query(resolver, name, qtype=1):
     ident = secrets.randbelow(65536)
-    packet = struct.pack('!HHHHHH', ident, 0x0100, 1, 0, 0, 0) + question(name, 1)
+    packet = struct.pack('!HHHHHH', ident, 0x0100, 1, 0, 0, 0) + question(name, qtype)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(4)
         sock.connect((str(resolver), 53))
         sock.sendall(packet)
-        return parse_response(sock.recv(4096), name, ident)
+        return parse_response(sock.recv(4096), name, ident, qtype)
 
 
-def compare(name, resolvers, allow_private=False):
+def compare(name, resolvers, allow_private=False, qtype=1):
     name = domain_name(name)
+    if qtype not in (1, 28):
+        raise ValueError('unsupported DNS question type')
     if len(resolvers) != 2 or resolvers[0] == resolvers[1]:
         raise ValueError('specify two different resolvers')
     parsed = []
@@ -124,10 +128,11 @@ def compare(name, resolvers, allow_private=False):
     results = []
     for resolver in parsed:
         try:
-            results.append({'resolver': str(resolver), 'result': query(resolver, name)})
+            results.append({'resolver': str(resolver), 'result': query(resolver, name, qtype)})
         except (OSError, ValueError) as exc:
             results.append({'resolver': str(resolver), 'error': type(exc).__name__})
-    return {'domain': name, 'created_at': datetime.now(timezone.utc).isoformat(), 'results': results,
+    return {'domain': name, 'question_type': 'A' if qtype == 1 else 'AAAA',
+            'created_at': datetime.now(timezone.utc).isoformat(), 'results': results,
             'network_changes': False, 'automatic_route_change': False,
             'note': ('DNS is unauthenticated. CDN answers may legitimately differ; no blocking, egress, '
                      'or safety conclusion follows. No TCP fallback is performed.')}
@@ -139,10 +144,11 @@ def main():
     parser.add_argument('first_resolver')
     parser.add_argument('second_resolver')
     parser.add_argument('--allow-private-resolver', action='store_true', help='permit explicit local IPv4 DNS resolvers')
+    parser.add_argument('--type', choices=('A', 'AAAA'), default='A')
     args = parser.parse_args()
     try:
         print(json.dumps(compare(args.domain, [args.first_resolver, args.second_resolver],
-                                 args.allow_private_resolver), ensure_ascii=False, indent=2))
+                                 args.allow_private_resolver, 1 if args.type == 'A' else 28), ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:
         parser.exit(1, 'DNS answer comparison failed: %s\n' % exc)
 

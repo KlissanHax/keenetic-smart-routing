@@ -41,6 +41,13 @@ class DNSAnswerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_response(header() + b'\x00' * 4096, 'example.com', 10)
 
+    def test_ipv6_answers_require_aaaa_question(self):
+        q = struct.pack('!HHHHHH', 10, 0x8180, 1, 1, 0, 0) + question('example.com', 28)
+        packet = q + record(b'\xc0\x0c', 28, socket.inet_pton(socket.AF_INET6, '2001:4860:4860::8888'))
+        self.assertEqual(parse_response(packet, 'example.com', 10, 28)['addresses'], ['2001:4860:4860::8888'])
+        with self.assertRaises(ValueError):
+            parse_response(packet, 'example.com', 10, 1)
+
     def test_mutated_answers_do_not_crash_parser(self):
         rng = random.Random(423)
         original = header() + record(b'\xc0\x0c', 1, socket.inet_aton('1.2.3.4'))

@@ -35,14 +35,14 @@ class DashboardTests(unittest.TestCase):
         data = {"candidates": [{"domain": name, "all_results": {"tcp_error": 2}} for name in domains]}
         self.queue.write_text(json.dumps(data), encoding="utf-8")
 
-    def request(self, method="GET", path="/", headers=None):
+    def request(self, method="GET", path="/", headers=None, body=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
         try:
             headers = dict(headers or {})
             if "Authorization" not in headers:
                 token = base64.b64encode(("viewer:" + self.server.password).encode("ascii")).decode("ascii")
                 headers["Authorization"] = "Basic " + token
-            connection.request(method, path, headers=headers)
+            connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
             return response.status, response.getheaders(), response.read().decode("utf-8")
         finally:
@@ -157,6 +157,10 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Сохранённые ответы DNS', page)
         self.assertIn('192.168.1.1: код DNS: 0; адреса: 1.2.3.4', page)
         self.assertIn('не доказывает подмену', page)
+        data['question_type'] = 'AAAA'
+        data['results'][0]['result']['addresses'] = ['2001:4860:4860::8888']
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('2001:4860:4860::8888', self.request()[2])
         data['results'][0]['result']['addresses'] = ['<invalid>']
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])
@@ -174,6 +178,38 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"Host": "example.com"})[0], 400)
         self.assertEqual(self.request(path="/../../queue.json")[0], 404)
         self.assertEqual(self.request(method="POST")[0], 405)
+
+    def test_control_requires_confirmation_origin_and_unchanged_instance(self):
+        event = {'pid': 123, 'identity': {'boot_id': 'a' * 32, 'start_ticks': 42}, 'control_token': 'b' * 32}
+        self.log.write_text('2026-11-30 12:00:00 heartbeat - ' + json.dumps(event), encoding='utf-8')
+        self.server.control_dir = Path(self.temp.name)
+        with patch('dashboard.eligible_instance', return_value=True), \
+             patch('dashboard.open_control_dir', side_effect=lambda _: os.open(os.devnull, os.O_RDONLY)), \
+             patch('dashboard.request_stop') as stop:
+            self.assertIn('Остановить наблюдатель', self.request()[2])
+            self.assertEqual(self.request(path='/control')[0], 200)
+            token = self.server.pending_stop[0]
+            body = 'token=' + token
+            headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+            self.assertEqual(self.request('POST', '/stop', headers=headers, body=body)[0], 403)
+            stop.assert_not_called()
+            headers['Origin'] = 'http://127.0.0.1:' + str(self.server.server_port)
+            self.assertEqual(self.request('POST', '/stop', headers=headers, body=body)[0], 200)
+            stop.assert_called_once()
+            self.assertEqual(self.request('POST', '/stop', headers=headers, body=body)[0], 403)
+
+            self.assertEqual(self.request(path='/control')[0], 200)
+            old = self.server.pending_stop[0]
+            event['control_token'] = 'c' * 32
+            self.log.write_text('2026-11-30 12:01:00 heartbeat - ' + json.dumps(event), encoding='utf-8')
+            self.assertEqual(self.request('POST', '/stop', headers=headers, body='token=' + old)[0], 409)
+            self.assertEqual(stop.call_count, 1)
+
+    def test_control_remains_accessible_if_queue_file_is_missing(self):
+        self.server.control_dir = Path(self.temp.name)
+        self.queue.unlink()
+        self.assertIn('/control', self.request()[2])
+        self.assertEqual(self.request(path='/control')[0], 200)
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):

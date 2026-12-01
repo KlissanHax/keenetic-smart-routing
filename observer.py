@@ -3,6 +3,7 @@ import json
 import os
 import queue
 import select
+import secrets
 import signal
 import socket
 import struct
@@ -12,6 +13,7 @@ import time
 from diagnose import diagnose
 from process_identity import read_identity
 from dns_reply import dns_error_from_frame
+from stop_control import open_control_dir, consume_stop
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
 import core.testers.isp_detector  # noqa: F401
@@ -102,6 +104,7 @@ def main(argv=None):
     parser.add_argument('--uid', type=int, default=None, help='pre-provisioned non-root UID')
     parser.add_argument('--gid', type=int, default=None, help='pre-provisioned non-root GID')
     parser.add_argument('--observe-dns-errors', action='store_true', help='also log unverified passive DNS NXDOMAIN/SERVFAIL replies')
+    parser.add_argument('--control-dir', help='optional pre-created private directory for cooperative stop requests')
     args = parser.parse_args(argv)
     if (args.uid is None) != (args.gid is None):
         parser.error('specify both --uid and --gid, or neither')
@@ -126,12 +129,14 @@ def main(argv=None):
         status = f.read()
     if 'CapEff:\t0000000000000000' not in status:
         raise RuntimeError('effective capabilities were not dropped')
+    control_fd = open_control_dir(args.control_dir) if args.control_dir else None
+    control_token = secrets.token_hex(16) if control_fd is not None else None
     print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
     if args.uid is None:
         print('WARNING: default nobody UID/GID may be shared with other services', flush=True)
     identity = read_identity(os.getpid())
     skipped_capacity = {'queries': 0, 'dns_replies': 0}
-    lifecycle = json.dumps({'pid': os.getpid(), 'identity': identity}, separators=(',', ':'))
+    lifecycle = json.dumps({'pid': os.getpid(), 'identity': identity, 'control_token': control_token}, separators=(',', ':'))
     log_event('started', '-', lifecycle)
     interrupted = [None]
     def handle_signal(signum, _frame):
@@ -141,13 +146,25 @@ def main(argv=None):
     threading.Thread(target=worker, daemon=True).start()
     deadline = time.monotonic() + 4 * 60 * 60
     next_heartbeat = time.monotonic() + 60
+    control_requested = False
     while not stop.is_set() and interrupted[0] is None and time.monotonic() < deadline:
         ready = select.select([sock], [], [], 5)[0]
         if interrupted[0] is not None:
             break
         now = time.monotonic()
+        if control_fd is not None:
+            try:
+                if consume_stop(control_fd, control_token):
+                    control_requested = True
+                    break
+            except (OSError, ValueError):
+                log_event('control_error', '-', 'stop_control_disabled')
+                os.close(control_fd)
+                control_fd = None
+                control_token = None
         if now >= next_heartbeat:
-            heartbeat = json.dumps({'pid': os.getpid(), 'identity': identity, 'skipped_capacity': skipped_capacity}, separators=(',', ':'))
+            heartbeat = json.dumps({'pid': os.getpid(), 'identity': identity, 'control_token': control_token,
+                                    'skipped_capacity': skipped_capacity}, separators=(',', ':'))
             log_event('heartbeat', '-', heartbeat)
             next_heartbeat = now + 60
         if not ready: continue
@@ -179,10 +196,12 @@ def main(argv=None):
                 # Avoid flooding the log when a busy client retries the same
                 # request; allow another attempt after one minute.
                 seen[domain] = now - 3540
-    reason = 'signal' if interrupted[0] is not None else ('log_limit' if stop.is_set() else 'time_limit')
+    reason = 'control' if control_requested else ('signal' if interrupted[0] is not None else ('log_limit' if stop.is_set() else 'time_limit'))
+    if control_fd is not None:
+        os.close(control_fd)
     with log_lock:
         print('%s stopped - %s' % (time.strftime('%Y-%m-%d %H:%M:%S'),
-                                  json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason,
+                                  json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason, 'control_token': control_token,
                                               'skipped_capacity': skipped_capacity}, separators=(',', ':'))), flush=True)
 
 
