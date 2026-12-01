@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from export_selection import make_selection
-from inventory_diff import load_snapshot
+from inventory_diff import load_snapshot, read_bounded_file
 from rule_review import review
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
@@ -31,10 +31,7 @@ def main():
     parser.add_argument('domains', nargs='+')
     args = parser.parse_args()
     try:
-        with args.queue.open('rb') as source:
-            raw = source.read(MAX_QUEUE_BYTES + 1)
-        if len(raw) > MAX_QUEUE_BYTES:
-            raise ValueError('queue too large')
+        raw = read_bounded_file(args.queue, MAX_QUEUE_BYTES)
         queue = json.loads(raw.decode('utf-8-sig'))
         print(json.dumps(preview(queue, load_snapshot(args.snapshot), args.domains), ensure_ascii=False, indent=2))
     except (OSError, UnicodeError, ValueError, TypeError) as exc:

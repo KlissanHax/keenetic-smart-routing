@@ -14,7 +14,7 @@ from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
 from review_queue import make_queue, attach_available
 from comparison_store import load_directory
-from inventory_diff import load_snapshot, normalize
+from inventory_diff import load_snapshot, normalize, read_bounded_file
 from rule_review import review_groups
 from export_selection import domain_name
 
@@ -26,10 +26,7 @@ MAX_INVENTORY_BYTES = 65536
 
 
 def read_inventory_summary(path):
-    with Path(path).open('rb') as source:
-        data = source.read(MAX_INVENTORY_BYTES + 1)
-    if len(data) > MAX_INVENTORY_BYTES:
-        raise ValueError('inventory summary too large')
+    data = read_bounded_file(path, MAX_INVENTORY_BYTES)
     item = json.loads(data.decode('utf-8-sig'))
     if (not isinstance(item, dict) or item.get('network_changes') is not False
             or not isinstance(item.get('created_at'), str) or len(item['created_at']) > 40
@@ -56,10 +53,7 @@ def read_inventory_full(path):
 
 
 def read_dns_comparison(path):
-    with Path(path).open('rb') as source:
-        raw = source.read(65537)
-    if len(raw) > 65536:
-        raise ValueError('DNS comparison too large')
+    raw = read_bounded_file(path, 65536)
     data = json.loads(raw.decode('utf-8-sig'))
     if (not isinstance(data, dict) or data.get('network_changes') is not False
             or data.get('question_type') not in ('A', 'AAAA') or not isinstance(data.get('created_at'), str)

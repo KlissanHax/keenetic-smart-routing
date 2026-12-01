@@ -1,19 +1,33 @@
 """Compare two locally saved Keenetic inventory snapshots; never change routes."""
 import argparse
 import json
+import os
 from pathlib import Path
+import stat
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_GROUPS = 1000
 MAX_ENTRIES = 30000
 
 
+def read_bounded_file(path, limit):
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('symlink input is not supported')
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError('input must be a bounded regular file')
+        raw = source.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError('input exceeds size limit')
+    return raw
+
+
 def load_snapshot(path):
-    with Path(path).open('rb') as source:
-        raw = source.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError('snapshot is too large')
-    return json.loads(raw.decode('utf-8-sig'))
+    return json.loads(read_bounded_file(path, MAX_BYTES).decode('utf-8-sig'))
 
 
 def normalize(snapshot):

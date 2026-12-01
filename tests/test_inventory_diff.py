@@ -1,7 +1,10 @@
 import copy
+import os
+from pathlib import Path
+import tempfile
 import unittest
 
-from inventory_diff import compare
+from inventory_diff import compare, read_bounded_file
 
 
 def sample():
@@ -10,6 +13,31 @@ def sample():
 
 
 class InventoryDiffTests(unittest.TestCase):
+    def test_bounded_input_rejects_directory_and_oversize_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            with self.assertRaises((ValueError, OSError)):
+                read_bounded_file(path, 10)
+            file = path / 'test'
+            file.write_bytes(b'12345')
+            self.assertEqual(read_bounded_file(file, 5), b'12345')
+            with self.assertRaises(ValueError):
+                read_bounded_file(file, 4)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO and symlinks')
+    def test_fifo_and_symlink_are_rejected_without_waiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            fifo = path / 'fifo'
+            os.mkfifo(fifo)
+            with self.assertRaises((ValueError, OSError)):
+                read_bounded_file(fifo, 10)
+            file = path / 'file'
+            file.write_text('ok')
+            link = path / 'link'
+            link.symlink_to(file)
+            with self.assertRaises((ValueError, OSError)):
+                read_bounded_file(link, 10)
     def test_domain_and_route_changes(self):
         before = sample()
         after = copy.deepcopy(before)
