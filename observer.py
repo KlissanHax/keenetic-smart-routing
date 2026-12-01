@@ -22,6 +22,7 @@ import core.testers.tls_tester  # noqa: F401
 events = queue.Queue(maxsize=256)
 stop = threading.Event()
 records = 0
+record_limit = 5000
 log_lock = threading.Lock()
 
 
@@ -35,12 +36,12 @@ def compact_seen(cache, now, next_prune, ttl):
 def log_event(stage, domain, result=''):
     global records
     with log_lock:
-        if records >= 5000:
+        if records >= record_limit:
             stop.set()
             return
         print('%s %s %s %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), stage, domain, result), flush=True)
         records += 1
-        if records >= 5000: stop.set()
+        if records >= record_limit: stop.set()
 
 def worker():
     while True:
@@ -100,14 +101,20 @@ def verify_drop_ids(uid, gid):
 
 
 def main(argv=None):
+    global record_limit
     parser = argparse.ArgumentParser(description='Experimental bounded DNS observer.')
     parser.add_argument('--uid', type=int, default=None, help='pre-provisioned non-root UID')
     parser.add_argument('--gid', type=int, default=None, help='pre-provisioned non-root GID')
     parser.add_argument('--observe-dns-errors', action='store_true', help='also log unverified passive DNS NXDOMAIN/SERVFAIL replies')
     parser.add_argument('--control-dir', help='optional pre-created private directory for cooperative stop requests')
+    parser.add_argument('--duration-seconds', type=int, default=14400, help='bounded run duration: 30 to 14400 seconds')
+    parser.add_argument('--max-records', type=int, default=5000, help='bounded log records: 50 to 5000')
     args = parser.parse_args(argv)
     if (args.uid is None) != (args.gid is None):
         parser.error('specify both --uid and --gid, or neither')
+    if not 30 <= args.duration_seconds <= 14400 or not 50 <= args.max_records <= 5000:
+        parser.error('duration or record limit out of range')
+    record_limit = args.max_records
     uid = args.uid if args.uid is not None else 65534
     gid = args.gid if args.gid is not None else 65534
     try:
@@ -144,7 +151,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
     threading.Thread(target=worker, daemon=True).start()
-    deadline = time.monotonic() + 4 * 60 * 60
+    deadline = time.monotonic() + args.duration_seconds
     next_heartbeat = time.monotonic() + 60
     control_requested = False
     while not stop.is_set() and interrupted[0] is None and time.monotonic() < deadline:

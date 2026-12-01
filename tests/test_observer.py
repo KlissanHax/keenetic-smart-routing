@@ -44,6 +44,14 @@ class ObserverTests(unittest.TestCase):
                     main(args)
             socket_factory.assert_not_called()
 
+    def test_invalid_run_limits_fail_before_opening_raw_socket(self):
+        for args in (['--duration-seconds', '29'], ['--duration-seconds', '14401'],
+                     ['--max-records', '49'], ['--max-records', '5001']):
+            with self.subTest(args=args), patch('observer.socket.socket') as factory, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    main(args)
+                factory.assert_not_called()
+
     def test_saved_root_id_and_supplementary_groups_are_rejected(self):
         with patch("observer.os.getresuid", return_value=(123, 123, 0), create=True), \
              patch("observer.os.getresgid", return_value=(456, 456, 456), create=True), \
