@@ -40,10 +40,27 @@ def verdict(result):
 
 def summarize(lines):
     domains = defaultdict(lambda: {"counts": Counter(), "last": None, "last_result": None})
+    passive = defaultdict(Counter)
     invalid = 0
+    invalid_passive = 0
     for line in lines:
         # date time stage domain result; other events are intentionally ignored
         parts = line.rstrip("\n").split(" ", 4)
+        if len(parts) >= 4 and parts[2] == 'dns_reply':
+            try:
+                reply = json.loads(parts[4])
+                if (not isinstance(reply, dict) or set(reply) != {'type', 'response'}
+                        or reply['type'] not in ('A', 'AAAA') or reply['response'] not in ('NXDOMAIN', 'SERVFAIL')
+                        or not parts[3] or len(parts[3]) > 253):
+                    raise ValueError('invalid passive response')
+                # Bound memory for untrusted or corrupted historical files.
+                if parts[3] in passive or len(passive) < 5000:
+                    passive[parts[3]][reply['type'] + ' ' + reply['response']] += 1
+                else:
+                    invalid_passive += 1
+            except (IndexError, ValueError, TypeError):
+                invalid_passive += 1
+            continue
         if len(parts) < 4 or parts[2] != "result":
             continue
         if len(parts) < 5:
@@ -70,9 +87,11 @@ def summarize(lines):
         item["counts"][group] += 1
         item["last"] = parts[0] + " " + parts[1]
         item["last_result"] = group
-    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "last": item["last"], "last_result": item["last_result"]}
+    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "last": item["last"], "last_result": item["last_result"],
+                         "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,
+            "invalid_passive_replies": invalid_passive,
             "route": "unverified; not evidence of location or cause"}
 
 
@@ -82,7 +101,8 @@ def totals(summary):
     for item in summary["domains"]:
         counts.update(item["counts"])
     return {"domain_count": len(summary["domains"]), "result_counts": dict(counts),
-            "invalid_results": summary["invalid_results"], "route": summary["route"]}
+            "invalid_results": summary["invalid_results"],
+            "invalid_passive_replies": summary.get("invalid_passive_replies", 0), "route": summary["route"]}
 
 
 def main():

@@ -74,11 +74,21 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     invalid_results = queue.get("invalid_results", 0)
     if not isinstance(invalid_results, int) or isinstance(invalid_results, bool) or invalid_results < 0:
         raise ValueError("invalid result count")
+    invalid_passive = queue.get('invalid_passive_replies', 0)
+    if not isinstance(invalid_passive, int) or isinstance(invalid_passive, bool) or invalid_passive < 0:
+        raise ValueError('invalid passive count')
     rows = []
     for candidate in candidates:
         counts = candidate.get("all_results", {})
         signals = "; ".join(SIGNAL_LABELS.get(str(k), str(k)) + ": " + str(v)
                             for k, v in sorted(counts.items())) if isinstance(counts, dict) else "Нет данных"
+        passive = candidate.get('passive_dns_replies')
+        if isinstance(passive, dict):
+            # Only known labels are rendered; they are observations, not proof.
+            details = [label + ': ' + str(passive[label]) for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL')
+                       if isinstance(passive.get(label), int) and not isinstance(passive.get(label), bool) and 0 < passive[label] <= 5000]
+            if details:
+                signals += '; DNS-ответы без подтверждения: ' + ', '.join(details)
         comparison = candidate.get("comparison")
         latest = candidate.get("last_result")
         latest_text = (SIGNAL_LABELS.get(str(latest), str(latest)) + "; " if latest else "")
@@ -183,6 +193,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + partial_note + """
 """ + comparison_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
+<p>Неразобранных или пропущенных пассивных DNS-ответов: <strong>""" + str(invalid_passive) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
 <p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + overlap_section + inventory_section + events_section + """

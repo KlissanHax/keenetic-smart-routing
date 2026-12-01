@@ -41,6 +41,11 @@ class StaticReportTests(unittest.TestCase):
         self.assertIn('Последняя запись в журнале', page)
         self.assertIn('Получен ответ; then', page)
 
+    def test_passive_dns_signal_is_not_presented_as_proof(self):
+        queue = {"candidates": [{"domain": "example.com", "passive_dns_replies": {"A NXDOMAIN": 2}}]}
+        page = static_report.render(queue)
+        self.assertIn('DNS-ответы без подтверждения: A NXDOMAIN: 2', page)
+
     def test_cli_does_not_overwrite_report(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

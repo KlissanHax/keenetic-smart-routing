@@ -49,6 +49,15 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result['domains'][0]['last_result'], 'responded')
         self.assertEqual(result['domains'][0]['counts']['tcp_error'], 1)
 
+    def test_passive_dns_reply_is_separate_from_probe_verdict(self):
+        reply = '2026-11-30 12:00:00 dns_reply example.com {"type":"A","response":"NXDOMAIN"}'
+        result = report.summarize([reply, line('example.com', [{'code': 'ok', 'http_status': 200}])])
+        item = result['domains'][0]
+        self.assertEqual(item['counts'], {'responded': 1})
+        self.assertEqual(item['passive_dns_replies'], {'A NXDOMAIN': 1})
+        self.assertEqual(result['invalid_passive_replies'], 0)
+        self.assertEqual(report.summarize([reply])['domains'], [])
+
     def test_legacy_ok_does_not_assert_http_access(self):
         result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])
         self.assertEqual(result["domains"][0]["counts"], {"legacy_ok_http_status_unknown": 1})

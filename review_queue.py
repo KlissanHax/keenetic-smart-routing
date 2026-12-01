@@ -26,9 +26,11 @@ def make_queue(summary, minimum=2):
             queue.append({"domain": item["domain"], "issue_count": total,
                           "signals": issues, "all_results": counts, "last_observed": item["last"],
                           "last_result": item.get("last_result"),
+                          "passive_dns_replies": item.get("passive_dns_replies", {}),
                           "decision": "manual_review_only"})
     queue.sort(key=lambda row: (-row["issue_count"], row["domain"]))
     return {"candidates": queue, "invalid_results": summary["invalid_results"],
+            "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
             "note": "Observations are not proof of blocking; no comparisons or route changes were made."}
 
 
