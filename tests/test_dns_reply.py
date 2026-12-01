@@ -1,4 +1,5 @@
 import struct
+import random
 import unittest
 
 from dns_reply import dns_error_from_frame
@@ -29,3 +30,13 @@ class DnsReplyTests(unittest.TestCase):
         packet = frame()
         for end in range(len(packet)):
             self.assertIsNone(dns_error_from_frame(packet[:end]))
+
+    def test_mutated_frames_do_not_crash_decoder(self):
+        rng = random.Random(6822)
+        original = frame()
+        for _ in range(1000):
+            data = bytearray(original)
+            for _ in range(rng.randrange(1, 5)):
+                data[rng.randrange(len(data))] = rng.randrange(256)
+            result = dns_error_from_frame(bytes(data))
+            self.assertTrue(result is None or isinstance(result, dict))
