@@ -1,4 +1,5 @@
 import socket
+import random
 import struct
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,20 @@ class DNSAnswerTests(unittest.TestCase):
 
     def test_truncated_response_does_not_claim_addresses(self):
         self.assertEqual(parse_response(header(flags=0x8380), 'example.com', 10)['addresses'], [])
+        with self.assertRaises(ValueError):
+            parse_response(header() + b'\x00' * 4096, 'example.com', 10)
+
+    def test_mutated_answers_do_not_crash_parser(self):
+        rng = random.Random(423)
+        original = header() + record(b'\xc0\x0c', 1, socket.inet_aton('1.2.3.4'))
+        for _ in range(1000):
+            data = bytearray(original)
+            for _ in range(rng.randrange(1, 5)):
+                data[rng.randrange(len(data))] = rng.randrange(256)
+            try:
+                parse_response(bytes(data), 'example.com', 10)
+            except ValueError:
+                pass
 
     @patch('dns_answers.query')
     def test_private_resolver_and_ru_require_explicit_scope(self, query):

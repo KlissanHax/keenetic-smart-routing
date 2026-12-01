@@ -55,8 +55,10 @@ def read_name(data, offset):
 
 
 def parse_response(data, name, ident):
-    if len(data) < 12:
-        raise ValueError('short DNS response')
+    # recv() cannot distinguish a full 4096-byte datagram from one cut off
+    # at that limit, so do not present either as a complete answer.
+    if len(data) < 12 or len(data) >= 4096:
+        raise ValueError('short or possibly truncated DNS response')
     response_id, flags, qd, an, _, _ = struct.unpack('!HHHHHH', data[:12])
     if response_id != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or an > MAX_RECORDS:
         raise ValueError('invalid DNS response header')
