@@ -1,0 +1,133 @@
+"""Read configured Keenetic DNS routes without modifying them.
+
+Output is local and can contain private domain names. It is not proof of the
+actual route of a connection: policies, DNS, IPv6 and shared IPs also matter.
+"""
+import argparse
+import json
+import re
+import subprocess
+import threading
+
+from domain_policy import excluded_from_vpn
+
+MAX_OUTPUT = 2 * 1024 * 1024
+BLOCK = re.compile(r'^config, name = ([a-z-]+)(?:, final = yes)?:\s*$')
+FIELD = re.compile(r'^([a-z-]+):\s*(.*?)\s*$')
+NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
+
+
+def read_command(command):
+    """Run one fixed read-only command; bound time and captured output."""
+    if command not in ('show sc object-group fqdn', 'show sc dns-proxy route'):
+        raise ValueError('unsupported command')
+    proc = subprocess.Popen(['/bin/ndmc', '-c', command], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    parts = []
+    overflow = []
+
+    def collect():
+        size = 0
+        while True:
+            chunk = proc.stdout.read(8192)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > MAX_OUTPUT:
+                overflow.append(True)
+                proc.kill()
+                break
+            parts.append(chunk)
+
+    thread = threading.Thread(target=collect, daemon=True)
+    thread.start()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        thread.join(timeout=2)
+        raise ValueError('router command timed out')
+    thread.join(timeout=2)
+    if thread.is_alive() or overflow or proc.returncode:
+        raise ValueError('router command failed or output exceeded limit')
+    return b''.join(parts).decode('utf-8', errors='strict').replace('\x1b[K', '')
+
+
+def blocks(text):
+    current = None
+    result = []
+    last_address = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            last_address = False
+            continue
+        match = BLOCK.fullmatch(line)
+        if match:
+            current = [match.group(1), {}]
+            result.append(current)
+            last_address = False
+            continue
+        match = FIELD.fullmatch(line)
+        # ndmc wraps long address values to a more deeply indented line.
+        if not match and last_address and len(raw) - len(raw.lstrip()) >= 27 and NAME.fullmatch(line):
+            current[1]['address'] += line
+            continue
+        if not match or current is None or match.group(1) in current[1]:
+            raise ValueError('unrecognized router output')
+        current[1][match.group(1)] = match.group(2)
+        last_address = match.group(1) == 'address'
+    return result
+
+
+def inventory(groups_text, routes_text):
+    # An empty reply can also mean an unsupported command or insufficient access.
+    if not groups_text.strip() or not routes_text.strip():
+        raise ValueError('empty router output; configuration cannot be verified')
+    groups = {}
+    current = None
+    for kind, fields in blocks(groups_text):
+        if kind == 'fqdn' and set(fields) == {'name'}:
+            name = fields['name']
+            if not NAME.fullmatch(name) or name in groups:
+                raise ValueError('invalid or duplicate group')
+            current = {'name': name, 'entries': [], 'excluded_entries': [], 'routes': []}
+            groups[name] = current
+        elif kind == 'description' and current is not None and set(fields) == {'description'}:
+            continue
+        elif kind in ('include', 'exclude') and current is not None and set(fields) == {'address'}:
+            domain = fields['address'].rstrip('.').lower()
+            if not NAME.fullmatch(domain):
+                raise ValueError('invalid domain entry')
+            current['entries' if kind == 'include' else 'excluded_entries'].append(domain)
+        else:
+            raise ValueError('unrecognized group configuration')
+    for kind, fields in blocks(routes_text):
+        if kind != 'route' or not {'group', 'interface'} <= fields.keys() or not set(fields) <= {'group', 'interface', 'auto', 'index', 'comment', 'reject', 'policy'}:
+            raise ValueError('unrecognized route configuration')
+        if fields['group'] not in groups or not NAME.fullmatch(fields['interface']):
+            raise ValueError('route references unknown group or interface')
+        groups[fields['group']]['routes'].append({k: fields[k] for k in ('interface', 'policy', 'auto', 'reject') if k in fields})
+    return {'groups': [{**group, 'ru_entries': [d for d in group['entries'] if excluded_from_vpn(d)]}
+                       for group in groups.values()],
+            'scope': 'configured DNS routes only; effective traffic path is not verified',
+            'network_changes': False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--summary', action='store_true', help='show counts only, without private names')
+    args = parser.parse_args()
+    try:
+        data = inventory(read_command('show sc object-group fqdn'), read_command('show sc dns-proxy route'))
+        if args.summary:
+            data['groups'] = [{'entry_count': len(g['entries']), 'ru_count': len(g['ru_entries']),
+                               'route_count': len(g['routes'])} for g in data['groups']]
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    except (OSError, UnicodeError, ValueError) as exc:
+        parser.exit(1, 'Inventory failed: %s\n' % exc)
+
+
+if __name__ == '__main__':
+    main()
