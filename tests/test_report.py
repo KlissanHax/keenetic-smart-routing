@@ -59,6 +59,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report.summarize([reply])['domains'], [])
         self.assertEqual(report.summarize([reply])['passive_dns_observations'][0]['domain'], 'example.com')
 
+    def test_seen_names_are_history_not_failures(self):
+        summary = report.summarize(['2026-12-01 10:00:00 seen example.ru ',
+                                    '2026-12-01 10:00:01 seen example.com '])
+        self.assertEqual(summary['domains'], [])
+        self.assertEqual([x['domain'] for x in summary['observed_domains']], ['example.com', 'example.ru'])
+        self.assertNotIn('example.ru', json.dumps(report.totals(summary)))
+
     def test_legacy_ok_does_not_assert_http_access(self):
         result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])
         self.assertEqual(result["domains"][0]["counts"], {"legacy_ok_http_status_unknown": 1})

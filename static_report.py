@@ -77,6 +77,9 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     invalid_passive = queue.get('invalid_passive_replies', 0)
     if not isinstance(invalid_passive, int) or isinstance(invalid_passive, bool) or invalid_passive < 0:
         raise ValueError('invalid passive count')
+    invalid_seen = queue.get('invalid_seen', 0)
+    if not isinstance(invalid_seen, int) or isinstance(invalid_seen, bool) or invalid_seen < 0:
+        raise ValueError('invalid observed count')
     rows = []
     for candidate in candidates:
         counts = candidate.get("all_results", {})
@@ -120,6 +123,25 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
+    observed_section = ''
+    observed = queue.get('observed_domains', [])
+    if not isinstance(observed, list) or len(observed) > 1000:
+        raise ValueError('invalid observed domain list')
+    if observed:
+        lines = []
+        for item in observed:
+            if (not isinstance(item, dict) or not isinstance(item.get('domain'), str) or len(item['domain']) > 253
+                    or not isinstance(item.get('last'), str) or len(item['last']) > 40
+                    or not isinstance(item.get('count'), int) or isinstance(item['count'], bool)
+                    or not 1 <= item['count'] <= 1000000):
+                raise ValueError('invalid observed domain')
+            if search and search.casefold() not in item['domain'].casefold():
+                continue
+            lines.append(text(item['domain']) + ' — ' + str(item['count']) + '; ' + text(item['last']))
+        observed_section = ('<section><h2>Замеченные домены</h2><p>Это история DNS-запросов, включая .ru; '
+                            'запись не означает ошибку или блокировку и не является предложением для VPN.</p><pre>' +
+                            '\n'.join(lines) + '</pre>' +
+                            ('<p>Показана только часть имён.</p>' if queue.get('observed_truncated') is True else '') + '</section>')
     passive_section = ''
     passive_items = queue.get('passive_dns_observations', [])
     if not isinstance(passive_items, list) or len(passive_items) > 1000:
@@ -257,9 +279,10 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + comparison_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
 <p>Неразобранных или пропущенных пассивных DNS-ответов: <strong>""" + str(invalid_passive) + """</strong>.</p>
+<p>Неразобранных или пропущенных записей о доменах: <strong>""" + str(invalid_seen) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
 </main></body></html>"""
 
 

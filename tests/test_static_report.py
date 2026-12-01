@@ -55,6 +55,13 @@ class StaticReportTests(unittest.TestCase):
         self.assertNotIn('<private>', page)
         self.assertIn('не предложения для VPN', page)
 
+    def test_seen_domains_are_not_candidates_and_are_escaped(self):
+        queue = {"candidates": [], "observed_domains": [{"domain": "<private>.ru", "count": 1, "last": "then"}]}
+        page = static_report.render(queue)
+        self.assertIn('Замеченные домены', page)
+        self.assertIn('&lt;private&gt;.ru', page)
+        self.assertIn('не означает ошибку или блокировку', page)
+
     def test_cli_does_not_overwrite_report(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

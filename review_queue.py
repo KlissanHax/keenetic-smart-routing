@@ -33,6 +33,9 @@ def make_queue(summary, minimum=2):
             "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
             "passive_dns_observations": summary.get("passive_dns_observations", []),
             "passive_dns_truncated": summary.get("passive_dns_truncated", False),
+            "observed_domains": summary.get("observed_domains", []),
+            "observed_truncated": summary.get("observed_truncated", False),
+            "invalid_seen": summary.get("invalid_seen", 0),
             "note": "Observations are not proof of blocking; no comparisons or route changes were made."}
 
 

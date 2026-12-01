@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import re
 from pathlib import Path
 
 
@@ -41,11 +42,24 @@ def verdict(result):
 def summarize(lines):
     domains = defaultdict(lambda: {"counts": Counter(), "last": None, "last_result": None})
     passive = defaultdict(Counter)
+    seen = {}
     invalid = 0
     invalid_passive = 0
+    invalid_seen = 0
     for line in lines:
         # date time stage domain result; other events are intentionally ignored
         parts = line.rstrip("\n").split(" ", 4)
+        if len(parts) >= 3 and parts[2] == 'seen':
+            if (len(parts) < 4 or len(parts[3]) > 253 or not re.fullmatch(r'[a-z0-9.-]+', parts[3])
+                    or '.' not in parts[3]):
+                invalid_seen += 1
+            elif parts[3] in seen or len(seen) < 5000:
+                item = seen.setdefault(parts[3], {'count': 0, 'last': ''})
+                item['count'] += 1
+                item['last'] = (parts[0] + ' ' + parts[1])[:40]
+            else:
+                invalid_seen += 1
+            continue
         if len(parts) >= 4 and parts[2] == 'dns_reply':
             try:
                 reply = json.loads(parts[4])
@@ -95,6 +109,9 @@ def summarize(lines):
             "passive_dns_observations": [{"domain": name, "replies": dict(counts)}
                                          for name, counts in sorted(passive.items())[:1000]],
             "passive_dns_truncated": len(passive) > 1000,
+            "observed_domains": [{'domain': name, 'count': item['count'], 'last': item['last']}
+                                 for name, item in sorted(seen.items())[:1000]],
+            "observed_truncated": len(seen) > 1000, "invalid_seen": invalid_seen,
             "route": "unverified; not evidence of location or cause"}
 
 
@@ -107,7 +124,10 @@ def totals(summary):
             "invalid_results": summary["invalid_results"],
             "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
             "passive_dns_shown": len(summary.get("passive_dns_observations", [])),
-            "passive_dns_truncated": summary.get("passive_dns_truncated", False), "route": summary["route"]}
+            "passive_dns_truncated": summary.get("passive_dns_truncated", False),
+            "observed_shown": len(summary.get("observed_domains", [])),
+            "observed_truncated": summary.get("observed_truncated", False),
+            "invalid_seen": summary.get("invalid_seen", 0), "route": summary["route"]}
 
 
 def main():
