@@ -1,5 +1,8 @@
 import os
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -9,6 +12,23 @@ import build_bundle
 
 
 class BuildBundleTests(unittest.TestCase):
+    def test_real_bundle_contains_working_offline_smoke_dependencies(self):
+        source = Path(build_bundle.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'source.zip'
+            extracted = root / 'extracted'
+            extracted.mkdir()
+            build_bundle.build(source, archive)
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extractall(extracted)  # Only the builder's fixed local allowlist.
+            process = subprocess.run([sys.executable, '-B', str(extracted / 'offline_smoke.py')],
+                                     capture_output=True, text=True, timeout=15, cwd=extracted)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            data = json.loads(process.stdout)
+            self.assertTrue(data['ok'])
+            self.assertFalse(data['network_changes'])
+
     def test_allowlist_excludes_private_files_and_is_deterministic(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
