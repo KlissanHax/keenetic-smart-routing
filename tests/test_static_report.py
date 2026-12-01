@@ -46,6 +46,15 @@ class StaticReportTests(unittest.TestCase):
         page = static_report.render(queue)
         self.assertIn('DNS-ответы без подтверждения: A NXDOMAIN: 2', page)
 
+    def test_passive_only_domain_is_separate_and_escaped(self):
+        queue = {"candidates": [], "passive_dns_observations": [
+            {"domain": "<private>.ru", "replies": {"A NXDOMAIN": 1}}]}
+        page = static_report.render(queue)
+        self.assertIn('Пассивные DNS-ответы', page)
+        self.assertIn('&lt;private&gt;.ru', page)
+        self.assertNotIn('<private>', page)
+        self.assertIn('не предложения для VPN', page)
+
     def test_cli_does_not_overwrite_report(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

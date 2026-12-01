@@ -118,6 +118,25 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
+    passive_section = ''
+    passive_items = queue.get('passive_dns_observations', [])
+    if not isinstance(passive_items, list) or len(passive_items) > 1000:
+        raise ValueError('invalid passive observation list')
+    if passive_items:
+        lines = []
+        for item in passive_items:
+            if not isinstance(item, dict) or not isinstance(item.get('domain'), str) or not isinstance(item.get('replies'), dict):
+                raise ValueError('invalid passive observation')
+            if search and search.casefold() not in item['domain'].casefold():
+                continue
+            counts = item['replies']
+            details = [label + ': ' + str(counts[label]) for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL')
+                       if isinstance(counts.get(label), int) and not isinstance(counts.get(label), bool) and 0 < counts[label] <= 5000]
+            lines.append(text(item['domain']) + ' — ' + text(', '.join(details) or 'нет подтверждённых данных'))
+        passive_section = ('<section><h2>Пассивные DNS-ответы</h2><p>Это неподтверждённые наблюдения, '
+                           'включая .ru, не предложения для VPN. NXDOMAIN и SERVFAIL могут быть нормальными; '
+                           'запросы и ответы не сопоставлены.</p><pre>' + '\n'.join(lines) + '</pre>' +
+                           ('<p>Показана только часть имён.</p>' if queue.get('passive_dns_truncated') is True else '') + '</section>')
     inventory_section = ""
     if inventory_summary is not None:
         if inventory_summary is False:
@@ -196,7 +215,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных пассивных DNS-ответов: <strong>""" + str(invalid_passive) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + overlap_section + inventory_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + overlap_section + inventory_section + passive_section + events_section + """
 </main></body></html>"""
 
 

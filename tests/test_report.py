@@ -57,6 +57,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(item['passive_dns_replies'], {'A NXDOMAIN': 1})
         self.assertEqual(result['invalid_passive_replies'], 0)
         self.assertEqual(report.summarize([reply])['domains'], [])
+        self.assertEqual(report.summarize([reply])['passive_dns_observations'][0]['domain'], 'example.com')
 
     def test_legacy_ok_does_not_assert_http_access(self):
         result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])

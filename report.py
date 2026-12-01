@@ -92,6 +92,9 @@ def summarize(lines):
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,
             "invalid_passive_replies": invalid_passive,
+            "passive_dns_observations": [{"domain": name, "replies": dict(counts)}
+                                         for name, counts in sorted(passive.items())[:1000]],
+            "passive_dns_truncated": len(passive) > 1000,
             "route": "unverified; not evidence of location or cause"}
 
 
@@ -102,7 +105,9 @@ def totals(summary):
         counts.update(item["counts"])
     return {"domain_count": len(summary["domains"]), "result_counts": dict(counts),
             "invalid_results": summary["invalid_results"],
-            "invalid_passive_replies": summary.get("invalid_passive_replies", 0), "route": summary["route"]}
+            "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
+            "passive_dns_shown": len(summary.get("passive_dns_observations", [])),
+            "passive_dns_truncated": summary.get("passive_dns_truncated", False), "route": summary["route"]}
 
 
 def main():

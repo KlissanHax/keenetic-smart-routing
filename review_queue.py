@@ -31,6 +31,8 @@ def make_queue(summary, minimum=2):
     queue.sort(key=lambda row: (-row["issue_count"], row["domain"]))
     return {"candidates": queue, "invalid_results": summary["invalid_results"],
             "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
+            "passive_dns_observations": summary.get("passive_dns_observations", []),
+            "passive_dns_truncated": summary.get("passive_dns_truncated", False),
             "note": "Observations are not proof of blocking; no comparisons or route changes were made."}
 
 
