@@ -510,7 +510,8 @@ class Handler(BaseHTTPRequestHandler):
             if any(key not in ('token', 'domain') for key, _ in form) or len(tokens) != 1 or not 1 <= len(names) <= 30:
                 raise ValueError('invalid selection')
         except (OSError, UnicodeError, ValueError):
-            return self.reply(400, 'Invalid request')
+            return self.reply(400, CONTROL_STYLE + '<h1>Не удалось обработать выбор</h1>'
+                              '<p>Выбери от 1 до 30 доменов и попробуй снова.</p><a href="/selection">Назад</a>')
         nonce = self.server.pending_selection
         self.server.pending_selection = None
         if not nonce or not re.fullmatch(r'[A-Za-z0-9_-]{43}', tokens[0]) or not secrets.compare_digest(tokens[0], nonce):

@@ -278,6 +278,17 @@ class DashboardTests(unittest.TestCase):
                                       body='token=' + token + '&domain=example.com')[0], 403)
         self.assertEqual(self.server.pending_selection, token)
 
+    def test_selection_explains_empty_choice(self):
+        data = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers, body='token=' + token)
+        self.assertEqual(code, 400)
+        self.assertIn('от 1 до 30 доменов', page)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'
