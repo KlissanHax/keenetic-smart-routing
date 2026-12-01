@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from self_check import inspect
 
@@ -10,3 +11,8 @@ class SelfCheckTests(unittest.TestCase):
         self.assertIs(result['ready_to_install'], False)
         self.assertEqual(result['capture_test'], 'not attempted')
         self.assertIsInstance(result['python_supported'], bool)
+
+    def test_self_check_opens_no_sockets_or_child_processes(self):
+        with patch('socket.socket', side_effect=AssertionError('unexpected network')), \
+             patch('subprocess.Popen', side_effect=AssertionError('unexpected process')):
+            self.assertFalse(inspect()['route_and_dns_changes'])
