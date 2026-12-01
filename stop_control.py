@@ -40,6 +40,31 @@ def eligible_instance(lifecycle, proc_root=Path('/proc')):
         return False
 
 
+def instance_ended(pid, identity, proc_root=Path('/proc')):
+    """Return True only when the recorded process is gone or a zombie."""
+    root = Path(proc_root)
+    if not root.is_dir():
+        return None
+    try:
+        with (root / str(pid) / 'stat').open('rb') as source:
+            data = source.read(4097)
+        if len(data) > 4096 or b')' not in data:
+            return None
+        suffix = data.rsplit(b')', 1)[1].strip().split(None, 1)
+        if not suffix:
+            return None
+        if suffix[0] == b'Z':
+            return True
+        current = read_identity(pid, root)
+        if current is None:
+            return None
+        return current != identity
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return None
+
+
 def open_control_dir(path):
     if (os.name != 'posix' or not hasattr(os, 'geteuid') or os.open not in os.supports_dir_fd
             or os.link not in os.supports_dir_fd or os.unlink not in os.supports_dir_fd

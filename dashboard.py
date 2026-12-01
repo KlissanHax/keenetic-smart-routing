@@ -19,7 +19,7 @@ from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file
 from rule_review import review_groups
 from export_selection import domain_name
-from stop_control import open_control_dir, request_stop, eligible_instance
+from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
 MAX_LOG_TAIL_BYTES = 64 * 1024
@@ -148,6 +148,7 @@ class Dashboard(HTTPServer):
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.pending_stop = None
+        self.stop_watched = None
         if self.inventory_path is not None and self.inventory_full_path is not None:
             raise ValueError('choose one inventory display mode')
         self.log_path = Path(log_path) if log_path is not None else None
@@ -215,6 +216,26 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return None
 
+    def stop_status_page(self):
+        watched = self.server.stop_watched
+        path = self.server.log_path or (self.server.queue_path if self.server.queue_from_log else None)
+        if watched is None or path is None:
+            return self.reply(200, CONTROL_STYLE + '<h1>Нет запроса остановки</h1><a href="/control">Назад</a>')
+        try:
+            event = latest_lifecycle(read_recent_events(path, limit=2000))
+        except (OSError, ValueError):
+            event = None
+        if (event and (event['pid'], event['identity'], event['control_token']) == watched
+                and event['stage'] == 'stopped' and instance_ended(event['pid'], event['identity']) is True):
+            reason = {'control': 'по запросу из панели', 'signal': 'по сигналу',
+                      'log_limit': 'по лимиту записей', 'time_limit': 'по лимиту времени'}.get(event['reason'], 'по неизвестной причине')
+            return self.reply(200, CONTROL_STYLE + '<h1>Остановка подтверждена</h1>'
+                              '<p>Наблюдатель завершился ' + reason + '. '
+                              'VPN, DNS и маршруты не изменены.</p><a href="/">К панели</a>')
+        return self.reply(200, CONTROL_STYLE + '<meta http-equiv="refresh" content="3">'
+                          '<h1>Ожидание подтверждения</h1><p>Запрос отправлен, но запись об остановке не найдена. '
+                          'Если это сообщение не исчезает, проверьте журнал и состояние процесса вручную.</p>'
+                          '<a href="/stop-status">Обновить</a>')
     def control_page(self):
         self.server.pending_stop = None
         instance = self.current_control_instance()
@@ -245,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if parsed.path == '/control' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.control_page()
+        if parsed.path == '/stop-status' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
+            return self.stop_status_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
         try:
@@ -386,8 +409,11 @@ class Handler(BaseHTTPRequestHandler):
                 os.close(fd)
         except (OSError, ValueError):
             return self.reply(503, '<meta charset="utf-8">Не удалось отправить запрос остановки. <a href="/control">Назад</a>')
-        self.reply(200, CONTROL_STYLE + '<h1>Запрос отправлен</h1><p>Это ещё не подтверждение остановки; проверьте журнал. '
-                   'VPN, DNS и маршруты не изменены.</p> <a href="/">К панели</a>')
+        self.server.stop_watched = (current['pid'], current['identity'], current['control_token'])
+        self.reply(200, CONTROL_STYLE + '<meta http-equiv="refresh" content="2;url=/stop-status">'
+                   '<h1>Запрос отправлен</h1><p>Это ещё не подтверждение остановки. '
+                   'Панель проверит журнал; VPN, DNS и маршруты не изменены.</p> '
+                   '<a href="/stop-status">Проверить состояние</a>')
 
 
 def main():

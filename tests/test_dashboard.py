@@ -198,8 +198,16 @@ class DashboardTests(unittest.TestCase):
             headers['Origin'] = 'http://127.0.0.1:' + str(self.server.server_port)
             self.assertEqual(self.request('POST', '/stop', headers=headers, body=body)[0], 200)
             stop.assert_called_once()
+            self.assertIn('Ожидание подтверждения', self.request(path='/stop-status')[2])
+            stopped = dict(event, reason='control')
+            self.log.write_text('2026-11-30 12:00:01 stopped - ' + json.dumps(stopped), encoding='utf-8')
+            with patch('dashboard.instance_ended', return_value=False):
+                self.assertIn('Ожидание подтверждения', self.request(path='/stop-status')[2])
+            with patch('dashboard.instance_ended', return_value=True):
+                self.assertIn('Остановка подтверждена', self.request(path='/stop-status')[2])
             self.assertEqual(self.request('POST', '/stop', headers=headers, body=body)[0], 403)
 
+            self.log.write_text('2026-11-30 12:00:00 heartbeat - ' + json.dumps(event), encoding='utf-8')
             self.assertEqual(self.request(path='/control')[0], 200)
             old = self.server.pending_stop[0]
             event['control_token'] = 'c' * 32

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from stop_control import open_control_dir, request_stop, consume_stop, eligible_instance
+from stop_control import open_control_dir, request_stop, consume_stop, eligible_instance, instance_ended
 
 
 @unittest.skipUnless(os.name == 'posix', 'secure POSIX control directory required')
@@ -63,3 +63,16 @@ class StopControlTests(unittest.TestCase):
                 self.assertFalse(eligible_instance(event, root))
                 event['stage'] = 'stopped'
                 self.assertFalse(eligible_instance(event, root))
+
+    def test_exit_confirmation_requires_proc_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            process = root / '123'
+            process.mkdir()
+            (process / 'stat').write_bytes(b'123 (python) S 1 2 3')
+            identity = {'boot_id': 'a' * 32, 'start_ticks': 42}
+            with patch('stop_control.read_identity', return_value=identity):
+                self.assertFalse(instance_ended(123, identity, root))
+            (process / 'stat').write_bytes(b'123 (python) Z 1 2 3')
+            self.assertTrue(instance_ended(123, identity, root))
+            self.assertIsNone(instance_ended(123, identity, root / 'missing'))

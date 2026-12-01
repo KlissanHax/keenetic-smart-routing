@@ -80,6 +80,11 @@ sys.exit(2)
                 client.close()
                 self.assertEqual(child.wait(timeout=5), 0)
                 self.assertIn('"reason": "control"', log.read_text(encoding='utf-8'))
+                client = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=4)
+                client.request('GET', '/stop-status', headers={'Authorization': 'Basic ' + token})
+                response = client.getresponse()
+                self.assertIn('Остановка подтверждена', response.read().decode('utf-8'))
+                client.close()
             finally:
                 if child.poll() is None:
                     child.kill()

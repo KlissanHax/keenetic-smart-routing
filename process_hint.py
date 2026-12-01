@@ -70,8 +70,11 @@ def latest_lifecycle(lines):
             token = data.get('control_token')
             if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
                 token = None
+            reason = data.get('reason')
+            if reason not in ('control', 'signal', 'log_limit', 'time_limit'):
+                reason = None
             return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity,
-                    "skipped_capacity": skipped, "control_token": token}
+                    "skipped_capacity": skipped, "control_token": token, "reason": reason}
         except (ValueError, TypeError):
             continue
     return None
