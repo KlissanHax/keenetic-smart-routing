@@ -11,6 +11,7 @@ import time
 
 from diagnose import diagnose
 from process_identity import read_identity
+from dns_reply import dns_error_from_frame
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
 import core.testers.isp_detector  # noqa: F401
@@ -91,6 +92,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Experimental bounded DNS observer.')
     parser.add_argument('--uid', type=int, default=None, help='pre-provisioned non-root UID')
     parser.add_argument('--gid', type=int, default=None, help='pre-provisioned non-root GID')
+    parser.add_argument('--observe-dns-errors', action='store_true', help='also log unverified passive DNS NXDOMAIN/SERVFAIL replies')
     args = parser.parse_args(argv)
     if (args.uid is None) != (args.gid is None):
         parser.error('specify both --uid and --gid, or neither')
@@ -103,6 +105,7 @@ def main(argv=None):
     if not hasattr(os, 'getresuid') or not hasattr(os, 'getresgid'):
         raise RuntimeError('saved user and group IDs cannot be verified')
     seen = {}
+    reply_seen = {}
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
     os.setgroups([])
     os.setgid(gid)
@@ -135,7 +138,18 @@ def main(argv=None):
             log_event('heartbeat', '-', lifecycle)
             next_heartbeat = now + 60
         if not ready: continue
-        domain = name_from_query(sock.recv(65535))
+        packet = sock.recv(65535)
+        if args.observe_dns_errors:
+            reply = dns_error_from_frame(packet)
+            if reply:
+                reply_key = (reply['domain'], reply['type'], reply['response'])
+                if now - reply_seen.get(reply_key, -61) >= 60:
+                    if len(reply_seen) >= 4096:
+                        reply_seen = {k: v for k, v in reply_seen.items() if now - v < 60}
+                    if len(reply_seen) < 4096:
+                        reply_seen[reply_key] = now
+                        log_event('dns_reply', reply['domain'], json.dumps({'type': reply['type'], 'response': reply['response']}, separators=(',', ':')))
+        domain = name_from_query(packet)
         if domain and now - seen.get(domain, -3601) >= 3600:
             if len(seen) >= 4096: seen = {k:v for k,v in seen.items() if now-v < 3600}
             if len(seen) >= 4096: continue
