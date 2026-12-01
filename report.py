@@ -13,6 +13,12 @@ def verdict(result):
     codes = {a.get("code") for a in attempts}
     if statuses & {403, 451}:
         return "http_access_denied"
+    # An HTTP response is not necessarily a successful page load. These
+    # statuses may be intentional API responses or rate limits, not censorship.
+    if any(isinstance(status, int) and not isinstance(status, bool) and (status == 429 or 500 <= status <= 599) for status in statuses):
+        return "http_server_or_rate_error"
+    if any(isinstance(status, int) and not isinstance(status, bool) and 400 <= status <= 499 for status in statuses):
+        return "http_client_error"
     if any(hop.get("error") for hop in result.get("http", [])):
         return "http_redirect_or_probe_incomplete"
     if "non_public_destination" in codes:
@@ -28,7 +34,7 @@ def verdict(result):
     if codes & {"http_timeout", "http_cutoff", "throttled", "isp_page"}:
         return "http_issue_needs_review"
     if attempts and all(a.get("code") == "ok" for a in attempts):
-        return "responded"
+        return "responded" if any(isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 399 for status in statuses) else "response_status_unknown"
     return "needs_review"
 
 
@@ -55,7 +61,7 @@ def summarize(lines):
             if not isinstance(result, dict) or result.get("domain") != parts[3]:
                 raise ValueError("inconsistent record")
             group = verdict(result)
-            if legacy and group == "responded":
+            if legacy and group == "response_status_unknown":
                 group = "legacy_ok_http_status_unknown"
         except (ValueError, TypeError, AttributeError):
             invalid += 1

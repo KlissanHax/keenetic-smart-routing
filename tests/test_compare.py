@@ -7,7 +7,7 @@ import report
 class CompareTests(unittest.TestCase):
     def test_differences_do_not_verify_egress_or_trigger_routes(self):
         first = {"domain": "example.com", "route": "direct", "attempts": [{"code": "tcp_timeout"}]}
-        second = {"domain": "example.com", "route": "vpn", "attempts": [{"code": "ok"}]}
+        second = {"domain": "example.com", "route": "vpn", "attempts": [{"code": "ok", "http_status": 200}]}
         result = compare.compare(first, second)
         self.assertEqual(result["first"]["observation"], "tcp_error")
         self.assertEqual(result["second"]["observation"], "responded")

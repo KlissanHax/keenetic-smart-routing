@@ -8,6 +8,9 @@ from private_file import write_private_new
 
 SIGNAL_LABELS = {
     "http_access_denied": "Отказ HTTP (403/451)",
+    "http_server_or_rate_error": "Ответ HTTP 429/5xx — проверить",
+    "http_client_error": "Другой ответ HTTP 4xx — проверить",
+    "response_status_unknown": "Ответ без подтверждённого HTTP-статуса",
     "http_redirect_or_probe_incomplete": "Проверка перенаправления не завершена",
     "dns_error": "Ошибка DNS",
     "dns_suspicious_answer": "Подозрительный ответ DNS",

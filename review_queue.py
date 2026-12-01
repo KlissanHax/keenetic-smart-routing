@@ -7,7 +7,7 @@ from report import summarize
 from domain_policy import excluded_from_vpn
 
 
-ISSUES = frozenset({"http_access_denied", "http_redirect_or_probe_incomplete",
+ISSUES = frozenset({"http_access_denied", "http_server_or_rate_error", "http_client_error", "http_redirect_or_probe_incomplete",
                     "dns_error", "dns_suspicious_answer", "tls_error", "tcp_error",
                     "http_issue_needs_review", "needs_review"})
 

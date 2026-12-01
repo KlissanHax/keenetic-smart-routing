@@ -32,6 +32,17 @@ class ReportTests(unittest.TestCase):
     def test_missing_or_empty_attempts_are_not_success(self):
         self.assertEqual(report.verdict({"attempts": []}), "needs_review")
 
+    def test_http_errors_and_unknown_status_are_not_called_success(self):
+        for status, expected in ((429, 'http_server_or_rate_error'), (503, 'http_server_or_rate_error'),
+                                 (404, 'http_client_error'), (403, 'http_access_denied'),
+                                 (200, 'responded'), (None, 'response_status_unknown')):
+            with self.subTest(status=status):
+                self.assertEqual(report.verdict({'attempts': [{'code': 'ok', 'http_status': status}]}), expected)
+
+    def test_denial_takes_precedence_over_server_error(self):
+        value = {'attempts': [{'code': 'ok', 'http_status': 503}, {'code': 'ok', 'http_status': 403}]}
+        self.assertEqual(report.verdict(value), 'http_access_denied')
+
     def test_legacy_ok_does_not_assert_http_access(self):
         result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])
         self.assertEqual(result["domains"][0]["counts"], {"legacy_ok_http_status_unknown": 1})
