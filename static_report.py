@@ -56,7 +56,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -180,6 +180,23 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                  'сохранённые списки.</p>' + ru_warning + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
     overlap_section = ''
     dns_section = ''
+    dns_answers_section = ''
+    if dns_answers is False:
+        dns_answers_section = '<section><h2>Сохранённые ответы DNS</h2><p>Не удалось прочитать результат.</p></section>'
+    elif dns_answers is not None:
+        entries = []
+        for item in dns_answers['results']:
+            if 'error' in item:
+                value = 'ошибка: ' + item['error']
+            else:
+                result = item['result']
+                value = ('код DNS: ' + str(result['rcode']) +
+                         ('; ответ усечён' if result['truncated'] else '; адреса: ' + (', '.join(result['addresses']) or 'нет')))
+            entries.append('<li>' + text(item['resolver']) + ': ' + text(value) + '</li>')
+        dns_answers_section = ('<section><h2>Сохранённые ответы DNS</h2><p>' + text(dns_answers['domain']) +
+                               ', время: ' + text(dns_answers['created_at']) +
+                               '. Ответы из локального файла не проверены панелью. Разные адреса могут быть нормальными для CDN; '
+                               'это не доказывает подмену или блокировку.</p><ul>' + ''.join(entries) + '</ul></section>')
     if dns_comparison is False:
         dns_section = '<section><h2>Сохранённое сравнение DNS</h2><p>Не удалось прочитать результат.</p></section>'
     elif dns_comparison is not None:
@@ -238,7 +255,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных пассивных DNS-ответов: <strong>""" + str(invalid_passive) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + dns_section + overlap_section + inventory_section + passive_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + events_section + """
 </main></body></html>"""
 
 

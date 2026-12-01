@@ -146,6 +146,21 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])
 
+    def test_dns_answer_comparison_is_untrusted_and_bounded(self):
+        path = Path(self.temp.name) / 'answers.json'
+        self.server.dns_answers_path = path
+        data = {'domain': 'example.com', 'created_at': 'then', 'network_changes': False, 'automatic_route_change': False,
+                'results': [{'resolver': '192.168.1.1', 'result': {'rcode': 0, 'truncated': False, 'addresses': ['1.2.3.4']}},
+                            {'resolver': '9.9.9.9', 'error': 'TimeoutError'}]}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        _, _, page = self.request()
+        self.assertIn('Сохранённые ответы DNS', page)
+        self.assertIn('192.168.1.1: код DNS: 0; адреса: 1.2.3.4', page)
+        self.assertIn('не доказывает подмену', page)
+        data['results'][0]['result']['addresses'] = ['<invalid>']
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать результат', self.request()[2])
+
     def test_optional_refresh_is_bounded(self):
         self.server.refresh_seconds = 30
         code, _, page = self.request()
