@@ -16,3 +16,7 @@ class SelfCheckTests(unittest.TestCase):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')), \
              patch('subprocess.Popen', side_effect=AssertionError('unexpected process')):
             self.assertFalse(inspect()['route_and_dns_changes'])
+
+    def test_missing_tls_module_is_reported(self):
+        with patch('self_check.ssl', None):
+            self.assertFalse(inspect()['tls_support'])

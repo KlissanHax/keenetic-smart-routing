@@ -4,8 +4,12 @@ import os
 import platform
 import shutil
 import socket
-import ssl
 import sys
+
+try:
+    import ssl
+except ImportError:
+    ssl = None
 
 
 def inspect():
