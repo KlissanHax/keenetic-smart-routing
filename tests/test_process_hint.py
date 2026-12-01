@@ -60,6 +60,14 @@ class ProcessHintTests(unittest.TestCase):
         self.assertEqual(result["stage"], "heartbeat")
         self.assertEqual(result["timestamp"], "2026-11-30 12:01:00")
 
+    def test_capacity_counters_are_optional_and_validated(self):
+        prefix = '2026-11-30 12:01:00 heartbeat - '
+        valid = prefix + '{"pid":123,"identity":null,"skipped_capacity":{"queries":3,"dns_replies":1}}'
+        self.assertEqual(latest_lifecycle([valid])['skipped_capacity'], {'queries': 3, 'dns_replies': 1})
+        invalid = valid.replace('"queries":3', '"queries":-1')
+        self.assertIsNone(latest_lifecycle([invalid])['skipped_capacity'])
+        self.assertIsNone(latest_lifecycle([prefix + '{"pid":123}'])['skipped_capacity'])
+
     def test_freshness_never_claims_success_and_handles_clock_skew(self):
         entry = {"timestamp": "2026-11-30 12:00:00"}
         recent = lifecycle_freshness(entry, datetime.datetime(2026, 11, 30, 12, 1))

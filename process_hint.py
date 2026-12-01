@@ -62,7 +62,12 @@ def latest_lifecycle(lines):
             identity = data.get("identity")
             if identity is not None and not isinstance(identity, dict):
                 continue
-            return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity}
+            skipped = data.get('skipped_capacity')
+            if (not isinstance(skipped, dict) or set(skipped) != {'queries', 'dns_replies'}
+                    or any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 2**63 - 1 for value in skipped.values())):
+                skipped = None
+            return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity,
+                    "skipped_capacity": skipped}
         except (ValueError, TypeError):
             continue
     return None

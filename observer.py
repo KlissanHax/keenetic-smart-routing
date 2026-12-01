@@ -130,6 +130,7 @@ def main(argv=None):
     if args.uid is None:
         print('WARNING: default nobody UID/GID may be shared with other services', flush=True)
     identity = read_identity(os.getpid())
+    skipped_capacity = {'queries': 0, 'dns_replies': 0}
     lifecycle = json.dumps({'pid': os.getpid(), 'identity': identity}, separators=(',', ':'))
     log_event('started', '-', lifecycle)
     interrupted = [None]
@@ -146,7 +147,8 @@ def main(argv=None):
             break
         now = time.monotonic()
         if now >= next_heartbeat:
-            log_event('heartbeat', '-', lifecycle)
+            heartbeat = json.dumps({'pid': os.getpid(), 'identity': identity, 'skipped_capacity': skipped_capacity}, separators=(',', ':'))
+            log_event('heartbeat', '-', heartbeat)
             next_heartbeat = now + 60
         if not ready: continue
         packet = sock.recv(65535)
@@ -159,10 +161,14 @@ def main(argv=None):
                     if len(reply_seen) < 4096:
                         reply_seen[reply_key] = now
                         log_event('dns_reply', reply['domain'], json.dumps({'type': reply['type'], 'response': reply['response']}, separators=(',', ':')))
+                    else:
+                        skipped_capacity['dns_replies'] += 1
         domain = name_from_query(packet)
         if domain and now - seen.get(domain, -3601) >= 3600:
             seen, next_seen_prune = compact_seen(seen, now, next_seen_prune, 3600)
-            if len(seen) >= 4096: continue
+            if len(seen) >= 4096:
+                skipped_capacity['queries'] += 1
+                continue
             log_event('seen', domain)
             try:
                 events.put_nowait(domain)
@@ -176,7 +182,8 @@ def main(argv=None):
     reason = 'signal' if interrupted[0] is not None else ('log_limit' if stop.is_set() else 'time_limit')
     with log_lock:
         print('%s stopped - %s' % (time.strftime('%Y-%m-%d %H:%M:%S'),
-                                  json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason}, separators=(',', ':'))), flush=True)
+                                  json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason,
+                                              'skipped_capacity': skipped_capacity}, separators=(',', ':'))), flush=True)
 
 
 if __name__ == "__main__":

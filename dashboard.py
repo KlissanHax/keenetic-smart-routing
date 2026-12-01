@@ -231,6 +231,10 @@ class Handler(BaseHTTPRequestHandler):
                 state = inspect_observer(self.server.observer_pid, expected_identity=identity)
             if lifecycle is not None:
                 state = (state or "Состояние процесса не подтверждено.") + " Последняя служебная запись: " + lifecycle["timestamp"] + ". " + lifecycle_freshness(lifecycle)
+                skipped = lifecycle.get('skipped_capacity')
+                if skipped is not None:
+                    state += (' Пропущено из-за заполнения кэша с запуска: запросов %d, ответов %d.' %
+                              (skipped['queries'], skipped['dns_replies']))
             inventory_summary = None
             inventory_full = None
             overlap_review = None
