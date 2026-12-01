@@ -2,6 +2,7 @@
 import argparse
 import base64
 import binascii
+import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
@@ -77,6 +78,11 @@ def read_dns_comparison(path):
                     or not 0 <= result['rcode'] <= 15 or not isinstance(result.get('truncated'), bool)
                     or result.get('answers_validated') is not False):
                 raise ValueError('invalid DNS response')
+    if not isinstance(data.get('resolver'), str):
+        raise ValueError('invalid resolver')
+    resolver = ipaddress.ip_address(data['resolver'])
+    if resolver.version != 4 or not resolver.is_global:
+        raise ValueError('invalid resolver')
     return data
 
 

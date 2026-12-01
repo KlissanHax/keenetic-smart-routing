@@ -63,7 +63,7 @@ def compare(name, resolver, interfaces, qtype=1):
             results.append({'interface': interface, 'result': measure_one(interface, str(address), name, qtype)})
         except (OSError, ValueError) as exc:
             results.append({'interface': interface, 'error': type(exc).__name__})
-    return {'domain': name, 'created_at': datetime.now(timezone.utc).isoformat(),
+    return {'domain': name, 'resolver': str(address), 'created_at': datetime.now(timezone.utc).isoformat(),
             'question_type': 'A' if qtype == 1 else 'AAAA',
             'results': results, 'network_changes': False,
             'note': ('Unencrypted DNS replies are not authenticated; answer records, actual egress, '

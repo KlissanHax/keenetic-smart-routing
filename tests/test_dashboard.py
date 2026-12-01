@@ -125,13 +125,14 @@ class DashboardTests(unittest.TestCase):
     def test_dns_comparison_is_local_and_rejects_ru(self):
         path = Path(self.temp.name) / 'dns.json'
         self.server.dns_result_path = path
-        data = {'domain': 'example.com', 'created_at': 'then', 'question_type': 'A', 'network_changes': False,
+        data = {'domain': 'example.com', 'resolver': '1.1.1.1', 'created_at': 'then', 'question_type': 'A', 'network_changes': False,
                 'results': [{'interface': '<wan>', 'result': {'rcode': 0, 'truncated': False, 'answers_validated': False}},
                             {'interface': 'vpn', 'error': 'TimeoutError'}]}
         path.write_text(json.dumps(data), encoding='utf-8')
         status, _, page = self.request()
         self.assertEqual(status, 200)
         self.assertIn('Сохранённое сравнение DNS', page)
+        self.assertIn('резолвер: 1.1.1.1', page)
         self.assertIn('&lt;wan&gt;: код DNS: 0', page)
         self.assertIn('vpn: ошибка: TimeoutError', page)
         data['domain'] = 'example.ru'

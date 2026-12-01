@@ -192,7 +192,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                 status = 'код DNS: ' + str(result['rcode']) + ('; ответ усечён' if result['truncated'] else '')
             observations.append('<li>' + text(item['interface']) + ': ' + text(status) + '</li>')
         dns_section = ('<section><h2>Сохранённое сравнение DNS</h2><p>' + text(dns_comparison['domain']) + ' (' +
-                       text(dns_comparison['question_type']) + '), время: ' + text(dns_comparison['created_at']) +
+                       text(dns_comparison['question_type']) + '), резолвер: ' + text(dns_comparison['resolver']) +
+                       ', время: ' + text(dns_comparison['created_at']) +
                        '. Результат из локального файла, самостоятельно панель его не проверяла. '
                        'Данные ответа и фактический путь не подтверждены.</p><ul>' + ''.join(observations) + '</ul></section>')
     if overlap_review is not None:
