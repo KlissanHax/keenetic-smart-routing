@@ -35,6 +35,12 @@ class StaticReportTests(unittest.TestCase):
         self.assertIn("vpn: 200", page)
         self.assertNotIn("<wan>", page)
 
+    def test_latest_record_is_a_historical_label(self):
+        queue = {"candidates": [{"domain": "example.com", "last_result": "responded", "last_observed": "then"}]}
+        page = static_report.render(queue)
+        self.assertIn('Последняя запись в журнале', page)
+        self.assertIn('Получен ответ; then', page)
+
     def test_cli_does_not_overwrite_report(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

@@ -25,6 +25,7 @@ def make_queue(summary, minimum=2):
         if total >= minimum:
             queue.append({"domain": item["domain"], "issue_count": total,
                           "signals": issues, "all_results": counts, "last_observed": item["last"],
+                          "last_result": item.get("last_result"),
                           "decision": "manual_review_only"})
     queue.sort(key=lambda row: (-row["issue_count"], row["domain"]))
     return {"candidates": queue, "invalid_results": summary["invalid_results"],

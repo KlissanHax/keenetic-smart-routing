@@ -80,8 +80,10 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         signals = "; ".join(SIGNAL_LABELS.get(str(k), str(k)) + ": " + str(v)
                             for k, v in sorted(counts.items())) if isinstance(counts, dict) else "Нет данных"
         comparison = candidate.get("comparison")
+        latest = candidate.get("last_result")
+        latest_text = (SIGNAL_LABELS.get(str(latest), str(latest)) + "; " if latest else "")
         cells = [candidate.get("domain", ""), signals, comparison_text(comparison),
-                 candidate.get("last_observed", "")]
+                 latest_text + str(candidate.get("last_observed", ""))]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
     if live:
@@ -146,7 +148,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + partial_note + """
 """ + comparison_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
-<div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последнее наблюдение</th></tr></thead>
+<div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
 <p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + inventory_section + events_section + """
 </main></body></html>"""

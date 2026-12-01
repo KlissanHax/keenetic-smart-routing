@@ -39,7 +39,7 @@ def verdict(result):
 
 
 def summarize(lines):
-    domains = defaultdict(lambda: {"counts": Counter(), "last": None})
+    domains = defaultdict(lambda: {"counts": Counter(), "last": None, "last_result": None})
     invalid = 0
     for line in lines:
         # date time stage domain result; other events are intentionally ignored
@@ -69,7 +69,8 @@ def summarize(lines):
         item = domains[parts[3]]
         item["counts"][group] += 1
         item["last"] = parts[0] + " " + parts[1]
-    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "last": item["last"]}
+        item["last_result"] = group
+    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "last": item["last"], "last_result": item["last_result"]}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,
             "route": "unverified; not evidence of location or cause"}

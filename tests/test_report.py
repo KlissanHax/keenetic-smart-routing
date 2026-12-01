@@ -43,6 +43,12 @@ class ReportTests(unittest.TestCase):
         value = {'attempts': [{'code': 'ok', 'http_status': 503}, {'code': 'ok', 'http_status': 403}]}
         self.assertEqual(report.verdict(value), 'http_access_denied')
 
+    def test_last_result_is_last_log_record_not_claimed_current(self):
+        result = report.summarize([line('example.com', [{'code': 'tcp_timeout'}]),
+                                   line('example.com', [{'code': 'ok', 'http_status': 200}])])
+        self.assertEqual(result['domains'][0]['last_result'], 'responded')
+        self.assertEqual(result['domains'][0]['counts']['tcp_error'], 1)
+
     def test_legacy_ok_does_not_assert_http_access(self):
         result = report.summarize(["2026-11-29 16:31:18 result example.com ok"])
         self.assertEqual(result["domains"][0]["counts"], {"legacy_ok_http_status_unknown": 1})
