@@ -60,6 +60,13 @@ class StaticReportTests(unittest.TestCase):
         self.assertIn('проверенный адрес: &lt;bad&gt;', page)
         self.assertNotIn('<bad>', page)
 
+    def test_comparison_timestamp_is_escaped_and_legacy_time_is_unknown(self):
+        comparison = {'observations': [], 'started_at': '<bad>'}
+        queue = {'candidates': [{'domain': 'example.com', 'comparison': comparison}]}
+        self.assertIn('начало: &lt;bad&gt;', static_report.render(queue))
+        del comparison['started_at']
+        self.assertIn('время проверки не указано', static_report.render(queue))
+
     def test_latest_record_is_a_historical_label(self):
         queue = {"candidates": [{"domain": "example.com", "last_result": "responded", "last_observed": "then"}]}
         page = static_report.render(queue)
