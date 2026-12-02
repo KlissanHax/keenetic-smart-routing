@@ -1,0 +1,55 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from import_plan import plan
+
+
+def queue():
+    return {'candidates': [{'domain': name, 'decision': 'manual_review_only'}
+                           for name in ('example.com', 'child.example.com', 'new.example', 'site.ru')]}
+
+
+def snapshot():
+    return {'created_at': 'then', 'network_changes': False,
+            'groups': [{'name': 'vpn', 'entries': ['example.com'], 'excluded_entries': [],
+                        'routes': [{'interface': 'Wireguard0'}]}]}
+
+
+class ImportPlanTests(unittest.TestCase):
+    def test_exact_duplicates_and_parent_overlap_are_distinguished(self):
+        with patch('socket.socket', side_effect=AssertionError('unexpected network')):
+            result = plan(queue(), snapshot(), 'vpn', ['example.com', 'child.example.com'], 2)
+        self.assertEqual(result['already_present_exact'], ['example.com'])
+        self.assertEqual(result['new_exact_entries'], ['child.example.com'])
+        self.assertEqual(result['projected_entries'], 2)
+        self.assertTrue(result['fits_assumed_limit'])
+        self.assertEqual(result['overlaps'][1]['overlaps'][0]['configured_parents'], ['example.com'])
+        self.assertFalse(result['network_changes'])
+
+    def test_limit_is_an_estimate_not_automatic_truncation(self):
+        result = plan(queue(), snapshot(), 'vpn', ['new.example'], 1)
+        self.assertFalse(result['fits_assumed_limit'])
+        self.assertEqual(result['new_exact_entries'], ['new.example'])
+
+    def test_invalid_inputs_and_ru_are_rejected(self):
+        for group, names, limit in [('missing', ['new.example'], 10), ('vpn', ['site.ru'], 10),
+                                    ('vpn', ['new.example'], 0), ('vpn', ['new.example'], True)]:
+            with self.subTest(group=group, names=names, limit=limit), self.assertRaises(ValueError):
+                plan(queue(), snapshot(), group, names, limit)
+
+    def test_cli_prints_plan_without_creating_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'queue.json').write_text(json.dumps(queue()), encoding='utf-8')
+            (base / 'snapshot.json').write_text(json.dumps(snapshot()), encoding='utf-8')
+            result = subprocess.run([sys.executable, 'import_plan.py', str(base / 'queue.json'),
+                                     str(base / 'snapshot.json'), '--group', 'vpn', '--limit', '2',
+                                     'new.example'], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            self.assertEqual(json.loads(result.stdout)['projected_entries'], 2)
+            self.assertEqual(sorted(p.name for p in base.iterdir()), ['queue.json', 'snapshot.json'])

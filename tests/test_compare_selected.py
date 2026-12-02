@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -85,6 +86,17 @@ class SelectedComparisonTests(unittest.TestCase):
         link.symlink_to(target, target_is_directory=True)
         with self.assertRaises(ValueError):
             compare_selected.selected_targets(self.queue, ["one.example"], link)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX FIFO test")
+    @patch("compare_selected.run_selected")
+    def test_fifo_queue_fails_before_network(self, run_selected):
+        fifo = self.root / "queue"
+        os.mkfifo(fifo)
+        with patch.object(sys, 'argv', ['compare_selected.py', str(fifo), 'wan', 'vpn',
+                                       'one.example', '--out-dir', str(self.root)]):
+            with self.assertRaises(SystemExit):
+                compare_selected.main()
+        run_selected.assert_not_called()
 
 
 if __name__ == "__main__":

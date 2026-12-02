@@ -316,6 +316,37 @@ class DashboardTests(unittest.TestCase):
                                   body='token=' + token + '&domain=sub.example.com')
         self.assertIn('пересечения не проверялись', page)
 
+    def test_selection_estimates_capacity_for_each_group_without_changes(self):
+        data = {'candidates': [{'domain': 'sub.example.com', 'decision': 'manual_review_only'}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        snapshot = Path(self.temp.name) / 'routes.json'
+        saved = {'created_at': 'then', 'network_changes': False,
+                 'groups': [{'name': 'vpn', 'entries': ['example.com'], 'excluded_entries': [],
+                             'routes': [{'interface': 'Wireguard0'}]}]}
+        snapshot.write_text(json.dumps(saved), encoding='utf-8')
+        self.server.inventory_full_path = snapshot
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&domain=sub.example.com&limit=1')
+        self.assertEqual(code, 200)
+        self.assertIn('vpn: 2 из 1 — превысят указанный лимит', page)
+        self.assertIn('Настройки не изменены', page)
+        self.assertEqual(json.loads(snapshot.read_text(encoding='utf-8')), saved)
+
+    def test_selection_rejects_bad_capacity_limit(self):
+        self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com',
+                                                        'decision': 'manual_review_only'}]}), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, _ = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&domain=example.com&limit=10001')
+        self.assertEqual(code, 400)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'

@@ -21,6 +21,7 @@ from inventory_diff import load_snapshot, normalize, open_regular_file, read_bou
 from rule_review import review_groups
 from export_selection import domain_name
 from export_selection import make_selection
+from import_plan import capacity
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -274,7 +275,9 @@ class Handler(BaseHTTPRequestHandler):
                           'результат нужно проверить вручную. Настройки не изменятся.</p>'
                           '<p>Показано не более 1000 кандидатов. .ru исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">' +
-                          options + '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
+                          options + '<p><label>Предполагаемый лимит записей в одном списке (необязательно): '
+                          '<input type="number" name="limit" min="1" max="10000"></label></p>'
+                          '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
                           referrer_policy='same-origin')
 
     def stop_status_page(self):
@@ -504,11 +507,17 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get_all('Origin', []) != ['http://127.0.0.1:' + str(self.server.server_port)]
                     or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
                 return self.reply(403, 'Invalid request')
-            form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=31)
+            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=32)
             tokens = [value for key, value in form if key == 'token']
             names = [value for key, value in form if key == 'domain']
-            if any(key not in ('token', 'domain') for key, _ in form) or len(tokens) != 1 or not 1 <= len(names) <= 30:
+            limits = [value for key, value in form if key == 'limit']
+            if (any(key not in ('token', 'domain', 'limit') for key, _ in form) or len(tokens) != 1
+                    or not 1 <= len(names) <= 30 or len(limits) > 1):
                 raise ValueError('invalid selection')
+            limit_text = limits[0] if limits else ''
+            if limit_text and (not re.fullmatch(r'[0-9]{1,5}', limit_text) or not 1 <= int(limit_text) <= 10000):
+                raise ValueError('invalid limit')
+            limit = int(limit_text) if limit_text else None
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, CONTROL_STYLE + '<h1>Не удалось обработать выбор</h1>'
                               '<p>Выбери от 1 до 30 доменов и попробуй снова.</p><a href="/selection">Назад</a>')
@@ -530,6 +539,13 @@ class Handler(BaseHTTPRequestHandler):
                 counts = ['<li>' + escape(name) + ': ' + str(len(group['entries'])) +
                           ' записей; исключений: ' + str(len(group['excluded_entries'])) + '</li>'
                           for name, group in sorted(snapshot['groups'].items())]
+                projections = []
+                if limit is not None:
+                    for name, group in sorted(snapshot['groups'].items()):
+                        estimate = capacity(group, selected, limit)
+                        status = 'поместятся' if estimate['fits_assumed_limit'] else 'превысят указанный лимит'
+                        projections.append('<li>' + escape(name) + ': ' + str(estimate['projected_entries']) +
+                                           ' из ' + str(limit) + ' — ' + status + '</li>')
                 lines = []
                 for item in findings:
                     for group in item['overlaps']:
@@ -542,7 +558,10 @@ class Handler(BaseHTTPRequestHandler):
                                 '. Актуальный маршрут и общие IP не проверены.</p>' +
                                 ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>') +
                                 '<p>Размеры списков по снимку; действующие лимиты и свободные места не проверены.</p>' +
-                                ('<ul>' + ''.join(counts) + '</ul>' if counts else '<p>Списков в снимке нет.</p>'))
+                                ('<ul>' + ''.join(counts) + '</ul>' if counts else '<p>Списков в снимке нет.</p>') +
+                                (('<p>Расчёт для каждого списка отдельно по указанному лимиту; '
+                                  'точные совпадения не считаются повторно.</p><ul>' + ''.join(projections) + '</ul>')
+                                 if projections else ''))
             except (OSError, UnicodeError, ValueError, TypeError):
                 overlap_html = '<p>Снимок недоступен или повреждён; пересечения не проверялись.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '

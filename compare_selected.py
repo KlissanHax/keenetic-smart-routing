@@ -10,6 +10,7 @@ import stat
 
 from export_selection import make_selection
 from interface_compare import measure
+from inventory_diff import read_bounded_file
 from private_file import write_private_new
 
 MAX_SELECTED = 3
@@ -74,10 +75,7 @@ def main():
     parser.add_argument("--out-dir", required=True, type=Path)
     args = parser.parse_args()
     try:
-        with args.queue.open("rb") as source:
-            data = source.read(MAX_QUEUE_BYTES + 1)
-        if len(data) > MAX_QUEUE_BYTES:
-            raise ValueError("queue file exceeds size limit")
+        data = read_bounded_file(args.queue, MAX_QUEUE_BYTES)
         queue = json.loads(data.decode("utf-8-sig"))
         count = run_selected(queue, args.domains, args.first_interface, args.second_interface, args.out_dir)
         print("Saved %d local comparison files; no routing rules changed." % count)

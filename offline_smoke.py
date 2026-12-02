@@ -15,6 +15,7 @@ def run():
     from keenetic_inventory import inventory
     from report import summarize
     from review_queue import make_queue
+    from import_plan import plan
     import observer
 
     results = {}
@@ -32,6 +33,13 @@ def run():
     results['route_inventory_parser'] = inventory(groups, routes)['groups'][0]['ru_entries'] == ['example.ru']
     sample = '2026-01-01 00:00:00 result site.ru dns_error'
     results['review_does_not_propose_ru'] = not make_queue(summarize([sample]), minimum=1)['candidates']
+    queue = {'candidates': [{'domain': 'new.example', 'decision': 'manual_review_only'}]}
+    snapshot = {'created_at': 'test', 'network_changes': False, 'groups': [
+        {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [], 'routes': []}]}
+    planned = plan(queue, snapshot, 'vpn', ['new.example'], 1)
+    results['import_plan_is_read_only'] = (planned['fits_assumed_limit'] is False
+                                           and planned['projected_entries'] == 2
+                                           and planned['network_changes'] is False)
     original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
     class NoActiveQueue:
         def put_nowait(self, value):
