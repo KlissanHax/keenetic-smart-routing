@@ -367,6 +367,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('vpn: 2 из 1 — по оценке превышают лимит', page)
         self.assertIn('исключений не учтено: 0', page)
+        self.assertIn('другие сайты также могут совпадать по суффиксу', page)
         self.assertIn('Настройки не изменены', page)
         self.assertEqual(json.loads(snapshot.read_text(encoding='utf-8')), saved)
 
