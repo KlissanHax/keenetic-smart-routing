@@ -79,7 +79,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -156,6 +156,23 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
+    connection_section = ''
+    if connection_hint is False:
+        connection_section = '<section><h2>Сводка соединений</h2><p>Не удалось прочитать сводку.</p></section>'
+    elif connection_hint is not None:
+        lines = ['<li>' + text(label) + ': соединений ' + str(item['flows']) +
+                 ', байт ответа за время соединений ' + str(item['reply_bytes_lifetime']) + '</li>'
+                 for label, item in sorted(connection_hint['matched_by_translation'].items())]
+        created = connection_hint.get('created_at')
+        when = ('Время создания сводки по часам устройства: ' + text(created) + '. ' if isinstance(created, str)
+                else 'Время создания сводки не указано. ')
+        connection_section = ('<section><h2>Сохранённая сводка соединений</h2><p>' + when +
+                              'Давность исходного снимка не подтверждена. '
+                              'Совпадение NAT — косвенный признак, маршрут и сервис не подтверждены. '
+                              'Счётчики накопительные, не скорость; отсутствующие записи не доказывают отсутствие трафика.</p>'
+                              '<ul>' + ''.join(lines) + '</ul><p>Без совпадения: ' + str(connection_hint['unmatched_flows']) +
+                              '; неоднозначных: ' + str(connection_hint['ambiguous_flows']) +
+                              '; неполных или слишком длинных записей: ' + str(connection_hint['malformed_entries']) + '.</p></section>')
     observed_section = ''
     observed = queue.get('observed_domains', [])
     if not isinstance(observed, list) or len(observed) > 1000:
@@ -368,7 +385,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных записей о доменах: <strong>""" + str(invalid_seen) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + connection_section + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
 </main></body></html>"""
 
 

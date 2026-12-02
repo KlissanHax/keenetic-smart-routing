@@ -1,5 +1,6 @@
 """Summarize selected IPv4 conntrack entries without collecting payloads or changing settings."""
 import argparse
+from datetime import datetime, timezone
 import ipaddress
 import json
 from pathlib import Path
@@ -64,10 +65,11 @@ def summarize(lines, client, destination, interface_addresses):
             ambiguous += 1
         else:
             unmatched += 1
-    return {'matched_by_translation': counts, 'unmatched_flows': unmatched,
+    return {'created_at': datetime.now(timezone.utc).isoformat(),
+            'matched_by_translation': counts, 'unmatched_flows': unmatched,
             'ambiguous_flows': ambiguous, 'malformed_entries': malformed,
-            'network_changes': False, 'actual_egress_verified': False,
-            'note': ('NAT address matching is only a hint, not proof of egress or service identity. '
+            'network_changes': False, 'actual_egress_verified': False, 'snapshot_time_verified': False,
+            'note': ('Creation time is not proof of snapshot freshness. NAT address matching is only a hint, not proof of egress or service identity. '
                      'Malformed entries include any oversized lines. Counters are per-flow lifetime totals, not speed. Missing flows may be offloaded, '
                      'expired, IPv6, untranslated, or absent from the snapshot. No packets or payloads are captured.')}
 

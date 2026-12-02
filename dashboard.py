@@ -2,6 +2,7 @@
 import argparse
 import base64
 import binascii
+from datetime import datetime
 import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -133,6 +134,45 @@ def read_dns_answers(path):
     return data
 
 
+def read_connection_hint(path):
+    data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
+    if (not isinstance(data, dict) or data.get('network_changes') is not False
+            or data.get('actual_egress_verified') is not False
+            or data.get('snapshot_time_verified', False) is not False
+            or not isinstance(data.get('matched_by_translation'), dict)
+            or not 1 <= len(data['matched_by_translation']) <= 8):
+        raise ValueError('invalid connection hint')
+    created = data.get('created_at')
+    if created is not None and (not isinstance(created, str) or not 1 <= len(created) <= 40):
+        raise ValueError('invalid connection hint timestamp')
+    if created is not None:
+        try:
+            timestamp = datetime.fromisoformat(created)
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                raise ValueError('timezone required')
+        except ValueError as exc:
+            raise ValueError('invalid connection hint timestamp') from exc
+    for label, item in data['matched_by_translation'].items():
+        if (not isinstance(label, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', label)
+                or not isinstance(item, dict) or set(item) != {'flows', 'reply_bytes_lifetime'}):
+            raise ValueError('invalid connection hint label or counters')
+        try:
+            ipaddress.ip_address(label)
+        except ValueError:
+            pass
+        else:
+            raise ValueError('IP address cannot be a label')
+        for key in ('flows', 'reply_bytes_lifetime'):
+            value = item[key]
+            if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 2**80:
+                raise ValueError('invalid connection hint counter')
+    for key in ('unmatched_flows', 'ambiguous_flows', 'malformed_entries'):
+        value = data.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 1000000:
+            raise ValueError('invalid connection hint count')
+    return data
+
+
 def read_recent_events(path, limit=MAX_LOG_LINES):
     with open_regular_file(path) as source:
         source.seek(0, 2)
@@ -147,7 +187,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -156,6 +196,7 @@ class Dashboard(HTTPServer):
         self.inventory_before_path = Path(inventory_before_path) if inventory_before_path is not None else None
         self.dns_result_path = Path(dns_result_path) if dns_result_path is not None else None
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
+        self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.pending_stop = None
         self.pending_selection = None
@@ -453,6 +494,7 @@ class Handler(BaseHTTPRequestHandler):
             overlap_review = None
             dns_comparison = None
             dns_answers = None
+            connection_hint = None
             if self.server.inventory_path is not None:
                 try:
                     inventory_summary = read_inventory_summary(self.server.inventory_path)
@@ -478,10 +520,16 @@ class Handler(BaseHTTPRequestHandler):
                     dns_answers = read_dns_answers(self.server.dns_answers_path)
                 except (OSError, ValueError, UnicodeError, TypeError):
                     dns_answers = False
+            if self.server.connection_hint_path is not None:
+                try:
+                    connection_hint = read_connection_hint(self.server.connection_hint_path)
+                except (OSError, ValueError, UnicodeError, TypeError):
+                    connection_hint = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
                           inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison,
-                          dns_answers=dns_answers, control_enabled=self.server.control_dir is not None)
+                          dns_answers=dns_answers, control_enabled=self.server.control_dir is not None,
+                          connection_hint=connection_hint)
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -748,6 +796,7 @@ def main():
     parser.add_argument("--inventory-before", type=Path, help="optional full snapshot before manual import; requires --inventory-full")
     parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
+    parser.add_argument("--connection-hint", type=Path, help="optional saved, unverified conntrack summary")
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -763,7 +812,7 @@ def main():
         parser.error('before snapshot requires --inventory-full')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

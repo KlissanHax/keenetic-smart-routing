@@ -217,6 +217,23 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])
 
+    def test_connection_hint_is_read_only_and_invalid_values_are_refused(self):
+        path = Path(self.temp.name) / 'hint.json'
+        self.server.connection_hint_path = path
+        data = {'matched_by_translation': {'vpn': {'flows': 1, 'reply_bytes_lifetime': 12000}},
+                'unmatched_flows': 0, 'ambiguous_flows': 0, 'malformed_entries': 0,
+                'created_at': '2026-12-02T17:00:00+00:00',
+                'network_changes': False, 'actual_egress_verified': False}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('vpn: соединений 1', page)
+        self.assertIn('2026-12-02T17:00:00+00:00', page)
+        self.assertIn('счётчики накопительные', page.lower())
+        data['matched_by_translation']['vpn']['flows'] = True
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать сводку', self.request()[2])
+
     def test_optional_refresh_is_bounded(self):
         self.server.refresh_seconds = 30
         code, _, page = self.request()
