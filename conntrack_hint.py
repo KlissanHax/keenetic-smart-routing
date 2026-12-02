@@ -37,6 +37,9 @@ def summarize(lines, client, destination, interface_addresses):
     counts = {label: {'flows': 0, 'reply_bytes_lifetime': 0} for label in addresses}
     unmatched, ambiguous, malformed = 0, 0, 0
     for line in lines:
+        if not isinstance(line, str) or len(line) > 8192:
+            malformed += 1
+            continue
         fields = FIELD.findall(line)
         sources = [v for k, v in fields if k == 'src']
         targets = [v for k, v in fields if k == 'dst']
@@ -62,10 +65,10 @@ def summarize(lines, client, destination, interface_addresses):
         else:
             unmatched += 1
     return {'matched_by_translation': counts, 'unmatched_flows': unmatched,
-            'ambiguous_flows': ambiguous, 'malformed_flows': malformed,
+            'ambiguous_flows': ambiguous, 'malformed_entries': malformed,
             'network_changes': False, 'actual_egress_verified': False,
             'note': ('NAT address matching is only a hint, not proof of egress or service identity. '
-                     'Counters are per-flow lifetime totals, not speed. Missing flows may be offloaded, '
+                     'Malformed entries include any oversized lines. Counters are per-flow lifetime totals, not speed. Missing flows may be offloaded, '
                      'expired, IPv6, untranslated, or absent from the snapshot. No packets or payloads are captured.')}
 
 

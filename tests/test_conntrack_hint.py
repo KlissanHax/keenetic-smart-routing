@@ -23,7 +23,7 @@ class ConntrackHintTests(unittest.TestCase):
     def test_ambiguous_unmatched_and_malformed_are_not_attributed(self):
         result = summarize([flow(), flow(translated='100.64.0.9'), flow(reply_bytes='bad')],
                            '192.168.1.97', '8.8.8.8', {'one': '100.64.0.2', 'two': '100.64.0.2'})
-        self.assertEqual((result['ambiguous_flows'], result['unmatched_flows'], result['malformed_flows']), (1, 1, 1))
+        self.assertEqual((result['ambiguous_flows'], result['unmatched_flows'], result['malformed_entries']), (1, 1, 1))
         self.assertEqual(result['matched_by_translation']['one']['flows'], 0)
 
     def test_bad_addresses_and_labels_are_rejected(self):
@@ -32,3 +32,8 @@ class ConntrackHintTests(unittest.TestCase):
                 summarize([], '192.168.1.97', '8.8.8.8', labels)
         with self.assertRaises(ValueError):
             summarize([], '::1', '8.8.8.8', {'wan': '100.64.0.2'})
+
+    def test_long_lines_are_counted_as_malformed_without_attribution(self):
+        result = summarize([flow() + ' x' * 5000], '192.168.1.97', '8.8.8.8', {'vpn': '100.64.0.2'})
+        self.assertEqual(result['malformed_entries'], 1)
+        self.assertEqual(result['matched_by_translation']['vpn']['flows'], 0)
