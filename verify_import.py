@@ -29,6 +29,7 @@ def verify(before, after, group_name, names):
     return {'target_group': group_name, 'expected_additions': sorted(expected_additions),
             'already_present_exact': sorted(set(selected) - expected_additions),
             'expected_dns_lists_match': new == expected,
+            'new_entries_seen_in_snapshot': bool(expected_additions) and expected_additions <= new[group_name]['entries'],
             'ru_entries_in_target': ru_in_target,
             'no_ru_in_target_snapshot': not ru_in_target,
             'ru_in_groups_with_dns_routes': ru_in_routed_groups,

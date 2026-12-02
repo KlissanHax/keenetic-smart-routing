@@ -685,6 +685,8 @@ class Handler(BaseHTTPRequestHandler):
                                 else 'есть отличия от ожидаемых изменений')
                 result_label += ('; ожидаемых новых записей: ' + str(len(verification['expected_additions'])) +
                                  '; уже были в исходном снимке: ' + str(len(verification['already_present_exact'])))
+                if not verification['expected_additions']:
+                    result_label += '; новых записей для подтверждения нет'
                 if before_snapshot == after_snapshot:
                     result_label += '; снимки идентичны'
                 ru_label = ('; .ru в целевой группе: ' + ', '.join(verification['ru_entries_in_target'])

@@ -25,6 +25,7 @@ class VerifyImportTests(unittest.TestCase):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')):
             result = verify(before, after, 'vpn', ['existing.example', 'new.example'])
         self.assertTrue(result['expected_dns_lists_match'])
+        self.assertTrue(result['new_entries_seen_in_snapshot'])
         self.assertEqual(result['expected_additions'], ['new.example'])
         self.assertEqual(result['already_present_exact'], ['existing.example'])
         self.assertFalse(result['actual_route_verified'])
@@ -40,6 +41,12 @@ class VerifyImportTests(unittest.TestCase):
         self.assertEqual(result['ru_entries_in_target'], ['service.ru'])
         self.assertFalse(result['no_ru_in_target_snapshot'])
         self.assertEqual(len(result['observed_changes']), 2)
+
+    def test_existing_entry_does_not_claim_a_new_import(self):
+        result = verify(snapshot(), snapshot(), 'vpn', ['existing.example'])
+        self.assertTrue(result['expected_dns_lists_match'])
+        self.assertFalse(result['new_entries_seen_in_snapshot'])
+        self.assertEqual(result['expected_additions'], [])
 
     def test_ru_or_invalid_group_is_rejected(self):
         for group, names in [('vpn', ['site.ru']), ('missing', ['new.example']),
