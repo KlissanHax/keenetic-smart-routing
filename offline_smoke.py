@@ -23,6 +23,8 @@ def run():
     import observer
 
     results = {}
+    results['default_mode_passive'] = (observer.argument_parser().parse_args([]).passive_only is True
+                                       and observer.argument_parser().parse_args(['--active-probes']).passive_only is False)
     results['ru_exclusion'] = excluded_from_vpn('site.ru') and not excluded_from_vpn('site.ru.com')
     q = question('example.com', 1)
     dns = struct.pack('!HHHHHH', 10, 0x8183, 1, 0, 0, 0) + q
@@ -97,6 +99,8 @@ def run():
         observer.start_worker(True)
         observer.dispatch_observation('example.com', 123, seen, True)
         results['passive_mode_no_active_probe'] = seen.get('example.com') == 123
+        observer.dispatch_observation('example.ru', 124, seen, False)
+        results['active_mode_excludes_ru'] = seen.get('example.ru') == 124
     finally:
         observer.events, observer.log_event, observer.threading.Thread = original_events, original_log, original_thread
     return results

@@ -14,6 +14,7 @@ from diagnose import diagnose
 from process_identity import read_identity
 from dns_reply import dns_error_from_frame
 from dns_match import QueryMatcher
+from domain_policy import excluded_from_vpn
 from stop_control import open_control_dir, consume_stop
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
@@ -63,7 +64,7 @@ def start_worker(passive_only):
 
 def dispatch_observation(domain, now, seen, passive_only):
     log_event('seen', domain)
-    if passive_only:
+    if passive_only or excluded_from_vpn(domain):
         seen[domain] = now
         return
     try:
@@ -121,16 +122,26 @@ def verify_drop_ids(uid, gid):
         raise RuntimeError('user or supplementary group privileges were not dropped')
 
 
-def main(argv=None):
-    global record_limit
+def argument_parser():
     parser = argparse.ArgumentParser(description='Experimental bounded DNS observer.')
     parser.add_argument('--uid', type=int, default=None, help='pre-provisioned non-root UID')
     parser.add_argument('--gid', type=int, default=None, help='pre-provisioned non-root GID')
     parser.add_argument('--observe-dns-errors', action='store_true', help='also log unverified passive DNS NXDOMAIN/SERVFAIL replies')
-    parser.add_argument('--passive-only', action='store_true', help='observe DNS only; do not make active domain probes')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--passive-only', dest='passive_only', action='store_true',
+                      help='observe DNS only (default)')
+    mode.add_argument('--active-probes', dest='passive_only', action='store_false',
+                      help='explicitly enable outgoing DNS/HTTPS probes of observed domains')
+    parser.set_defaults(passive_only=True)
     parser.add_argument('--control-dir', help='optional pre-created private directory for cooperative stop requests')
     parser.add_argument('--duration-seconds', type=int, default=14400, help='bounded run duration: 30 to 14400 seconds')
     parser.add_argument('--max-records', type=int, default=5000, help='bounded log records: 50 to 5000')
+    return parser
+
+
+def main(argv=None):
+    global record_limit
+    parser = argument_parser()
     args = parser.parse_args(argv)
     if (args.uid is None) != (args.gid is None):
         parser.error('specify both --uid and --gid, or neither')

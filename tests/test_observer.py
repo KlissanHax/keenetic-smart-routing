@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from unittest.mock import patch
 
-from observer import compact_seen, dispatch_observation, main, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
+from observer import argument_parser, compact_seen, dispatch_observation, main, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -21,6 +21,14 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_passive_is_default_and_active_probes_require_explicit_flag(self):
+        parser = argument_parser()
+        self.assertTrue(parser.parse_args([]).passive_only)
+        self.assertTrue(parser.parse_args(['--passive-only']).passive_only)
+        self.assertFalse(parser.parse_args(['--active-probes']).passive_only)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(['--passive-only', '--active-probes'])
+
     def test_passive_mode_never_queues_or_starts_active_probes(self):
         seen = {}
         with patch('observer.events') as events, patch('observer.log_event') as log, \
@@ -41,6 +49,14 @@ class ObserverTests(unittest.TestCase):
             thread.return_value.start.assert_called_once_with()
             events.put_nowait.assert_called_once_with('example.com')
             self.assertEqual(log.call_count, 2)
+
+    def test_ru_is_never_queued_even_if_active_mode_is_enabled(self):
+        seen = {}
+        with patch('observer.events') as events, patch('observer.log_event') as log:
+            dispatch_observation('example.ru', 123, seen, False)
+            events.put_nowait.assert_not_called()
+            log.assert_called_once_with('seen', 'example.ru')
+            self.assertEqual(seen['example.ru'], 123)
     def test_capacity_pruning_is_rate_limited(self):
         cache = {str(i): 10 for i in range(4096)}
         compacted, next_prune = compact_seen(cache, 20, 0, 60)
