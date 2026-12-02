@@ -128,7 +128,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     control_link = ('<p><a href="/control">Остановить наблюдатель</a> — потребуется подтверждение.</p>'
                     if live and control_enabled else '')
     selection_link = ('<p><a href="/selection">Выбрать домены для предварительного просмотра</a></p>'
-                      if live else '')
+                      if live and queue.get('demo') is not True else '')
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
                     if queue.get("partial_history") is True else "")
     comparison_note = ""

@@ -255,6 +255,8 @@ class Handler(BaseHTTPRequestHandler):
         self.server.pending_selection = None
         try:
             queue = self.selection_queue()
+            if isinstance(queue, dict) and queue.get('demo') is True:
+                return self.reply(403, CONTROL_STYLE + '<h1>Демонстрационные данные</h1><p>Выбор для импорта отключён.</p><a href="/">К панели</a>')
             if not isinstance(queue, dict) or not isinstance(queue.get('candidates'), list) or len(queue['candidates']) > 5000:
                 raise ValueError('invalid queue')
             names, seen, evidence = [], set(), {}

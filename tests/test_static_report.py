@@ -14,6 +14,7 @@ class StaticReportTests(unittest.TestCase):
         page = static_report.render(demo)
         self.assertIn('Демонстрация: все данные вымышлены', page)
         self.assertIn('example.com', page)
+        self.assertNotIn('/selection', static_report.render(demo, live=True))
 
     def test_cli_rejects_oversized_queue_without_creating_report(self):
         with tempfile.TemporaryDirectory() as directory:

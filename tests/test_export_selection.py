@@ -18,6 +18,11 @@ class ExportSelectionTests(unittest.TestCase):
     def setUp(self):
         self.queue = {"candidates": [{"domain": "www.example.com", "decision": "manual_review_only"}]}
 
+    def test_demo_cannot_be_used_as_real_proposal(self):
+        self.queue['demo'] = True
+        with self.assertRaises(ValueError):
+            make_selection(self.queue, ['www.example.com'])
+
     def test_only_selected_exact_domain_is_exported(self):
         self.assertEqual(make_selection(self.queue, ["www.example.com", "www.example.com"]), ["www.example.com"])
         with self.assertRaises(ValueError):

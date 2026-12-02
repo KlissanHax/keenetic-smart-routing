@@ -36,6 +36,8 @@ def domain_name(value):
 def make_selection(queue, selected):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
+    if queue.get('demo') is True:
+        raise ValueError('demo data cannot be exported or used for route proposals')
     available = {item.get("domain") for item in queue["candidates"]
                  if isinstance(item, dict) and item.get("decision") == "manual_review_only"}
     if not selected or len(selected) > 300:
