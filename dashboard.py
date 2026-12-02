@@ -325,7 +325,8 @@ class Handler(BaseHTTPRequestHandler):
             reason = {'control': 'по запросу из панели', 'signal': 'по сигналу',
                       'log_limit': 'по лимиту записей', 'time_limit': 'по лимиту времени',
                       'packet_rate_limit': 'из-за высокой частоты пакетов',
-                      'control_error': 'из-за ошибки канала остановки'}.get(event['reason'], 'по неизвестной причине')
+                      'control_error': 'из-за ошибки канала остановки',
+                      'capture_error': 'из-за ошибки наблюдения за пакетами'}.get(event['reason'], 'по неизвестной причине')
             return self.reply(200, CONTROL_STYLE + '<h1>Остановка подтверждена</h1>'
                               '<p>Наблюдатель завершился ' + reason + '. '
                               'VPN, DNS и маршруты не изменены.</p><a href="/">К панели</a>')
@@ -436,6 +437,8 @@ class Handler(BaseHTTPRequestHandler):
                     state += ' В журнале указана остановка из-за высокой частоты пакетов.'
                 elif lifecycle.get('reason') == 'control_error':
                     state += ' В журнале указана остановка из-за ошибки канала управления.'
+                elif lifecycle.get('reason') == 'capture_error':
+                    state += ' В журнале указана остановка из-за ошибки наблюдения за пакетами.'
                 skipped = lifecycle.get('skipped_capacity')
                 if skipped is not None:
                     state += (' Пропущено из-за заполнения кэша с запуска: запросов %d, ответов %d.' %

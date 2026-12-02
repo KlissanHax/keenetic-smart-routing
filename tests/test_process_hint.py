@@ -96,6 +96,8 @@ class ProcessHintTests(unittest.TestCase):
         self.assertEqual(latest_lifecycle([line])['reason'], 'packet_rate_limit')
         line = '2026-11-30 12:01:00 stopped - {"pid":123,"reason":"control_error"}'
         self.assertEqual(latest_lifecycle([line])['reason'], 'control_error')
+        line = '2026-11-30 12:01:00 stopped - {"pid":123,"reason":"capture_error"}'
+        self.assertEqual(latest_lifecycle([line])['reason'], 'capture_error')
 
 
 if __name__ == "__main__":

@@ -233,8 +233,13 @@ def main(argv=None):
     packet_rate_exceeded = False
     control_requested = False
     control_failed = False
+    capture_failed = False
     while not stop.is_set() and interrupted[0] is None and time.monotonic() < deadline:
-        ready = select.select([sock], [], [], 5)[0]
+        try:
+            ready = select.select([sock], [], [], 5)[0]
+        except (OSError, ValueError):
+            capture_failed = True
+            break
         if interrupted[0] is not None:
             break
         now = time.monotonic()
@@ -255,7 +260,11 @@ def main(argv=None):
             log_event('heartbeat', '-', heartbeat)
             next_heartbeat = now + 60
         if not ready: continue
-        packet = sock.recv(65535)
+        try:
+            packet = sock.recv(65535)
+        except OSError:
+            capture_failed = True
+            break
         traffic_counts['packets'] += 1
         if rate_guard.record(time.monotonic()):
             packet_rate_exceeded = True
@@ -287,10 +296,14 @@ def main(argv=None):
                 skipped_capacity['queries'] += 1
                 continue
             dispatch_observation(domain, now, seen, args.passive_only)
-    reason = ('control' if control_requested else 'control_error' if control_failed else 'signal' if interrupted[0] is not None else
+    reason = ('control' if control_requested else 'control_error' if control_failed else 'capture_error' if capture_failed else 'signal' if interrupted[0] is not None else
               'packet_rate_limit' if packet_rate_exceeded else 'log_limit' if stop.is_set() else 'time_limit')
     if control_fd is not None:
         os.close(control_fd)
+    try:
+        sock.close()
+    except OSError:
+        pass
     with log_lock:
         print('%s stopped - %s' % (time.strftime('%Y-%m-%d %H:%M:%S'),
                                   json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason, 'control_token': control_token, 'mode': mode,
