@@ -126,12 +126,17 @@ def run():
                                                                                                 original_request,
                                                                                                 original_egress)
     original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
+    original_consume = observer.consume_stop
     class NoActiveQueue:
         def put_nowait(self, value):
             raise RuntimeError('passive mode queued an active probe')
     def no_thread(*args, **kwargs):
         raise RuntimeError('passive mode started a worker')
     try:
+        def broken_control(*_args):
+            raise OSError('synthetic failure')
+        observer.consume_stop = broken_control
+        results['broken_control_requests_safe_stop'] = observer.control_state(1, 'synthetic') == 'error'
         observer.events = NoActiveQueue()
         observer.log_event = lambda *args: None
         observer.threading.Thread = no_thread
@@ -143,6 +148,7 @@ def run():
         results['active_mode_excludes_ru'] = seen.get('example.ru') == 124
     finally:
         observer.events, observer.log_event, observer.threading.Thread = original_events, original_log, original_thread
+        observer.consume_stop = original_consume
     return results
 
 
