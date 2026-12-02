@@ -438,6 +438,16 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('нельзя гарантировать, что через VPN пойдёт только вход', page)
 
+    def test_selection_displays_historical_recovery_context(self):
+        self.queue.write_text(json.dumps({'candidates': [
+            {'domain': 'example.com', 'decision': 'manual_review_only',
+             'issue_count': 2, 'last_result': 'responded'}]}), encoding='utf-8')
+        code, _, page = self.request(path='/selection')
+        self.assertEqual(code, 200)
+        self.assertIn('проблемных записей: 2', page)
+        self.assertIn('последняя запись: Получен ответ', page)
+        self.assertIn('Данные исторические, текущее состояние не проверено', page)
+
     def test_explicit_manual_domain_works_without_observations(self):
         self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
         code, _, page = self.request(path='/selection')

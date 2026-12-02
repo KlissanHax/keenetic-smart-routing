@@ -12,7 +12,7 @@ import secrets
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from static_report import render
+from static_report import SIGNAL_LABELS, render
 from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
 from review_queue import make_queue, attach_available
@@ -255,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             queue = self.selection_queue()
             if not isinstance(queue, dict) or not isinstance(queue.get('candidates'), list) or len(queue['candidates']) > 5000:
                 raise ValueError('invalid queue')
-            names, seen = [], set()
+            names, seen, evidence = [], set(), {}
             for item in queue['candidates']:
                 if not isinstance(item, dict) or item.get('decision') != 'manual_review_only':
                     continue
@@ -264,6 +264,14 @@ class Handler(BaseHTTPRequestHandler):
                     if name == item['domain'] and name not in seen:
                         names.append(name)
                         seen.add(name)
+                        detail = []
+                        count = item.get('issue_count')
+                        if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 5000:
+                            detail.append('проблемных записей: ' + str(count))
+                        last = item.get('last_result')
+                        if isinstance(last, str) and last in SIGNAL_LABELS:
+                            detail.append('последняя запись: ' + SIGNAL_LABELS[last])
+                        evidence[name] = '; '.join(detail)
                         if len(names) >= 1000:
                             break
                 except ValueError:
@@ -274,7 +282,8 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(32)
         self.server.pending_selection = nonce
         options = ''.join('<label><input type="checkbox" name="domain" value="' + escape(name, quote=True) +
-                          '"> ' + escape(name) + '</label><br>' for name in names)
+                          '"> ' + escape(name) + (' — ' + escape(evidence[name]) if evidence[name] else '') +
+                          '</label><br>' for name in names)
         passive_options = ''.join('<label><input type="checkbox" name="passive" value="' + escape(name, quote=True) +
                                   '"> ' + escape(name) + ' — ' + escape(signals) + '</label><br>'
                                   for name, signals in sorted(passive.items()))
@@ -288,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр выбранных доменов</h1>'
                           '<p>Выбери до 30 имён. Домен и его поддомены могут затронуть другие сервисы; '
                           'результат нужно проверить вручную. Настройки не изменятся.</p>'
-                          '<p>Показано не более 1000 кандидатов. .ru исключены.</p>'
+                          '<p>Показано не более 1000 кандидатов. Данные исторические, текущее состояние не проверено. .ru исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">' +
                           options + passive_options + verification_input + '<p><label>Другой домен для ручной проверки (необязательно): '
                           '<input name="manual_domain" maxlength="253" autocomplete="off"></label></p>'
