@@ -238,7 +238,7 @@ def main(argv=None):
         try:
             ready = select.select([sock], [], [], 5)[0]
         except (OSError, ValueError):
-            capture_failed = True
+            capture_failed = interrupted[0] is None
             break
         if interrupted[0] is not None:
             break
@@ -263,7 +263,7 @@ def main(argv=None):
         try:
             packet = sock.recv(65535)
         except OSError:
-            capture_failed = True
+            capture_failed = interrupted[0] is None
             break
         traffic_counts['packets'] += 1
         if rate_guard.record(time.monotonic()):

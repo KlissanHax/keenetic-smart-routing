@@ -42,6 +42,31 @@ class ObserverTests(unittest.TestCase):
         self.assertIn('"reason":"capture_error"', output.getvalue())
         sock.close.assert_called_once()
 
+    def test_interrupted_select_is_reported_as_signal(self):
+        output, handlers = StringIO(), {}
+        def remember_signal(number, handler):
+            handlers[number] = handler
+        def interrupted(*_args):
+            handlers[15](15, None)
+            raise InterruptedError()
+        with ExitStack() as stack:
+            for name in ('setgroups', 'setgid', 'setuid'):
+                stack.enter_context(patch('observer.os.' + name, create=True))
+            stack.enter_context(patch('observer.os.getuid', return_value=1234, create=True))
+            stack.enter_context(patch('observer.os.getresuid', create=True))
+            stack.enter_context(patch('observer.os.getresgid', create=True))
+            stack.enter_context(patch('observer.socket.AF_PACKET', 17, create=True))
+            stack.enter_context(patch('observer.socket.socket'))
+            stack.enter_context(patch('observer.verify_drop_ids'))
+            stack.enter_context(patch('observer.read_identity', return_value=None))
+            stack.enter_context(patch('observer.select.select', side_effect=interrupted))
+            stack.enter_context(patch('observer.signal.signal', side_effect=remember_signal))
+            stack.enter_context(patch('observer.log_event'))
+            stack.enter_context(patch('builtins.open', return_value=StringIO('CapEff:\t0000000000000000\n')))
+            stack.enter_context(redirect_stdout(output))
+            main(['--uid', '1234', '--gid', '1234'])
+        self.assertIn('"reason":"signal"', output.getvalue())
+
     def test_control_failure_exits_capture_loop_with_recorded_reason(self):
         output = StringIO()
         with ExitStack() as stack:
