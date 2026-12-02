@@ -2,7 +2,7 @@ import struct
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stderr
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
@@ -21,6 +21,28 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_control_failure_exits_capture_loop_with_recorded_reason(self):
+        output = StringIO()
+        with ExitStack() as stack:
+            for name in ('setgroups', 'setgid', 'setuid', 'close'):
+                stack.enter_context(patch('observer.os.' + name, create=True))
+            stack.enter_context(patch('observer.os.getuid', return_value=1234, create=True))
+            stack.enter_context(patch('observer.os.getresuid', create=True))
+            stack.enter_context(patch('observer.os.getresgid', create=True))
+            stack.enter_context(patch('observer.socket.AF_PACKET', 17, create=True))
+            stack.enter_context(patch('observer.socket.socket'))
+            stack.enter_context(patch('observer.verify_drop_ids'))
+            stack.enter_context(patch('observer.open_control_dir', return_value=10))
+            stack.enter_context(patch('observer.consume_stop', side_effect=ValueError('bad control')))
+            stack.enter_context(patch('observer.read_identity', return_value=None))
+            stack.enter_context(patch('observer.select.select', return_value=([], [], [])))
+            stack.enter_context(patch('observer.signal.signal'))
+            stack.enter_context(patch('observer.log_event'))
+            stack.enter_context(patch('builtins.open', return_value=StringIO('CapEff:\t0000000000000000\n')))
+            stack.enter_context(redirect_stdout(output))
+            main(['--uid', '1234', '--gid', '1234', '--control-dir', 'unused'])
+        self.assertIn('"reason":"control_error"', output.getvalue())
+
     def test_control_error_requires_observer_to_stop(self):
         with patch('observer.consume_stop', side_effect=[False, True, OSError('failed'), ValueError('bad')]):
             self.assertEqual(control_state(1, 'token'), 'waiting')
