@@ -11,6 +11,7 @@ import subprocess
 import threading
 
 from domain_policy import excluded_from_vpn
+from inventory_diff import normalize
 
 MAX_OUTPUT = 2 * 1024 * 1024
 BLOCK = re.compile(r'^config, name = ([a-z-]+)(?:, final = yes)?:\s*$')
@@ -117,12 +118,24 @@ def inventory(groups_text, routes_text):
             'network_changes': False}
 
 
+def stable_inventory(read=read_command):
+    """Require two equal parsed snapshots; this is not an atomic read."""
+    first = inventory(read('show sc object-group fqdn'), read('show sc dns-proxy route'))
+    second = inventory(read('show sc object-group fqdn'), read('show sc dns-proxy route'))
+    if normalize(first) != normalize(second):
+        raise ValueError('DNS list configuration changed during read; retry')
+    second['stability_check'] = 'two_equal_reads_not_atomic'
+    return second
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--summary', action='store_true', help='show counts only, without private names')
+    parser.add_argument('--verify-stable', action='store_true', help='require two matching reads; not an atomic snapshot')
     args = parser.parse_args()
     try:
-        data = inventory(read_command('show sc object-group fqdn'), read_command('show sc dns-proxy route'))
+        data = (stable_inventory() if args.verify_stable else
+                inventory(read_command('show sc object-group fqdn'), read_command('show sc dns-proxy route')))
         if args.summary:
             data['groups'] = [{'entry_count': len(g['entries']), 'ru_count': len(g['ru_entries']),
                                'route_count': len(g['routes'])} for g in data['groups']]

@@ -1,6 +1,6 @@
 import unittest
 
-from keenetic_inventory import inventory
+from keenetic_inventory import inventory, stable_inventory
 
 
 GROUPS = '''
@@ -26,6 +26,17 @@ config, name = route:
 
 
 class InventoryTests(unittest.TestCase):
+    def test_stable_inventory_requires_two_equivalent_reads(self):
+        outputs = iter([GROUPS, ROUTES, GROUPS, ROUTES])
+        result = stable_inventory(lambda _: next(outputs))
+        self.assertEqual(result['stability_check'], 'two_equal_reads_not_atomic')
+        self.assertFalse(result['network_changes'])
+
+    def test_stable_inventory_rejects_concurrent_changes(self):
+        outputs = iter([GROUPS, ROUTES, GROUPS.replace('example.com', 'other.example'), ROUTES])
+        with self.assertRaises(ValueError):
+            stable_inventory(lambda _: next(outputs))
+
     def test_inventory_identifies_ru_without_changing_routes(self):
         result = inventory(GROUPS, ROUTES)
         group = result['groups'][0]
