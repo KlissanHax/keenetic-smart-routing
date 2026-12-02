@@ -267,8 +267,6 @@ class Handler(BaseHTTPRequestHandler):
             passive = {name: signals for name, signals in passive_choices(queue).items() if name not in seen}
         except (OSError, ValueError, UnicodeError, TypeError):
             return self.reply(503, CONTROL_STYLE + '<h1>Очередь недоступна</h1><a href="/">Назад</a>')
-        if not names and not passive:
-            return self.reply(200, CONTROL_STYLE + '<h1>Нет кандидатов для выбора</h1><a href="/">Назад</a>')
         nonce = secrets.token_urlsafe(32)
         self.server.pending_selection = nonce
         options = ''.join('<label><input type="checkbox" name="domain" value="' + escape(name, quote=True) +
@@ -285,7 +283,10 @@ class Handler(BaseHTTPRequestHandler):
                           'результат нужно проверить вручную. Настройки не изменятся.</p>'
                           '<p>Показано не более 1000 кандидатов. .ru исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">' +
-                          options + passive_options + '<p><label>Предполагаемый лимит записей в одном списке (необязательно): '
+                          options + passive_options + '<p><label>Другой домен для ручной проверки (необязательно): '
+                          '<input name="manual_domain" maxlength="253" autocomplete="off"></label></p>'
+                          '<p>Ручной ввод не подтверждает блокировку и не запускает проверку. .ru исключены.</p>'
+                          '<p><label>Предполагаемый лимит записей в одном списке (необязательно): '
                           '<input type="number" name="limit" min="1" max="10000"></label></p>'
                           '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
                           referrer_policy='same-origin')
@@ -517,13 +518,17 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get_all('Origin', []) != ['http://127.0.0.1:' + str(self.server.server_port)]
                     or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
                 return self.reply(403, 'Invalid request')
-            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=32)
+            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=33)
             tokens = [value for key, value in form if key == 'token']
             names = [value for key, value in form if key == 'domain']
             passive_names = [value for key, value in form if key == 'passive']
+            manual_values = [value for key, value in form if key == 'manual_domain']
             limits = [value for key, value in form if key == 'limit']
-            if (any(key not in ('token', 'domain', 'passive', 'limit') for key, _ in form) or len(tokens) != 1
-                    or not 1 <= len(names) + len(passive_names) <= 30 or len(limits) > 1):
+            if (any(key not in ('token', 'domain', 'passive', 'manual_domain', 'limit') for key, _ in form)
+                    or len(tokens) != 1 or len(manual_values) > 1 or len(limits) > 1):
+                raise ValueError('invalid selection')
+            manual = domain_name(manual_values[0]) if manual_values and manual_values[0] else None
+            if not 1 <= len(names) + len(passive_names) + bool(manual) <= 30:
                 raise ValueError('invalid selection')
             limit_text = limits[0] if limits else ''
             if limit_text and (not re.fullmatch(r'[0-9]{1,5}', limit_text) or not 1 <= int(limit_text) <= 10000):
@@ -531,13 +536,15 @@ class Handler(BaseHTTPRequestHandler):
             limit = int(limit_text) if limit_text else None
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, CONTROL_STYLE + '<h1>Не удалось обработать выбор</h1>'
-                              '<p>Выбери от 1 до 30 доменов и попробуй снова.</p><a href="/selection">Назад</a>')
+                              '<p>Выбери от 1 до 30 доменов, проверь формат и лимит. .ru и локальные адреса исключены.</p>'
+                              '<a href="/selection">Назад</a>')
         nonce = self.server.pending_selection
         self.server.pending_selection = None
         if not nonce or not re.fullmatch(r'[A-Za-z0-9_-]{43}', tokens[0]) or not secrets.compare_digest(tokens[0], nonce):
             return self.reply(403, 'Invalid confirmation')
         try:
-            if len(set(names + passive_names)) != len(names) + len(passive_names):
+            all_names = names + passive_names + ([manual] if manual else [])
+            if len(set(all_names)) != len(all_names):
                 raise ValueError('duplicate domain')
             queue = self.selection_queue()
             available_passive = passive_choices(queue)
@@ -548,7 +555,9 @@ class Handler(BaseHTTPRequestHandler):
             queue = dict(queue)
             queue['candidates'] = list(queue['candidates']) + [
                 {'domain': name, 'decision': 'manual_review_only'} for name in passive_names]
-            selected = make_selection(queue, names + passive_names)
+            if manual:
+                queue['candidates'].append({'domain': manual, 'decision': 'manual_review_only'})
+            selected = make_selection(queue, all_names)
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
         overlap_html = '<p>Снимок роутера не подключён; пересечения не проверялись.</p>'
@@ -602,7 +611,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(selected) <= 3:
             comparison_queue = {'candidates': [
                 {'domain': name, 'decision': 'manual_review_only',
-                 'source': 'explicit_passive_selection' if name in passive_names else 'review_queue'}
+                 'source': ('explicit_passive_selection' if name in passive_names else
+                            'explicit_user_entry' if name == manual else 'review_queue')}
                 for name in selected], 'network_changes': False, 'automatically_approved': False,
                 'note': 'Prepared manually; no network check or route change has been performed.'}
             comparison_html = ('<details><summary>Данные для ручного сравнения</summary>'
@@ -615,6 +625,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
+                          ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
                           '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html +
                           '<p><a href="/selection">Назад</a></p>')

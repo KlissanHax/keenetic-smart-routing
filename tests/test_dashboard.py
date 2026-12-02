@@ -424,6 +424,33 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('нельзя гарантировать, что через VPN пойдёт только вход', page)
 
+    def test_explicit_manual_domain_works_without_observations(self):
+        self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
+        code, _, page = self.request(path='/selection')
+        self.assertEqual(code, 200)
+        self.assertIn('Другой домен для ручной проверки', page)
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&manual_domain=last.fm&limit=')
+        self.assertEqual(code, 200)
+        self.assertIn('Домен введён вручную', page)
+        self.assertIn('last.fm', page)
+        self.assertIn('explicit_user_entry', page)
+        self.assertEqual(json.loads(self.queue.read_text(encoding='utf-8')), {'candidates': []})
+
+    def test_manual_ru_and_internal_names_are_rejected(self):
+        self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        for name in ('example.ru', 'router.local', '192.168.1.1'):
+            self.request(path='/selection')
+            token = self.server.pending_selection
+            code, _, _ = self.request('POST', '/selection', headers=headers,
+                                      body='token=' + token + '&manual_domain=' + name)
+            self.assertEqual(code, 400)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'
