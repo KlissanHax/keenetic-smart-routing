@@ -379,6 +379,24 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Настройки не изменены', page)
         self.assertEqual(json.loads(snapshot.read_text(encoding='utf-8')), saved)
 
+    def test_selection_bounds_long_overlap_lists(self):
+        self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com',
+                                                        'decision': 'manual_review_only'}]}), encoding='utf-8')
+        snapshot = Path(self.temp.name) / 'inventory.json'
+        saved = {'created_at': 'then', 'network_changes': False,
+                 'groups': [{'name': 'vpn', 'entries': ['d%d.example.com' % n for n in range(12)],
+                             'excluded_entries': [], 'routes': []}]}
+        snapshot.write_text(json.dumps(saved), encoding='utf-8')
+        self.server.inventory_full_path = snapshot
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('и ещё 2', page)
+
     def test_selection_rejects_bad_capacity_limit(self):
         self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com',
                                                         'decision': 'manual_review_only'}]}), encoding='utf-8')

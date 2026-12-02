@@ -624,21 +624,31 @@ class Handler(BaseHTTPRequestHandler):
                                            ' из ' + str(limit) + ' — ' + status +
                                            '; исключений не учтено: ' + str(estimate['excluded_entries_not_counted']) + '</li>')
                 lines = []
+                omitted_overlaps = 0
+                def brief(entries):
+                    result = ', '.join(entries[:10]) or 'нет'
+                    if len(entries) > 10:
+                        result += ' (и ещё ' + str(len(entries) - 10) + ')'
+                    return result
                 for item in findings:
                     for group in item['overlaps']:
-                        detail = ('; родительские: ' + (', '.join(group['configured_parents']) or 'нет') +
-                                  '; дочерние: ' + (', '.join(group['configured_children']) or 'нет') +
-                                  '; исключения: ' + (', '.join(group['related_exclusions']) or 'нет') +
+                        if len(lines) >= 100:
+                            omitted_overlaps += 1
+                            continue
+                        detail = ('; родительские: ' + brief(group['configured_parents']) +
+                                  '; дочерние: ' + brief(group['configured_children']) +
+                                  '; исключения: ' + brief(group['related_exclusions']) +
                                   '; возможное совпадение суффикса без точки: ' +
-                                  (', '.join(group['possible_raw_suffix_collisions']) or 'нет') +
+                                  brief(group['possible_raw_suffix_collisions']) +
                                   '; возможное совпадение исключений без точки: ' +
-                                  (', '.join(group['possible_raw_suffix_exclusions']) or 'нет'))
+                                  brief(group['possible_raw_suffix_exclusions']))
                         lines.append('<li>' + escape(item['candidate']) + ' / ' + escape(group['group']) +
                                      escape(detail) + '</li>')
                 overlap_html = ('<p>Текстовые пересечения со снимком от ' + escape(snapshot['created_at']) +
                                 '. Актуальный маршрут и общие IP не проверены; ограничения импорта не учтены. '
                                 'Сравниваются только имена из снимка: другие сайты также могут совпадать по суффиксу.</p>' +
                                 ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>') +
+                                (('<p>Дополнительно скрыто пересечений: ' + str(omitted_overlaps) + '.</p>') if omitted_overlaps else '') +
                                 '<p>Размеры списков по снимку; действующие лимиты и свободные места не проверены.</p>' +
                                 ('<ul>' + ''.join(counts) + '</ul>' if counts else '<p>Списков в снимке нет.</p>') +
                                 (('<p>Расчёт для каждого списка отдельно по указанному лимиту; '
