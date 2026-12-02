@@ -331,6 +331,7 @@ main{max-width:1100px;margin:auto}h1{font-size:1.8rem}p{color:#c6d2dc}table{widt
 th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #354452;overflow-wrap:anywhere}
 th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#192530;padding:1rem} input,button{font:inherit;padding:.35rem}</style></head>
 <body><main><h1>Случаи для ручной проверки</h1>
+""" + ('<p><strong>Демонстрация: все данные вымышлены.</strong></p>' if queue.get('demo') is True else '') + """
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 <p>Наблюдатель видит только обычные IPv4 UDP DNS-запросы к порту 53. Кэш, DoH/DoT, DNS по TCP и IPv6 и прямые обращения по IP могут остаться невидимыми; пустой отчёт не подтверждает отсутствие проблем.</p>
 """ + refresh_note + """

@@ -9,6 +9,12 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_demo_file_is_visibly_marked(self):
+        demo = json.loads(Path('examples/demo-queue.json').read_text(encoding='utf-8'))
+        page = static_report.render(demo)
+        self.assertIn('Демонстрация: все данные вымышлены', page)
+        self.assertIn('example.com', page)
+
     def test_cli_rejects_oversized_queue_without_creating_report(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'queue.json'
