@@ -23,6 +23,7 @@ def run():
     from verify_import import verify
     from rollback_preview import preview as rollback_preview
     from chunk_selection import chunks
+    from conntrack_hint import summarize as conntrack_summary
     import interface_compare
     import diagnose as diagnosis
     import observer
@@ -31,6 +32,11 @@ def run():
     results['default_mode_passive'] = (observer.argument_parser().parse_args([]).passive_only is True
                                        and observer.argument_parser().parse_args(['--active-probes']).passive_only is False)
     results['ru_exclusion'] = excluded_from_vpn('site.ru') and not excluded_from_vpn('site.ru.com')
+    line = ('ipv4 2 tcp 6 120 src=192.0.2.10 dst=198.51.100.1 bytes=5 '
+            'src=198.51.100.1 dst=192.0.2.1 bytes=20')
+    hint = conntrack_summary([line], '192.0.2.10', '198.51.100.1', {'vpn': '192.0.2.1'})
+    results['conntrack_hint_is_not_route_proof'] = (hint['matched_by_translation']['vpn']['flows'] == 1
+                                                     and hint['actual_egress_verified'] is False)
     original_resolve, original_probe = diagnosis.resolve, diagnosis.probe_domain
     def reject_network(*_args, **_kwargs):
         raise RuntimeError('unexpected network access in offline smoke check')
