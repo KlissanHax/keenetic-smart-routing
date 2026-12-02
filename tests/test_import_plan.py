@@ -61,3 +61,12 @@ class ImportPlanTests(unittest.TestCase):
         self.assertEqual(result['shared_platform_warnings'], [
             {'domain': 'cloudfront.net', 'platform': 'cloudfront.net', 'scope': 'whole_platform'},
             {'domain': 'x.cloudfront.net', 'platform': 'cloudfront.net', 'scope': 'specific_subdomain'}])
+
+    def test_game_domains_are_not_claimed_to_be_login_only(self):
+        data = {'candidates': [{'domain': name, 'decision': 'manual_review_only'}
+                               for name in ('bungie.net', 'login.bungie.net', 'notbungie.net')]}
+        result = plan(data, snapshot(), 'vpn', ['bungie.net', 'login.bungie.net', 'notbungie.net'], 10)
+        self.assertEqual(result['gaming_platform_warnings'], [
+            {'domain': 'bungie.net', 'platform': 'bungie.net', 'scope': 'root'},
+            {'domain': 'login.bungie.net', 'platform': 'bungie.net', 'scope': 'subdomain'}])
+        self.assertFalse(result['automatically_approved'])

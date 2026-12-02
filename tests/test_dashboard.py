@@ -409,6 +409,18 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('IP могут быть общими', page)
         self.assertIn('список предупреждений неполный', page)
 
+    def test_game_service_warning_does_not_assert_login_only(self):
+        self.queue.write_text(json.dumps({'candidates': [
+            {'domain': 'login.bungie.net', 'decision': 'manual_review_only'}]}), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&domain=login.bungie.net')
+        self.assertEqual(code, 200)
+        self.assertIn('нельзя гарантировать, что через VPN пойдёт только вход', page)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'

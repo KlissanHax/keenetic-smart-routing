@@ -15,6 +15,13 @@ SHARED_PLATFORM_SUFFIXES = frozenset({
     'fastly.net', 'cloudflare.net',
 })
 
+# These names indicate a need for manual review, not known authentication-only hosts.
+GAMING_PLATFORM_SUFFIXES = frozenset({
+    'bungie.net', 'marathonthegame.com', 'battleye.com', 'ea.com',
+    'epicgames.com', 'xbox.com', 'xboxlive.com', 'embark.games',
+    'embark-studios.com', 'reachthefinals.com',
+})
+
 
 def shared_platform_scope(domain):
     """Flag possible shared infrastructure; never determine a route."""
@@ -26,4 +33,15 @@ def shared_platform_scope(domain):
             return {'platform': suffix, 'scope': 'whole_platform'}
         if name.endswith('.' + suffix):
             return {'platform': suffix, 'scope': 'specific_subdomain'}
+    return None
+
+
+def gaming_platform_scope(domain):
+    """Flag possible game-service scope; never label a domain as login-only."""
+    if not isinstance(domain, str):
+        return None
+    name = domain.lower().rstrip('.')
+    for suffix in sorted(GAMING_PLATFORM_SUFFIXES):
+        if name == suffix or name.endswith('.' + suffix):
+            return {'platform': suffix, 'scope': 'root' if name == suffix else 'subdomain'}
     return None

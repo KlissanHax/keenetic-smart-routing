@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from export_selection import MAX_QUEUE_BYTES, make_selection
-from domain_policy import shared_platform_scope
+from domain_policy import gaming_platform_scope, shared_platform_scope
 from inventory_diff import load_snapshot, normalize, read_bounded_file
 from rule_review import review_groups
 
@@ -39,6 +39,8 @@ def plan(queue, snapshot, group_name, names, limit):
             **capacity(group, selected, limit),
             'shared_platform_warnings': [{'domain': name, **warning} for name in selected
                                          if (warning := shared_platform_scope(name))],
+            'gaming_platform_warnings': [{'domain': name, **warning} for name in selected
+                                         if (warning := gaming_platform_scope(name))],
             'overlaps': review_groups(groups, selected)['candidates'],
             'network_changes': False, 'automatically_approved': False,
             'note': ('Manual estimate from a saved snapshot and user-supplied limit only. '
