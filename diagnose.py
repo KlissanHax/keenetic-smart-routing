@@ -11,6 +11,7 @@ import time
 from urllib.parse import urljoin, urlsplit
 
 from core.testers.probe import probe_domain
+from export_selection import domain_name
 
 
 def resolve(domain):
@@ -68,6 +69,7 @@ def fetch_redirects(domain, limit=3):
 
 
 def diagnose(domain, retries=2):
+    domain = domain_name(domain)
     dns = resolve(domain)
     attempts = []
     for attempt in range(retries):
@@ -98,7 +100,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Check explicitly named domains without changing routes.")
     parser.add_argument("domains", nargs="+")
     args = parser.parse_args()
-    for name in args.domains:
-        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", name) or "." not in name:
-            parser.error("Expected domain names only")
-        print(json.dumps(diagnose(name.lower().strip(".")), ensure_ascii=False), flush=True)
+    try:
+        names = [domain_name(name) for name in args.domains]
+    except ValueError as exc:
+        parser.error(str(exc))
+    for name in names:
+        print(json.dumps(diagnose(name), ensure_ascii=False), flush=True)

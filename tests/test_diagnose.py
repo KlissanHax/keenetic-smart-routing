@@ -8,6 +8,15 @@ from core.testers import probe as core_probe
 
 
 class DiagnoseTests(unittest.TestCase):
+    @patch('diagnose.resolve')
+    @patch('diagnose.probe_domain')
+    def test_ru_and_local_names_are_rejected_before_network(self, probe, resolve):
+        for name in ('example.ru', 'router.local', '192.168.1.1'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                diagnose.diagnose(name)
+        resolve.assert_not_called()
+        probe.assert_not_called()
+
     def test_partial_status_line_not_treated_as_complete(self):
         self.assertEqual(core_probe._response_status(b"HTTP/1.1 403 Forbidden"), "")
         self.assertEqual(core_probe._response_status(b"HTTP/1.1 403 Forbidden\r\nX: y\r\n"), "HTTP/1.1 403 Forbidden")
