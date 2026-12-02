@@ -346,7 +346,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных записей о доменах: <strong>""" + str(invalid_seen) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено.</small></p>""" + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
 </main></body></html>"""
 
 
