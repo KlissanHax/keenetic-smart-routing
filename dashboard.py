@@ -85,10 +85,17 @@ def passive_choices(queue):
         if name != item.get('domain'):
             continue
         signals = []
+        matched = item.get('matched_queries', {})
+        if not isinstance(matched, dict):
+            continue
         for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL'):
             count = item['replies'].get(label)
             if isinstance(count, int) and not isinstance(count, bool) and 0 < count <= 5000:
-                signals.append(label + ': ' + str(count))
+                detail = label + ': ' + str(count)
+                observed = matched.get(label)
+                if isinstance(observed, int) and not isinstance(observed, bool) and 0 < observed <= count:
+                    detail += ' (сопоставлено: ' + str(observed) + ')'
+                signals.append(detail)
         if signals:
             found[name] = ', '.join(signals)
     return found

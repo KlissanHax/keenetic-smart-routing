@@ -364,12 +364,13 @@ class DashboardTests(unittest.TestCase):
 
     def test_passive_dns_can_be_explicitly_previewed_without_route_change(self):
         data = {'candidates': [], 'passive_dns_observations': [
-            {'domain': 'unknown.example', 'replies': {'A NXDOMAIN': 1}},
+            {'domain': 'unknown.example', 'replies': {'A NXDOMAIN': 1}, 'matched_queries': {'A NXDOMAIN': 1}},
             {'domain': 'service.ru', 'replies': {'A NXDOMAIN': 1}}]}
         self.queue.write_text(json.dumps(data), encoding='utf-8')
         code, _, page = self.request(path='/selection')
         self.assertEqual(code, 200)
         self.assertIn('unknown.example', page)
+        self.assertIn('сопоставлено: 1', page)
         self.assertNotIn('service.ru', page)
         token = self.server.pending_selection
         headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
