@@ -22,12 +22,25 @@ def run():
     from passive_review import prepare
     from verify_import import verify
     import interface_compare
+    import diagnose as diagnosis
     import observer
 
     results = {}
     results['default_mode_passive'] = (observer.argument_parser().parse_args([]).passive_only is True
                                        and observer.argument_parser().parse_args(['--active-probes']).passive_only is False)
     results['ru_exclusion'] = excluded_from_vpn('site.ru') and not excluded_from_vpn('site.ru.com')
+    original_resolve, original_probe = diagnosis.resolve, diagnosis.probe_domain
+    def reject_network(*_args, **_kwargs):
+        raise RuntimeError('unexpected network access in offline smoke check')
+    try:
+        diagnosis.resolve = diagnosis.probe_domain = reject_network
+        try:
+            diagnosis.diagnose('example.ru')
+            results['manual_diagnosis_excludes_ru'] = False
+        except ValueError:
+            results['manual_diagnosis_excludes_ru'] = True
+    finally:
+        diagnosis.resolve, diagnosis.probe_domain = original_resolve, original_probe
     q = question('example.com', 1)
     dns = struct.pack('!HHHHHH', 10, 0x8183, 1, 0, 0, 0) + q
     results['dns_response_parser'] = parse_response(dns, 'example.com', 1, 10)['rcode'] == 3
