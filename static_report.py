@@ -35,7 +35,10 @@ HINT_LABELS = {
 
 
 def text(value):
-    return escape(str(value), quote=True)
+    value = str(value)
+    if len(value) > 4000:
+        value = value[:4000] + '… (обрезано)'
+    return escape(value, quote=True)
 
 
 def comparison_text(comparison):
@@ -86,6 +89,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     total_candidates = len(candidates)
     if search:
         candidates = [c for c in candidates if search.casefold() in str(c.get("domain", "")).casefold()]
+    display_truncated = len(candidates) > 1000
+    candidates = candidates[:1000]
     invalid_results = queue.get("invalid_results", 0)
     if not isinstance(invalid_results, int) or isinstance(invalid_results, bool) or invalid_results < 0:
         raise ValueError("invalid result count")
@@ -344,6 +349,9 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + selection_link + """
 """ + search_form + """
 <p>Показано доменов: <strong>""" + str(len(candidates)) + """</strong> из """ + str(total_candidates) + """. Отчёт содержит историю доменов — храните его приватно.</p>
+""" + (('<p>Показаны только первые 1000 совпадений; ' +
+        ('используйте поиск, чтобы уточнить список.' if live else 'уточните очередь или используйте поиск в панели.') +
+        '</p>') if display_truncated else '') + """
 """ + partial_note + """
 """ + comparison_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>

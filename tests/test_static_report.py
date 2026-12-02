@@ -9,6 +9,17 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_large_queue_is_visibly_limited_and_search_still_works(self):
+        queue = {'candidates': [{'domain': 'd%d.example' % n} for n in range(1001)]}
+        page = static_report.render(queue, live=True)
+        self.assertIn('первые 1000 совпадений', page)
+        self.assertNotIn('d1000.example', page)
+        self.assertIn('d1000.example', static_report.render(queue, live=True, search='d1000.example'))
+
+    def test_oversized_text_is_visibly_truncated(self):
+        queue = {'candidates': [{'domain': 'x' * 5000}]}
+        self.assertIn('(обрезано)', static_report.render(queue))
+
     def test_demo_file_is_visibly_marked(self):
         demo = json.loads(Path('examples/demo-queue.json').read_text(encoding='utf-8'))
         page = static_report.render(demo)
