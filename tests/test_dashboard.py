@@ -197,6 +197,10 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Сохранённые ответы DNS', page)
         self.assertIn('192.168.1.1: код DNS: 0; адреса: 1.2.3.4', page)
         self.assertIn('не доказывает подмену', page)
+        data['results'][0]['result']['rcode'] = 3
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать результат', self.request()[2])
+        data['results'][0]['result']['rcode'] = 0
         data['question_type'] = 'AAAA'
         data['results'][0]['result']['addresses'] = ['2001:4860:4860::8888']
         path.write_text(json.dumps(data), encoding='utf-8')

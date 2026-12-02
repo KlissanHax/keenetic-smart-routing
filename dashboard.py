@@ -128,6 +128,8 @@ def read_dns_answers(path):
                 raise ValueError('invalid DNS address')
             if result['truncated'] and result['addresses']:
                 raise ValueError('truncated response cannot include parsed addresses')
+            if result['rcode'] != 0 and result['addresses']:
+                raise ValueError('DNS error response cannot include usable addresses')
     return data
 
 
