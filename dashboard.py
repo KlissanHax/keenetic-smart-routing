@@ -24,6 +24,7 @@ from export_selection import make_selection
 from import_plan import capacity
 from domain_policy import gaming_platform_scope, shared_platform_scope
 from passive_review import passive_choices
+from verify_import import verify as verify_import
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -144,12 +145,13 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
         self.inventory_path = Path(inventory_path) if inventory_path is not None else None
         self.inventory_full_path = Path(inventory_full_path) if inventory_full_path is not None else None
+        self.inventory_before_path = Path(inventory_before_path) if inventory_before_path is not None else None
         self.dns_result_path = Path(dns_result_path) if dns_result_path is not None else None
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
@@ -158,6 +160,8 @@ class Dashboard(HTTPServer):
         self.stop_watched = None
         if self.inventory_path is not None and self.inventory_full_path is not None:
             raise ValueError('choose one inventory display mode')
+        if self.inventory_before_path is not None and self.inventory_full_path is None:
+            raise ValueError('before snapshot requires full after snapshot')
         self.log_path = Path(log_path) if log_path is not None else None
         if observer_pid is not None and (not isinstance(observer_pid, int) or isinstance(observer_pid, bool) or not 1 <= observer_pid <= 4194304):
             raise ValueError("invalid observer PID")
@@ -278,12 +282,15 @@ class Handler(BaseHTTPRequestHandler):
             passive_options = ('<h2>Пассивные DNS-ошибки для ручной проверки</h2><p>Это неподтверждённые '
                                'наблюдения, а не доказательство блокировки. При выборе не запускается проверка '
                                'и не меняется маршрут.</p>' + passive_options)
+        verification_input = ('<p><label>Группа для сверки снимков до и после (необязательно): '
+                              '<input name="target_group" maxlength="253" autocomplete="off"></label></p>'
+                              if self.server.inventory_before_path is not None else '')
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр выбранных доменов</h1>'
                           '<p>Выбери до 30 имён. Домен и его поддомены могут затронуть другие сервисы; '
                           'результат нужно проверить вручную. Настройки не изменятся.</p>'
                           '<p>Показано не более 1000 кандидатов. .ru исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">' +
-                          options + passive_options + '<p><label>Другой домен для ручной проверки (необязательно): '
+                          options + passive_options + verification_input + '<p><label>Другой домен для ручной проверки (необязательно): '
                           '<input name="manual_domain" maxlength="253" autocomplete="off"></label></p>'
                           '<p>Ручной ввод не подтверждает блокировку и не запускает проверку. .ru исключены.</p>'
                           '<p><label>Предполагаемый лимит записей в одном списке (необязательно): '
@@ -518,15 +525,20 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get_all('Origin', []) != ['http://127.0.0.1:' + str(self.server.server_port)]
                     or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
                 return self.reply(403, 'Invalid request')
-            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=33)
+            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=34)
             tokens = [value for key, value in form if key == 'token']
             names = [value for key, value in form if key == 'domain']
             passive_names = [value for key, value in form if key == 'passive']
             manual_values = [value for key, value in form if key == 'manual_domain']
+            groups = [value for key, value in form if key == 'target_group']
             limits = [value for key, value in form if key == 'limit']
-            if (any(key not in ('token', 'domain', 'passive', 'manual_domain', 'limit') for key, _ in form)
-                    or len(tokens) != 1 or len(manual_values) > 1 or len(limits) > 1):
+            if (any(key not in ('token', 'domain', 'passive', 'manual_domain', 'limit', 'target_group') for key, _ in form)
+                    or len(tokens) != 1 or len(manual_values) > 1 or len(limits) > 1 or len(groups) > 1):
                 raise ValueError('invalid selection')
+            target_group = groups[0] if groups else ''
+            if (len(target_group) > 253 or any(ord(char) < 32 or ord(char) == 127 for char in target_group)
+                    or (target_group and self.server.inventory_before_path is None)):
+                raise ValueError('invalid target group')
             manual = domain_name(manual_values[0]) if manual_values and manual_values[0] else None
             if not 1 <= len(names) + len(passive_names) + bool(manual) <= 30:
                 raise ValueError('invalid selection')
@@ -622,12 +634,37 @@ class Handler(BaseHTTPRequestHandler):
                                escape(json.dumps(comparison_queue, ensure_ascii=False, indent=2)) + '</textarea></details>')
         else:
             comparison_html = '<p>Для подготовки ручного сравнения выбери не более трёх доменов.</p>'
+        verification_html = ''
+        if target_group:
+            try:
+                before_snapshot = load_snapshot(self.server.inventory_before_path)
+                after_snapshot = load_snapshot(self.server.inventory_full_path)
+                for item in (before_snapshot, after_snapshot):
+                    groups_snapshot = normalize(item)
+                    if sum(len(g['entries']) + len(g['excluded_entries']) for g in groups_snapshot.values()) > 5000:
+                        raise ValueError('inventory exceeds dashboard display limit')
+                verification = verify_import(before_snapshot, after_snapshot, target_group, selected)
+                result_label = ('ожидаемые изменения совпали' if verification['expected_dns_lists_match']
+                                else 'есть отличия от ожидаемых изменений')
+                result_label += ('; ожидаемых новых записей: ' + str(len(verification['expected_additions'])) +
+                                 '; уже были в исходном снимке: ' + str(len(verification['already_present_exact'])))
+                if before_snapshot == after_snapshot:
+                    result_label += '; снимки идентичны'
+                ru_label = ('; .ru в целевой группе: ' + ', '.join(verification['ru_entries_in_target'])
+                            if verification['ru_entries_in_target'] else '; .ru в целевой группе не найдены')
+                verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +
+                                     '. Проверены только сохранённые снимки; фактический маршрут и остальные настройки '
+                                     'роутера не проверены.</p><details><summary>Текстовые изменения</summary><pre>' +
+                                     escape(json.dumps(verification['observed_changes'], ensure_ascii=False, indent=2)) +
+                                     '</pre></details>')
+            except (OSError, UnicodeError, ValueError, TypeError):
+                verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html +
+                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + verification_html +
                           '<p><a href="/selection">Назад</a></p>')
 
 
@@ -654,6 +691,7 @@ def main():
     inventory = parser.add_mutually_exclusive_group()
     inventory.add_argument("--inventory-summary", type=Path, help="optional saved read-only router summary")
     inventory.add_argument("--inventory-full", type=Path, help="optional private full router snapshot")
+    parser.add_argument("--inventory-before", type=Path, help="optional full snapshot before manual import; requires --inventory-full")
     parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
@@ -667,9 +705,11 @@ def main():
         parser.error("refresh must be 0 or between 30 and 300 seconds")
     if args.control_dir is not None and args.log is None and not args.from_log:
         parser.error('control requires the observer log')
+    if args.inventory_before is not None and args.inventory_full is None:
+        parser.error('before snapshot requires --inventory-full')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     if args.control_dir is not None:
         print("Emergency control: http://127.0.0.1:%d/control" % server.server_port, flush=True)

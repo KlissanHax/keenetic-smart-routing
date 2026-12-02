@@ -1,0 +1,53 @@
+"""Compare saved snapshots against an explicitly proposed manual domain import."""
+import argparse
+import json
+from pathlib import Path
+
+from domain_policy import excluded_from_vpn
+from export_selection import domain_name
+from inventory_diff import compare, load_snapshot, normalize
+
+
+def verify(before, after, group_name, names):
+    if not isinstance(names, list) or not 1 <= len(names) <= 30:
+        raise ValueError('select one to thirty domains')
+    selected = [domain_name(name) for name in names]
+    if len(set(selected)) != len(selected):
+        raise ValueError('duplicate selected domain')
+    old, new = normalize(before), normalize(after)
+    if not isinstance(group_name, str) or group_name not in old or group_name not in new:
+        raise ValueError('target group must exist in both snapshots')
+    expected_additions = set(selected) - old[group_name]['entries']
+    expected = {name: {'entries': set(group['entries']),
+                       'excluded_entries': set(group['excluded_entries']),
+                       'routes': set(group['routes'])} for name, group in old.items()}
+    expected[group_name]['entries'].update(expected_additions)
+    ru_in_target = sorted(entry for entry in new[group_name]['entries'] if excluded_from_vpn(entry))
+    return {'target_group': group_name, 'expected_additions': sorted(expected_additions),
+            'already_present_exact': sorted(set(selected) - expected_additions),
+            'expected_dns_lists_match': new == expected,
+            'ru_entries_in_target': ru_in_target,
+            'no_ru_in_target_snapshot': not ru_in_target,
+            'observed_changes': compare(before, after)['changes'],
+            'network_changes': False, 'actual_route_verified': False, 'automatically_approved': False,
+            'note': ('Textual comparison of saved DNS lists and associated DNS routes only; other '
+                     'router configuration is not checked. Not a backup, proof of effective routing, '
+                     'absence of shared-IP effects, or permission to change configuration.')}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('before', type=Path)
+    parser.add_argument('after', type=Path)
+    parser.add_argument('--group', required=True)
+    parser.add_argument('domains', nargs='+')
+    args = parser.parse_args()
+    try:
+        print(json.dumps(verify(load_snapshot(args.before), load_snapshot(args.after), args.group, args.domains),
+                         ensure_ascii=False, indent=2))
+    except (OSError, UnicodeError, ValueError, TypeError) as exc:
+        parser.exit(1, 'Import verification failed: %s\n' % exc)
+
+
+if __name__ == '__main__':
+    main()

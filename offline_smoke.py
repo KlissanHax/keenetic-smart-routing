@@ -20,6 +20,7 @@ def run():
     from inventory_audit import audit
     from dashboard import passive_choices
     from passive_review import prepare
+    from verify_import import verify
     import interface_compare
     import observer
 
@@ -60,6 +61,11 @@ def run():
     results['inventory_audit_read_only'] = (len(audit_result['findings']['ru_entries']) == 1
                                             and len(audit_result['findings']['parent_child']) == 1
                                             and audit_result['network_changes'] is False)
+    after_snapshot = {'created_at': 'test', 'network_changes': False, 'groups': [
+        {'name': 'vpn', 'entries': ['existing.example', 'new.example'], 'excluded_entries': [], 'routes': []}]}
+    verification = verify(snapshot, after_snapshot, 'vpn', ['new.example'])
+    results['import_verification_read_only'] = (verification['expected_dns_lists_match'] is True
+                                                 and verification['actual_route_verified'] is False)
     passive = passive_choices({'passive_dns_observations': [
         {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
         {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})

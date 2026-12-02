@@ -451,6 +451,42 @@ class DashboardTests(unittest.TestCase):
                                       body='token=' + token + '&manual_domain=' + name)
             self.assertEqual(code, 400)
 
+    def test_manual_selection_can_verify_saved_before_and_after(self):
+        self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
+        before_path, after_path = Path(self.temp.name) / 'before.json', Path(self.temp.name) / 'after.json'
+        before = {'created_at': 'before', 'network_changes': False, 'groups': [
+            {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [],
+             'routes': [{'interface': 'Wireguard0'}]}]}
+        after = json.loads(json.dumps(before))
+        after['created_at'] = 'after'
+        after['groups'][0]['entries'].append('new.example')
+        before_path.write_text(json.dumps(before), encoding='utf-8')
+        after_path.write_text(json.dumps(after), encoding='utf-8')
+        self.server.inventory_before_path = before_path
+        self.server.inventory_full_path = after_path
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&manual_domain=new.example&target_group=vpn')
+        self.assertEqual(code, 200)
+        self.assertIn('ожидаемые изменения совпали', page)
+        self.assertIn('ожидаемых новых записей: 1', page)
+        self.assertIn('фактический маршрут и остальные настройки роутера не проверены', page)
+        after['groups'][0]['entries'].append('unexpected.ru')
+        after_path.write_text(json.dumps(after), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        _, _, page = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&manual_domain=new.example&target_group=vpn')
+        self.assertIn('есть отличия от ожидаемых изменений', page)
+        self.assertIn('unexpected.ru', page)
+
+    def test_before_snapshot_requires_after_snapshot(self):
+        with self.assertRaises(ValueError):
+            Dashboard(self.queue, inventory_before_path='before.json')
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'
