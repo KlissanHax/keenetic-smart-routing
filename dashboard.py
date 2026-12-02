@@ -705,7 +705,7 @@ class Handler(BaseHTTPRequestHandler):
                 verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +
                                      '. Проверены только сохранённые снимки; фактический маршрут и остальные настройки '
                                      'роутера не проверены. Снимки могут отличаться от действующего состояния. '
-                                     + escape(rollback_text) + ' Это не выполнение отката. '
+                                     + escape(rollback_text) + ' Это не выполнение отката; проверь устройство, текущие настройки и резервную копию. '
                                      + 'Групп с DNS-маршрутами и записями .ru: ' +
                                      str(len(verification['ru_in_groups_with_dns_routes'])) +
                                      '; их интерфейсы нужно проверить отдельно.</p><details><summary>Текстовые изменения</summary><pre>' +
