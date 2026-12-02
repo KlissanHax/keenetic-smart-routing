@@ -136,9 +136,24 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('Пересечения для sub.example.com', page)
         self.assertIn('родительские записи — example.com', page)
+        self.assertIn('Текстовый обзор снимка', page)
         self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)
         _, _, ru_page = self.request(path='/?q=example.ru')
         self.assertNotIn('Пересечения для example.ru', ru_page)
+
+    def test_inventory_audit_details_escape_names(self):
+        path = Path(self.temp.name) / 'full.json'
+        self.server.inventory_full_path = path
+        data = {'created_at': 'then', 'network_changes': False,
+                'groups': [{'name': '<vpn>', 'entries': ['example.ru', 'example.com', 'child.example.com'],
+                            'excluded_entries': [], 'routes': [{'interface': 'Wireguard0'}]}]}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('Родитель и поддомен: 1', page)
+        self.assertIn('example.com → child.example.com', page)
+        self.assertIn('&lt;vpn&gt;', page)
+        self.assertNotIn('<vpn>', page)
 
     def test_dns_comparison_is_local_and_rejects_ru(self):
         path = Path(self.temp.name) / 'dns.json'

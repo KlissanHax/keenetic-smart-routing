@@ -4,6 +4,7 @@ from html import escape
 import json
 from pathlib import Path
 from domain_policy import excluded_from_vpn
+from inventory_audit import audit_groups
 from private_file import write_private_new
 
 SIGNAL_LABELS = {
@@ -200,10 +201,41 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 text('\n'.join(excluded)) + '</pre></details>')
             ru_warning = ('<p>Записи .ru найдены в списках, к которым привязаны DNS-маршруты. '
                           'Проверьте интерфейс и фактический путь отдельно:</p><ul>' + ''.join(ru_flags) + '</ul>') if ru_flags else ''
+            audit = audit_groups(inventory_full['groups'])
+            findings = audit['findings']
+            audit_summary = ('<p>Текстовый обзор снимка: .ru — %d; общие платформы — %d; '
+                             'повторы между списками — %d; пересечения родитель/поддомен — %d; '
+                             'связанные исключения — %d. '
+                             'Это только примеры для ручной проверки, фактические маршруты не определены.%s</p>' %
+                             (len(findings['ru_entries']), len(findings['shared_platform_entries']),
+                              len(findings['duplicates']), len(findings['parent_child']), len(findings['exclusion_interactions']),
+                              ' Показана только часть находок.' if audit['truncated'] else ''))
+            audit_rows = []
+            for category, label in (('ru_entries', '.ru'), ('shared_platform_entries', 'Общие платформы'),
+                                    ('duplicates', 'Повторы'), ('parent_child', 'Родитель и поддомен'),
+                                    ('exclusion_interactions', 'Связанные исключения')):
+                lines = []
+                for item in findings[category]:
+                    if category == 'parent_child':
+                        line = (item['parent'] + ' → ' + item['child'] + '; списки: ' +
+                                ', '.join(item['parent_groups']) + ' / ' + ', '.join(item['child_groups']))
+                    elif category == 'exclusion_interactions':
+                        line = ('список ' + item['group'] + ': включено ' + item['include'] +
+                                '; исключено ' + item['exclude'])
+                    else:
+                        line = item['entry'] + '; списки: ' + ', '.join(item['groups'])
+                        if category == 'shared_platform_entries':
+                            line += ' — ' + ('вся платформа' if item['scope'] == 'whole_platform'
+                                             else 'поддомен, возможны общие IP')
+                    lines.append(line)
+                if lines:
+                    audit_rows.append('<details><summary>' + text(label) + ': ' + str(len(lines)) +
+                                      '</summary><pre>' + text('\n'.join(lines)) + '</pre></details>')
             inventory_section = ('<section><h2>Сохранённые списки DNS-маршрутов</h2><p>Снимок от ' +
                                  text(inventory_full['created_at']) + '. Имена приватны; это не подтверждает '
                                  'фактический маршрут. Настройки не изменяются. Поиск также фильтрует '
-                                 'сохранённые списки.</p>' + ru_warning + (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
+                                 'сохранённые списки.</p>' + ru_warning + audit_summary + ''.join(audit_rows) +
+                                 (''.join(sections) or '<p>Совпадений нет.</p>') + '</section>')
     overlap_section = ''
     dns_section = ''
     dns_answers_section = ''
