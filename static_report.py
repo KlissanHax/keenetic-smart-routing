@@ -159,10 +159,20 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
             counts = item['replies']
             details = [label + ': ' + str(counts[label]) for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL')
                        if isinstance(counts.get(label), int) and not isinstance(counts.get(label), bool) and 0 < counts[label] <= 5000]
+            matched = item.get('matched_queries', {})
+            if not isinstance(matched, dict):
+                raise ValueError('invalid passive matches')
+            matches = [label + ': ' + str(matched[label]) for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL')
+                       if isinstance(matched.get(label), int) and not isinstance(matched.get(label), bool)
+                       and isinstance(counts.get(label), int) and not isinstance(counts.get(label), bool)
+                       and 0 < matched[label] <= 5000 and matched[label] <= counts[label]]
+            if matches:
+                details.append('сопоставлено с запросом: ' + ', '.join(matches))
             lines.append(text(item['domain']) + ' — ' + text(', '.join(details) or 'нет подтверждённых данных'))
         passive_section = ('<section><h2>Пассивные DNS-ответы</h2><p>Это неподтверждённые наблюдения, '
                            'включая .ru, не предложения для VPN. NXDOMAIN и SERVFAIL могут быть нормальными; '
-                           'запросы и ответы не сопоставлены.</p><pre>' + '\n'.join(lines) + '</pre>' +
+                           'часть ответов сопоставляется с видимым запросом, но подлинность не проверяется. '
+                           'Отсутствие совпадения может означать, что запрос не был виден.</p><pre>' + '\n'.join(lines) + '</pre>' +
                            ('<p>Показана только часть имён.</p>' if queue.get('passive_dns_truncated') is True else '') + '</section>')
     inventory_section = ""
     if inventory_summary is not None:

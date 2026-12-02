@@ -13,6 +13,7 @@ import time
 from diagnose import diagnose
 from process_identity import read_identity
 from dns_reply import dns_error_from_frame
+from dns_match import QueryMatcher
 from stop_control import open_control_dir, consume_stop
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
@@ -146,6 +147,7 @@ def main(argv=None):
         raise RuntimeError('saved user and group IDs cannot be verified')
     seen = {}
     reply_seen = {}
+    matcher = QueryMatcher() if args.observe_dns_errors else None
     next_seen_prune = 0
     next_reply_prune = 0
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
@@ -181,6 +183,8 @@ def main(argv=None):
         if interrupted[0] is not None:
             break
         now = time.monotonic()
+        if matcher is not None:
+            matcher.prune(now)
         if control_fd is not None:
             try:
                 if consume_stop(control_fd, control_token):
@@ -199,14 +203,16 @@ def main(argv=None):
         if not ready: continue
         packet = sock.recv(65535)
         if args.observe_dns_errors:
+            matched = matcher.observe(packet, now)
             reply = dns_error_from_frame(packet)
             if reply:
-                reply_key = (reply['domain'], reply['type'], reply['response'])
+                reply_key = (reply['domain'], reply['type'], reply['response'], matched)
                 if now - reply_seen.get(reply_key, -61) >= 60:
                     reply_seen, next_reply_prune = compact_seen(reply_seen, now, next_reply_prune, 60)
                     if len(reply_seen) < 4096:
                         reply_seen[reply_key] = now
-                        log_event('dns_reply', reply['domain'], json.dumps({'type': reply['type'], 'response': reply['response']}, separators=(',', ':')))
+                        log_event('dns_reply', reply['domain'], json.dumps({'type': reply['type'], 'response': reply['response'],
+                                                                           'query_match': matched is True}, separators=(',', ':')))
                     else:
                         skipped_capacity['dns_replies'] += 1
         domain = name_from_query(packet)

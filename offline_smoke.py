@@ -11,6 +11,7 @@ def run():
     # Imports and checks below use synthetic in-memory data only.
     from domain_policy import excluded_from_vpn
     from dns_reply import dns_error_from_frame
+    from dns_match import QueryMatcher
     from dns_compare import question, parse_response
     from keenetic_inventory import inventory
     from report import summarize
@@ -30,6 +31,13 @@ def run():
     frame = b'\x00' * 12 + b'\x08\x00' + ip + udp
     reply = dns_error_from_frame(frame)
     results['passive_dns_parser'] = bool(reply and reply['response'] == 'NXDOMAIN')
+    query = struct.pack('!HHHHHH', 10, 0x0100, 1, 0, 0, 0) + q
+    query_udp = struct.pack('!HHHH', 50000, 53, len(query) + 8, 0) + query
+    query_ip = (b'\x45\x00' + struct.pack('!H', len(query_udp) + 20) +
+                b'\x00\x00\x00\x00\x40\x11\x00\x00' + b'\xc0\xa8\x01\x01\x01\x01\x01\x01')
+    matcher = QueryMatcher()
+    matcher.observe(b'\x00' * 12 + b'\x08\x00' + query_ip + query_udp, 10)
+    results['passive_dns_query_match'] = matcher.observe(frame, 11) is True
     groups = 'config, name = fqdn:\n name: test\nconfig, name = include:\n address: example.ru\n'
     routes = 'config, name = route:\n group: test\n interface: tunnel0\n'
     results['route_inventory_parser'] = inventory(groups, routes)['groups'][0]['ru_entries'] == ['example.ru']

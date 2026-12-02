@@ -68,6 +68,17 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report.summarize([reply])['domains'], [])
         self.assertEqual(report.summarize([reply])['passive_dns_observations'][0]['domain'], 'example.com')
 
+    def test_matched_and_legacy_dns_answers_are_kept_separate(self):
+        prefix = '2026-11-30 12:00:00 dns_reply example.com '
+        lines = [prefix + '{"type":"A","response":"NXDOMAIN","query_match":true}',
+                 prefix + '{"type":"A","response":"NXDOMAIN"}',
+                 prefix + '{"type":"A","response":"NXDOMAIN","query_match":"true"}']
+        result = report.summarize(lines)
+        observation = result['passive_dns_observations'][0]
+        self.assertEqual(observation['replies'], {'A NXDOMAIN': 2})
+        self.assertEqual(observation['matched_queries'], {'A NXDOMAIN': 1})
+        self.assertEqual(result['invalid_passive_replies'], 1)
+
     def test_seen_names_are_history_not_failures(self):
         summary = report.summarize(['2026-12-01 10:00:00 seen example.ru ',
                                     '2026-12-01 10:00:01 seen example.com '])

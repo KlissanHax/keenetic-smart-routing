@@ -9,6 +9,14 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_passive_match_is_shown_with_uncertainty(self):
+        queue = {'candidates': [], 'passive_dns_observations': [
+            {'domain': 'example.com', 'replies': {'A NXDOMAIN': 2},
+             'matched_queries': {'A NXDOMAIN': 1}}]}
+        page = static_report.render(queue)
+        self.assertIn('сопоставлено с запросом: A NXDOMAIN: 1', page)
+        self.assertIn('подлинность не проверяется', page)
+
     def test_untrusted_values_are_escaped_without_external_content(self):
         queue = {"candidates": [{"domain": '<script>alert(1)</script>',
                                 "all_results": {"tcp_error": 2}, "last_observed": "now"}]}

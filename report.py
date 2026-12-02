@@ -50,6 +50,7 @@ def verdict(result):
 def summarize(lines):
     domains = defaultdict(lambda: {"counts": Counter(), "last": None, "last_result": None})
     passive = defaultdict(Counter)
+    passive_matched = defaultdict(Counter)
     seen = {}
     invalid = 0
     invalid_passive = 0
@@ -71,13 +72,16 @@ def summarize(lines):
         if len(parts) >= 4 and parts[2] == 'dns_reply':
             try:
                 reply = json.loads(parts[4])
-                if (not isinstance(reply, dict) or set(reply) != {'type', 'response'}
+                if (not isinstance(reply, dict) or set(reply) not in ({'type', 'response'}, {'type', 'response', 'query_match'})
                         or reply['type'] not in ('A', 'AAAA') or reply['response'] not in ('NXDOMAIN', 'SERVFAIL')
+                        or ('query_match' in reply and not isinstance(reply['query_match'], bool))
                         or not parts[3] or len(parts[3]) > 253):
                     raise ValueError('invalid passive response')
                 # Bound memory for untrusted or corrupted historical files.
                 if parts[3] in passive or len(passive) < 5000:
                     passive[parts[3]][reply['type'] + ' ' + reply['response']] += 1
+                    if reply.get('query_match') is True:
+                        passive_matched[parts[3]][reply['type'] + ' ' + reply['response']] += 1
                 else:
                     invalid_passive += 1
             except (IndexError, ValueError, TypeError):
@@ -114,7 +118,8 @@ def summarize(lines):
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,
             "invalid_passive_replies": invalid_passive,
-            "passive_dns_observations": [{"domain": name, "replies": dict(counts)}
+            "passive_dns_observations": [{"domain": name, "replies": dict(counts),
+                                           "matched_queries": dict(passive_matched.get(name, {}))}
                                          for name, counts in sorted(passive.items())[:1000]],
             "passive_dns_truncated": len(passive) > 1000,
             "observed_domains": [{'domain': name, 'count': item['count'], 'last': item['last']}
