@@ -1,13 +1,49 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+import compare_selected
 import export_selection
+import passive_review
 import report
 import review_queue
 import static_report
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_passive_error_through_explicit_review_and_simulated_comparison(self):
+        prefix = '2026-12-02 12:00:00 dns_reply '
+        lines = [prefix + 'example.com {"type":"A","response":"NXDOMAIN","query_match":true}',
+                 prefix + 'service.ru {"type":"A","response":"NXDOMAIN","query_match":true}']
+        observed = review_queue.make_queue(report.summarize(lines))
+        self.assertEqual(observed['candidates'], [])
+        selected = passive_review.prepare(observed, ['example.com'])
+        with self.assertRaises(ValueError):
+            passive_review.prepare(observed, ['service.ru'])
+        simulated = {'domain': 'example.com', 'automatic_route_change': False,
+                     'egress_distinct': True, 'review_hint': 'repeated_difference_review_manually',
+                     'target_address': '9.9.9.9',
+                     'observations': [{'interface': 'wan', 'egress_stable': True,
+                                       'attempts': [{'http_status': 403}, {'http_status': 403}]},
+                                      {'interface': 'vpn', 'egress_stable': True,
+                                       'attempts': [{'http_status': 200}, {'http_status': 200}]}]}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(compare_selected.socket, 'SO_BINDTODEVICE', 25, create=True), \
+                 patch('compare_selected.socket.if_nametoindex', return_value=1), \
+                 patch('compare_selected.measure', return_value=simulated):
+                compare_selected.run_selected(selected, ['example.com'], 'wan', 'vpn', directory)
+            saved = json.loads(next(Path(directory).glob('*.json')).read_text(encoding='utf-8'))
+            review_queue.attach_comparison(selected, saved)
+        page = static_report.render(selected)
+        self.assertIn('example.com', page)
+        self.assertIn('wan: 403', page)
+        self.assertIn('vpn: 200', page)
+        self.assertIn('проверенный адрес: 9.9.9.9', page)
+        self.assertNotIn('service.ru', page)
+        self.assertFalse(selected['automatically_approved'])
+
     def test_observation_through_manual_selection_offline(self):
         record = {"domain": "www.example.com", "attempts": [{"code": "ok", "http_status": 403}],
                   "http": [{"host": "www.example.com", "status": 403}]}
