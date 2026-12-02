@@ -53,6 +53,13 @@ class StaticReportTests(unittest.TestCase):
         self.assertIn("vpn: 200", page)
         self.assertNotIn("<wan>", page)
 
+    def test_comparison_target_is_html_escaped(self):
+        queue = {'candidates': [{'domain': 'example.com', 'comparison': {
+            'target_address': '<bad>', 'observations': []}}]}
+        page = static_report.render(queue)
+        self.assertIn('проверенный адрес: &lt;bad&gt;', page)
+        self.assertNotIn('<bad>', page)
+
     def test_latest_record_is_a_historical_label(self):
         queue = {"candidates": [{"domain": "example.com", "last_result": "responded", "last_observed": "then"}]}
         page = static_report.render(queue)

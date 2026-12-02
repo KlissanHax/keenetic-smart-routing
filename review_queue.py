@@ -1,5 +1,6 @@
 """Prepare a private manual-review queue from an observer log; no networking."""
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 
@@ -49,6 +50,13 @@ def attach_comparison(queue, comparison):
         raise ValueError(".ru domains are excluded from VPN review")
     if comparison.get("automatic_route_change") is not False or not isinstance(comparison.get("observations"), list):
         raise ValueError("comparison is missing expected safety metadata")
+    target = comparison.get('target_address')
+    if target is not None:
+        if not isinstance(target, str):
+            raise ValueError('invalid comparison destination')
+        address = ipaddress.ip_address(target)
+        if address.version != 4 or not address.is_global:
+            raise ValueError('invalid comparison destination')
     for item in queue["candidates"]:
         if item["domain"] == comparison["domain"]:
             if "comparison" in item:
@@ -57,6 +65,8 @@ def attach_comparison(queue, comparison):
                                   "review_hint": comparison.get("review_hint"),
                                   "egress_distinct": comparison.get("egress_distinct"),
                                   "observations": comparison["observations"]}
+            if target is not None:
+                item['comparison']['target_address'] = str(address)
             queue["note"] = "Comparison came from a local file; no route changes were made."
             return queue
     raise ValueError("comparison domain is not present in the review queue")

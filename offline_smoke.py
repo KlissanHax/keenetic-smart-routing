@@ -19,6 +19,7 @@ def run():
     from import_plan import plan
     from inventory_audit import audit
     from dashboard import passive_choices
+    import interface_compare
     import observer
 
     results = {}
@@ -60,6 +61,28 @@ def run():
         {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
         {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})
     results['passive_review_excludes_ru'] = set(passive) == {'example.com'}
+    original_index = interface_compare.socket.if_nametoindex
+    original_resolve, original_request, original_egress = (interface_compare.public_ipv4,
+                                                            interface_compare.request,
+                                                            interface_compare.egress)
+    try:
+        interface_compare.socket.if_nametoindex = lambda _: 1
+        interface_compare.public_ipv4 = lambda _: '8.8.8.8'
+        interface_compare.request = lambda *_args, **_kwargs: (200, None)
+        interface_compare.egress = lambda interface, *_args: '8.8.8.8' if interface == 'wan' else '1.1.1.1'
+        compared = interface_compare.measure('example.com', 'wan', 'vpn', target_address='9.9.9.9')
+        results['fixed_target_comparison_simulated'] = (compared['target_address'] == '9.9.9.9'
+                                                         and compared['automatic_route_change'] is False)
+        try:
+            interface_compare.measure('example.ru', 'wan', 'vpn')
+            results['comparison_excludes_ru'] = False
+        except ValueError:
+            results['comparison_excludes_ru'] = True
+    finally:
+        interface_compare.socket.if_nametoindex = original_index
+        interface_compare.public_ipv4, interface_compare.request, interface_compare.egress = (original_resolve,
+                                                                                                original_request,
+                                                                                                original_egress)
     original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
     class NoActiveQueue:
         def put_nowait(self, value):

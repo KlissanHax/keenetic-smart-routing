@@ -82,6 +82,16 @@ class ReviewQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_queue.attach_comparison({"candidates": []}, {"domain": "example.com"})
 
+    def test_comparison_target_is_retained_and_must_be_public(self):
+        queue = {"candidates": [{"domain": "example.com"}]}
+        comparison = {"domain": "example.com", "observations": [], "automatic_route_change": False,
+                      "target_address": "9.9.9.9"}
+        review_queue.attach_comparison(queue, comparison)
+        self.assertEqual(queue['candidates'][0]['comparison']['target_address'], '9.9.9.9')
+        comparison['target_address'] = '127.0.0.1'
+        with self.assertRaises(ValueError):
+            review_queue.attach_comparison({"candidates": [{"domain": "example.com"}]}, comparison)
+
     def test_old_ru_queue_cannot_receive_comparison(self):
         queue = {"candidates": [{"domain": "example.ru"}]}
         comparison = {"domain": "example.ru", "observations": [], "automatic_route_change": False}

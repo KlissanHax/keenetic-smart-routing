@@ -12,6 +12,7 @@ import re
 import socket
 import ssl
 from urllib.parse import urljoin, urlsplit
+from domain_policy import excluded_from_vpn
 
 
 def public_ipv4(host):
@@ -85,7 +86,7 @@ def review_hint(observations, egress_distinct):
     return "no_matching_pattern"
 
 
-def measure(domain, first, second, repeats=2):
+def measure(domain, first, second, repeats=2, target_address=None):
     if first == second:
         raise ValueError("interfaces must differ")
     if repeats not in (1, 2, 3):
@@ -99,12 +100,19 @@ def measure(domain, first, second, repeats=2):
     domain = domain.lower()
     if domain.endswith("."):
         domain = domain[:-1]
+    if excluded_from_vpn(domain):
+        raise ValueError(".ru domains are excluded from VPN comparisons")
     labels = domain.split(".")
     if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
         raise ValueError("expected a domain name")
+    if target_address is not None:
+        candidate = ipaddress.ip_address(target_address)
+        if candidate.version != 4 or not candidate.is_global:
+            raise ValueError("explicit destination must be a public IPv4 address")
+        target_address = str(candidate)
     check_host = "api.ipify.org"
     check_ip = public_ipv4(check_host)
-    target_ip = public_ipv4(domain)
+    target_ip = target_address if target_address is not None else public_ipv4(domain)
     observations = []
     for interface in (first, second):
         observation = {"interface": interface}
@@ -132,7 +140,8 @@ def measure(domain, first, second, repeats=2):
     return {"domain": domain, "observations": observations,
             "egress_distinct": distinct, "review_hint": review_hint(observations, distinct),
             "automatic_route_change": False,
-            "dns_route": "system_default_unverified",
+            "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
+            "target_address": target_ip,
             "note": "HTTPS root only; interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
 
 
@@ -142,9 +151,11 @@ def main():
     parser.add_argument("first_interface")
     parser.add_argument("second_interface")
     parser.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
+    parser.add_argument("--address", help="explicit public IPv4 destination; certificate still checked for domain")
     args = parser.parse_args()
     try:
-        print(json.dumps(measure(args.domain, args.first_interface, args.second_interface, args.repeats), ensure_ascii=False, indent=2))
+        print(json.dumps(measure(args.domain, args.first_interface, args.second_interface, args.repeats,
+                                 target_address=args.address), ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:
         parser.exit(1, "Comparison failed: " + type(exc).__name__ + "\n")
 

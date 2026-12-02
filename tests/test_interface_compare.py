@@ -60,6 +60,14 @@ class InterfaceComparisonTests(unittest.TestCase):
                 comparison.measure(name, "eth3", "nwg0")
         resolve.assert_not_called()
 
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4')
+    def test_ru_never_triggers_a_vpn_comparison(self, resolve, _index):
+        for domain in ('example.ru', 'service.EXAMPLE.RU.'):
+            with self.subTest(domain=domain), self.assertRaises(ValueError):
+                comparison.measure(domain, 'wan', 'vpn')
+        resolve.assert_not_called()
+
     @patch("interface_compare.socket.if_nametoindex", return_value=1)
     @patch("interface_compare.public_ipv4", return_value="1.1.1.1")
     @patch("interface_compare.request", return_value=(200, None))
@@ -72,6 +80,25 @@ class InterfaceComparisonTests(unittest.TestCase):
     def test_non_public_target_rejected_before_socket(self):
         with self.assertRaises(ValueError):
             comparison.request("eth3", "example.com", "192.168.1.1")
+
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4', return_value='8.8.8.8')
+    @patch('interface_compare.request', return_value=(200, None))
+    @patch('interface_compare.egress', side_effect=['8.8.8.8', '8.8.8.8', '1.1.1.1', '1.1.1.1'])
+    def test_explicit_destination_is_used_for_both_paths(self, _egress, request, resolve, _index):
+        result = comparison.measure('example.com', 'wan', 'vpn', target_address='9.9.9.9')
+        self.assertEqual(result['target_address'], '9.9.9.9')
+        self.assertEqual(result['dns_route'], 'target_address_explicit')
+        self.assertEqual(resolve.call_count, 1)  # Only the egress service needs DNS.
+        self.assertTrue(all(call.args[2] == '9.9.9.9' for call in request.call_args_list))
+
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4')
+    def test_explicit_nonpublic_address_rejected_before_dns(self, resolve, _index):
+        for address in ('192.168.1.1', '127.0.0.1', '::1', 'bad'):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                comparison.measure('example.com', 'wan', 'vpn', target_address=address)
+        resolve.assert_not_called()
 
     @patch("interface_compare.socket.if_nametoindex", return_value=1)
     @patch("interface_compare.public_ipv4", return_value="1.1.1.1")
