@@ -66,6 +66,33 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed}
 
 
+def passive_choices(queue):
+    """Eligible unverified passive DNS names for explicit, manual preview only."""
+    if not isinstance(queue, dict) or not isinstance(queue.get('passive_dns_observations', []), list):
+        raise ValueError('invalid passive observations')
+    observations = queue.get('passive_dns_observations', [])
+    if len(observations) > 1000:
+        raise ValueError('too many passive observations')
+    found = {}
+    for item in observations:
+        if not isinstance(item, dict) or not isinstance(item.get('replies'), dict):
+            continue
+        try:
+            name = domain_name(item.get('domain'))
+        except ValueError:
+            continue
+        if name != item.get('domain'):
+            continue
+        signals = []
+        for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL'):
+            count = item['replies'].get(label)
+            if isinstance(count, int) and not isinstance(count, bool) and 0 < count <= 5000:
+                signals.append(label + ': ' + str(count))
+        if signals:
+            found[name] = ', '.join(signals)
+    return found
+
+
 def read_dns_comparison(path):
     raw = read_bounded_file(path, 65536)
     data = json.loads(raw.decode('utf-8-sig'))
@@ -262,20 +289,28 @@ class Handler(BaseHTTPRequestHandler):
                             break
                 except ValueError:
                     continue
+            passive = {name: signals for name, signals in passive_choices(queue).items() if name not in seen}
         except (OSError, ValueError, UnicodeError, TypeError):
             return self.reply(503, CONTROL_STYLE + '<h1>Очередь недоступна</h1><a href="/">Назад</a>')
-        if not names:
+        if not names and not passive:
             return self.reply(200, CONTROL_STYLE + '<h1>Нет кандидатов для выбора</h1><a href="/">Назад</a>')
         nonce = secrets.token_urlsafe(32)
         self.server.pending_selection = nonce
         options = ''.join('<label><input type="checkbox" name="domain" value="' + escape(name, quote=True) +
                           '"> ' + escape(name) + '</label><br>' for name in names)
+        passive_options = ''.join('<label><input type="checkbox" name="passive" value="' + escape(name, quote=True) +
+                                  '"> ' + escape(name) + ' — ' + escape(signals) + '</label><br>'
+                                  for name, signals in sorted(passive.items()))
+        if passive_options:
+            passive_options = ('<h2>Пассивные DNS-ошибки для ручной проверки</h2><p>Это неподтверждённые '
+                               'наблюдения, а не доказательство блокировки. При выборе не запускается проверка '
+                               'и не меняется маршрут.</p>' + passive_options)
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр выбранных доменов</h1>'
                           '<p>Выбери до 30 имён. Домен и его поддомены могут затронуть другие сервисы; '
                           'результат нужно проверить вручную. Настройки не изменятся.</p>'
                           '<p>Показано не более 1000 кандидатов. .ru исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">' +
-                          options + '<p><label>Предполагаемый лимит записей в одном списке (необязательно): '
+                          options + passive_options + '<p><label>Предполагаемый лимит записей в одном списке (необязательно): '
                           '<input type="number" name="limit" min="1" max="10000"></label></p>'
                           '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
                           referrer_policy='same-origin')
@@ -510,9 +545,10 @@ class Handler(BaseHTTPRequestHandler):
             form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=32)
             tokens = [value for key, value in form if key == 'token']
             names = [value for key, value in form if key == 'domain']
+            passive_names = [value for key, value in form if key == 'passive']
             limits = [value for key, value in form if key == 'limit']
-            if (any(key not in ('token', 'domain', 'limit') for key, _ in form) or len(tokens) != 1
-                    or not 1 <= len(names) <= 30 or len(limits) > 1):
+            if (any(key not in ('token', 'domain', 'passive', 'limit') for key, _ in form) or len(tokens) != 1
+                    or not 1 <= len(names) + len(passive_names) <= 30 or len(limits) > 1):
                 raise ValueError('invalid selection')
             limit_text = limits[0] if limits else ''
             if limit_text and (not re.fullmatch(r'[0-9]{1,5}', limit_text) or not 1 <= int(limit_text) <= 10000):
@@ -526,9 +562,18 @@ class Handler(BaseHTTPRequestHandler):
         if not nonce or not re.fullmatch(r'[A-Za-z0-9_-]{43}', tokens[0]) or not secrets.compare_digest(tokens[0], nonce):
             return self.reply(403, 'Invalid confirmation')
         try:
-            if len(set(names)) != len(names):
+            if len(set(names + passive_names)) != len(names) + len(passive_names):
                 raise ValueError('duplicate domain')
-            selected = make_selection(self.selection_queue(), names)
+            queue = self.selection_queue()
+            available_passive = passive_choices(queue)
+            if any(name not in available_passive for name in passive_names):
+                raise ValueError('passive selection is stale or invalid')
+            if not isinstance(queue.get('candidates'), list):
+                raise ValueError('invalid queue')
+            queue = dict(queue)
+            queue['candidates'] = list(queue['candidates']) + [
+                {'domain': name, 'decision': 'manual_review_only'} for name in passive_names]
+            selected = make_selection(queue, names + passive_names)
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
         overlap_html = '<p>Снимок роутера не подключён; пересечения не проверялись.</p>'
@@ -566,6 +611,7 @@ class Handler(BaseHTTPRequestHandler):
                 overlap_html = '<p>Снимок недоступен или повреждён; пересечения не проверялись.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
+                          + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
                           '</textarea>' + overlap_html + '<p><a href="/selection">Назад</a></p>')
 

@@ -347,6 +347,39 @@ class DashboardTests(unittest.TestCase):
                                   body='token=' + token + '&domain=example.com&limit=10001')
         self.assertEqual(code, 400)
 
+    def test_passive_dns_can_be_explicitly_previewed_without_route_change(self):
+        data = {'candidates': [], 'passive_dns_observations': [
+            {'domain': 'unknown.example', 'replies': {'A NXDOMAIN': 1}},
+            {'domain': 'service.ru', 'replies': {'A NXDOMAIN': 1}}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        code, _, page = self.request(path='/selection')
+        self.assertEqual(code, 200)
+        self.assertIn('unknown.example', page)
+        self.assertNotIn('service.ru', page)
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&passive=unknown.example&limit=')
+        self.assertEqual(code, 200)
+        self.assertIn('не подтверждают блокировку', page)
+        self.assertIn('unknown.example', page)
+        self.assertEqual(json.loads(self.queue.read_text(encoding='utf-8')), data)
+
+    def test_passive_selection_rechecks_current_data(self):
+        data = {'candidates': [], 'passive_dns_observations': [
+            {'domain': 'unknown.example', 'replies': {'A NXDOMAIN': 1}}]}
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        data['passive_dns_observations'] = []
+        self.queue.write_text(json.dumps(data), encoding='utf-8')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, _ = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&passive=unknown.example')
+        self.assertEqual(code, 409)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'
