@@ -1,0 +1,43 @@
+import copy
+import unittest
+
+from rollback_preview import preview
+
+
+def snapshot():
+    return {'network_changes': False, 'groups': [
+        {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [],
+         'routes': [{'interface': 'Wireguard0'}]},
+        {'name': 'other', 'entries': [], 'excluded_entries': [], 'routes': []}]}
+
+
+class RollbackPreviewTests(unittest.TestCase):
+    def test_only_new_entries_are_candidates_for_removal(self):
+        before = snapshot()
+        current = copy.deepcopy(before)
+        current['groups'][0]['entries'].append('new.example')
+        original = copy.deepcopy(current)
+        result = preview(before, current, 'vpn', ['existing.example', 'new.example'])
+        self.assertEqual(result['entries_that_would_be_removed'], ['new.example'])
+        self.assertEqual(result['already_present_before'], ['existing.example'])
+        self.assertTrue(result['snapshot_matches_expected'])
+        self.assertFalse(result['network_changes'])
+        self.assertEqual(current, original)
+
+    def test_concurrent_change_withholds_rollback_suggestion(self):
+        before = snapshot()
+        current = copy.deepcopy(before)
+        current['groups'][0]['entries'].extend(['new.example', 'other.example'])
+        result = preview(before, current, 'vpn', ['new.example'])
+        self.assertFalse(result['snapshot_matches_expected'])
+        self.assertEqual(result['entries_that_would_be_removed'], [])
+        self.assertTrue(result['observed_changes_for_review'])
+
+    def test_existing_entry_is_never_suggested_for_removal(self):
+        result = preview(snapshot(), snapshot(), 'vpn', ['existing.example'])
+        self.assertTrue(result['snapshot_matches_expected'])
+        self.assertEqual(result['entries_that_would_be_removed'], [])
+
+    def test_ru_selection_is_rejected(self):
+        with self.assertRaises(ValueError):
+            preview(snapshot(), snapshot(), 'vpn', ['example.ru'])
