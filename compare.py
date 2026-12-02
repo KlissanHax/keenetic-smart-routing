@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 
 from report import verdict
+from comparison_store import MAX_FILE_BYTES
+from inventory_diff import read_bounded_file
 
 
 def compare(first, second):
@@ -28,8 +30,8 @@ def main():
     parser.add_argument("second", type=Path)
     args = parser.parse_args()
     try:
-        first = json.loads(args.first.read_text(encoding="utf-8-sig"))
-        second = json.loads(args.second.read_text(encoding="utf-8-sig"))
+        first = json.loads(read_bounded_file(args.first, MAX_FILE_BYTES).decode("utf-8-sig"))
+        second = json.loads(read_bounded_file(args.second, MAX_FILE_BYTES).decode("utf-8-sig"))
         print(json.dumps(compare(first, second), ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError) as exc:
         parser.error(str(exc))

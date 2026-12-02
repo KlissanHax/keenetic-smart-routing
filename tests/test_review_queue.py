@@ -9,6 +9,18 @@ import review_queue
 
 
 class ReviewQueueTests(unittest.TestCase):
+    def test_cli_rejects_oversized_comparison(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / 'observer.log'
+            log.write_text('2026-11-30 12:00:00 result one.example tcp_timeout\n', encoding='utf-8')
+            comparison = root / 'comparison.json'
+            comparison.write_bytes(b' ' * (128 * 1024 + 1))
+            result = subprocess.run([sys.executable, 'review_queue.py', str(log), '--minimum', '1',
+                                     '--comparison', str(comparison)], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+
     def test_cli_attaches_multiple_comparison_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

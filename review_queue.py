@@ -3,7 +3,9 @@ import argparse
 import json
 from pathlib import Path
 
-from report import summarize
+from report import load_log, summarize
+from comparison_store import MAX_FILE_BYTES
+from inventory_diff import read_bounded_file
 from domain_policy import excluded_from_vpn
 
 
@@ -102,12 +104,11 @@ def main():
     parser.add_argument("--comparison", type=Path, action="append", default=[], help="attach a saved interface comparison; may be repeated")
     args = parser.parse_args()
     try:
-        with args.log.open(encoding="utf-8", errors="replace") as source:
-            queue = make_queue(summarize(source), args.minimum)
+        queue = make_queue(summarize(load_log(args.log)), args.minimum)
         if len(args.comparison) > 100:
             raise ValueError("at most 100 comparisons can be attached")
         for comparison_file in args.comparison:
-            comparison = json.loads(comparison_file.read_text(encoding="utf-8-sig"))
+            comparison = json.loads(read_bounded_file(comparison_file, MAX_FILE_BYTES).decode("utf-8-sig"))
             queue = attach_comparison(queue, comparison)
         print(json.dumps(queue, ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:

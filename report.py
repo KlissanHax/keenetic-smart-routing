@@ -4,6 +4,14 @@ from collections import Counter, defaultdict
 import json
 import re
 from pathlib import Path
+from inventory_diff import read_bounded_file
+
+MAX_LOG_BYTES = 5 * 1024 * 1024
+
+
+def load_log(path):
+    """Load a complete bounded log; never silently truncate history."""
+    return read_bounded_file(path, MAX_LOG_BYTES).decode('utf-8', errors='replace').splitlines()
 
 
 def verdict(result):
@@ -135,9 +143,11 @@ def main():
     parser.add_argument("log", type=Path)
     parser.add_argument("--summary-only", action="store_true", help="omit domain names and timestamps")
     args = parser.parse_args()
-    with args.log.open(encoding="utf-8", errors="replace") as source:
-        summary = summarize(source)
+    try:
+        summary = summarize(load_log(args.log))
         print(json.dumps(totals(summary) if args.summary_only else summary, ensure_ascii=False, indent=2))
+    except (OSError, ValueError) as exc:
+        parser.exit(1, 'Report failed: %s\n' % exc)
 
 
 if __name__ == "__main__":

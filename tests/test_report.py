@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 import report
@@ -10,6 +12,13 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_log_reader_rejects_oversize_instead_of_truncating(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'log'
+            path.write_bytes(b' ' * (report.MAX_LOG_BYTES + 1))
+            with self.assertRaises(ValueError):
+                report.load_log(path)
+
     def test_denial_is_not_called_geoblock(self):
         result = report.summarize([line("example.com", [{"code": "ok", "http_status": 403}])])
         self.assertEqual(result["domains"][0]["counts"], {"http_access_denied": 1})
