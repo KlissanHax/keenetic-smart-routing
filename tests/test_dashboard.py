@@ -72,6 +72,14 @@ class DashboardTests(unittest.TestCase):
         self.write_queue(["second.example"])
         self.assertIn("second.example", self.request()[2])
 
+    def test_demo_cannot_open_proposal_form(self):
+        demo = Path('examples/demo-queue.json').read_text(encoding='utf-8')
+        self.queue.write_text(demo, encoding='utf-8')
+        code, _, page = self.request(path='/selection')
+        self.assertEqual(code, 403)
+        self.assertIn('Выбор для импорта отключён', page)
+        self.assertIsNone(self.server.pending_selection)
+
     def test_inventory_summary_is_read_only_bounded_and_escaped(self):
         summary = Path(self.temp.name) / 'summary.json'
         self.server.inventory_path = summary
