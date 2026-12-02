@@ -68,7 +68,8 @@ def run_selected(queue, domains, first, second, directory, target_address=None):
         except (OSError, ValueError) as exc:
             result = {"domain": domain, "observations": [], "egress_distinct": None,
                       "review_hint": "insufficient_evidence", "automatic_route_change": False,
-                      "dns_route": "system_default_unverified", "error": type(exc).__name__}
+                      "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
+                      "target_address": target_address, "error": type(exc).__name__}
         write_private_new(output, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     return len(paths)
 

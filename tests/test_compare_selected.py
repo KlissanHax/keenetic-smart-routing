@@ -90,6 +90,17 @@ class SelectedComparisonTests(unittest.TestCase):
         self.assertFalse(data["automatic_route_change"])
         self.assertNotIn("sensitive exception detail", str(data))
 
+    @patch.object(compare_selected.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("compare_selected.socket.if_nametoindex", return_value=1)
+    @patch("compare_selected.measure", side_effect=OSError("sensitive exception detail"))
+    def test_explicit_address_failure_preserves_attempt_provenance(self, _measure, _index):
+        compare_selected.run_selected(self.queue, ["one.example"], "wan", "vpn", self.root,
+                                     target_address="9.9.9.9")
+        data = json.loads(next(self.root.glob("*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(data["dns_route"], "target_address_explicit")
+        self.assertEqual(data["target_address"], "9.9.9.9")
+        self.assertEqual(data["review_hint"], "insufficient_evidence")
+
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes")
     def test_public_directory_is_rejected(self):
         self.root.chmod(0o755)
