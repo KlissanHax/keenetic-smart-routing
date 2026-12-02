@@ -115,6 +115,9 @@ class ReviewQueueTests(unittest.TestCase):
         comparison['target_address'] = '127.0.0.1'
         with self.assertRaises(ValueError):
             review_queue.attach_comparison({"candidates": [{"domain": "example.com"}]}, comparison)
+        comparison['target_address'] = None
+        with self.assertRaises(ValueError):
+            review_queue.attach_comparison({"candidates": [{"domain": "example.com"}]}, comparison)
 
     def test_old_ru_queue_cannot_receive_comparison(self):
         queue = {"candidates": [{"domain": "example.ru"}]}
