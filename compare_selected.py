@@ -60,17 +60,39 @@ def run_selected(queue, domains, first, second, directory, target_address=None):
         if len(paths) != 1 or candidate.version != 4 or not candidate.is_global:
             raise ValueError('explicit address requires one domain and a public IPv4')
         target_address = str(candidate)
-    validate_interfaces(first, second)
-    for domain, output in paths:
-        try:
-            result = (measure(domain, first, second, target_address=target_address) if target_address is not None
-                      else measure(domain, first, second))
-        except (OSError, ValueError) as exc:
-            result = {"domain": domain, "observations": [], "egress_distinct": None,
-                      "review_hint": "insufficient_evidence", "automatic_route_change": False,
-                      "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
-                      "target_address": target_address, "error": type(exc).__name__}
-        write_private_new(output, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    dir_fd = None
+    try:
+        if os.name == 'posix':
+            if os.open not in os.supports_dir_fd or not hasattr(os, 'O_DIRECTORY') or not hasattr(os, 'O_NOFOLLOW'):
+                raise ValueError('secure output directory access is unavailable')
+            dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            info = os.fstat(dir_fd)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError('output directory must be owned and private')
+            for _, output in paths:
+                try:
+                    os.stat(output.name, dir_fd=dir_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                raise FileExistsError('comparison output already exists')
+        validate_interfaces(first, second)
+        for domain, output in paths:
+            try:
+                result = (measure(domain, first, second, target_address=target_address) if target_address is not None
+                          else measure(domain, first, second))
+            except (OSError, ValueError) as exc:
+                result = {"domain": domain, "observations": [], "egress_distinct": None,
+                          "review_hint": "insufficient_evidence", "automatic_route_change": False,
+                          "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
+                          "target_address": target_address, "error": type(exc).__name__}
+            content = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+            if dir_fd is None:
+                write_private_new(output, content)
+            else:
+                write_private_new(output.name, content, dir_fd=dir_fd)
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
     return len(paths)
 
 

@@ -116,6 +116,25 @@ class SelectedComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_selected.selected_targets(self.queue, ["one.example"], link)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory descriptor")
+    @patch.object(compare_selected.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("compare_selected.socket.if_nametoindex", return_value=1)
+    @patch("compare_selected.measure")
+    def test_replaced_directory_during_measurement_does_not_redirect_output(self, measure, _index):
+        original = self.root / 'results'
+        moved = self.root / 'original'
+        replacement = self.root / 'replacement'
+        original.mkdir(mode=0o700)
+        replacement.mkdir(mode=0o700)
+        def swap(name, *_):
+            original.rename(moved)
+            original.symlink_to(replacement, target_is_directory=True)
+            return {'domain': name, 'observations': [], 'automatic_route_change': False}
+        measure.side_effect = swap
+        compare_selected.run_selected(self.queue, ['one.example'], 'wan', 'vpn', original)
+        self.assertEqual(len(list(moved.glob('*.json'))), 1)
+        self.assertEqual(list(replacement.iterdir()), [])
+
     @unittest.skipUnless(os.name == "posix", "POSIX FIFO test")
     @patch("compare_selected.run_selected")
     def test_fifo_queue_fails_before_network(self, run_selected):
