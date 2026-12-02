@@ -51,6 +51,11 @@ def comparison_text(comparison):
     target = comparison.get('target_address')
     if isinstance(target, str) and len(target) <= 45:
         lines.append('проверенный адрес: ' + target)
+    dns_route = comparison.get('dns_route')
+    if dns_route == 'system_default_unverified':
+        lines.append('адрес получен через системный DNS; его маршрут не проверен')
+    elif dns_route == 'target_address_explicit':
+        lines.append('адрес указан вручную')
     observations = comparison.get("observations", [])
     if not isinstance(observations, list):
         return lines[0]

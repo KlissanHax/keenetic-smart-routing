@@ -86,6 +86,11 @@ class StaticReportTests(unittest.TestCase):
         self.assertIn('проверенный адрес: &lt;bad&gt;', page)
         self.assertNotIn('<bad>', page)
 
+    def test_comparison_explains_dns_source(self):
+        queue = {'candidates': [{'domain': 'example.com', 'comparison': {
+            'dns_route': 'system_default_unverified', 'observations': []}}]}
+        self.assertIn('системный DNS; его маршрут не проверен', static_report.render(queue))
+
     def test_comparison_timestamp_is_escaped_and_legacy_time_is_unknown(self):
         comparison = {'observations': [], 'started_at': '<bad>'}
         queue = {'candidates': [{'domain': 'example.com', 'comparison': comparison}]}

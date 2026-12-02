@@ -54,6 +54,9 @@ def validate_comparison(comparison):
     if comparison.get("automatic_route_change") is not False or not isinstance(comparison.get("observations"), list):
         raise ValueError("comparison is missing expected safety metadata")
     target = comparison.get('target_address')
+    dns_route = comparison.get('dns_route')
+    if dns_route is not None and dns_route not in ('system_default_unverified', 'target_address_explicit'):
+        raise ValueError('invalid comparison DNS source')
     started_at = comparison.get('started_at')
     if started_at is not None and (not isinstance(started_at, str) or not 1 <= len(started_at) <= 40):
         raise ValueError('invalid comparison timestamp')
@@ -87,6 +90,8 @@ def attach_comparison(queue, comparison):
                                   "observations": comparison["observations"]}
             if address is not None:
                 item['comparison']['target_address'] = str(address)
+            if comparison.get('dns_route') is not None:
+                item['comparison']['dns_route'] = comparison['dns_route']
             if comparison.get('started_at') is not None:
                 item['comparison']['started_at'] = comparison['started_at']
             queue["note"] = "Comparison came from a local file; no route changes were made."
