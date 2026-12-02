@@ -380,6 +380,19 @@ class DashboardTests(unittest.TestCase):
                                   body='token=' + token + '&passive=unknown.example')
         self.assertEqual(code, 409)
 
+    def test_shared_platform_warning_in_preview(self):
+        self.queue.write_text(json.dumps({'candidates': [
+            {'domain': 'x.cloudfront.net', 'decision': 'manual_review_only'}]}), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&domain=x.cloudfront.net')
+        self.assertEqual(code, 200)
+        self.assertIn('IP могут быть общими', page)
+        self.assertIn('список предупреждений неполный', page)
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX FIFO test')
     def test_fifo_queue_fails_without_blocking_panel(self):
         fifo = Path(self.temp.name) / 'queue-fifo'

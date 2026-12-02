@@ -22,6 +22,7 @@ from rule_review import review_groups
 from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity
+from domain_policy import shared_platform_scope
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -577,6 +578,15 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
         overlap_html = '<p>Снимок роутера не подключён; пересечения не проверялись.</p>'
+        shared_warnings = []
+        for name in selected:
+            risk = shared_platform_scope(name)
+            if risk:
+                description = ('вся общая платформа' if risk['scope'] == 'whole_platform'
+                               else 'поддомен общей платформы; IP могут быть общими')
+                shared_warnings.append('<li>' + escape(name) + ' — ' + escape(description) + '</li>')
+        shared_html = ('<p>Внимание: возможны затрагивания других сервисов; список предупреждений неполный.</p><ul>' +
+                       ''.join(shared_warnings) + '</ul>') if shared_warnings else ''
         if self.server.inventory_full_path is not None:
             try:
                 snapshot = read_inventory_full(self.server.inventory_full_path)
@@ -613,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea>' + overlap_html + '<p><a href="/selection">Назад</a></p>')
+                          '</textarea>' + shared_html + overlap_html + '<p><a href="/selection">Назад</a></p>')
 
 
 def serve_bounded(server, seconds, clock=time.monotonic):

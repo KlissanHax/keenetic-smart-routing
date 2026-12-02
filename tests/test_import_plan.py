@@ -53,3 +53,11 @@ class ImportPlanTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
             self.assertEqual(json.loads(result.stdout)['projected_entries'], 2)
             self.assertEqual(sorted(p.name for p in base.iterdir()), ['queue.json', 'snapshot.json'])
+
+    def test_shared_platform_warnings_distinguish_root_and_subdomain(self):
+        data = {'candidates': [{'domain': name, 'decision': 'manual_review_only'}
+                               for name in ('cloudfront.net', 'x.cloudfront.net', 'notcloudfront.net')]}
+        result = plan(data, snapshot(), 'vpn', ['cloudfront.net', 'x.cloudfront.net', 'notcloudfront.net'], 10)
+        self.assertEqual(result['shared_platform_warnings'], [
+            {'domain': 'cloudfront.net', 'platform': 'cloudfront.net', 'scope': 'whole_platform'},
+            {'domain': 'x.cloudfront.net', 'platform': 'cloudfront.net', 'scope': 'specific_subdomain'}])
