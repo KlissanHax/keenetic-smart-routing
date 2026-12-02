@@ -12,6 +12,7 @@ import json
 import re
 import socket
 import ssl
+import time
 from urllib.parse import urljoin, urlsplit
 from domain_policy import excluded_from_vpn
 
@@ -122,14 +123,16 @@ def measure(domain, first, second, repeats=2, target_address=None):
             before = egress(interface, check_host, check_ip)
             attempts = []
             for _ in range(repeats):
+                started = time.monotonic()
                 try:
                     status, target = request(interface, domain, target_ip)
                     attempt = {"http_status": status}
                     if target:
                         attempt["redirect_host"] = target
-                    attempts.append(attempt)
                 except (OSError, ValueError, http.client.HTTPException) as exc:
-                    attempts.append({"error": type(exc).__name__})
+                    attempt = {"error": type(exc).__name__}
+                attempt['elapsed_ms'] = round((time.monotonic() - started) * 1000)
+                attempts.append(attempt)
             observation["attempts"] = attempts
             after = egress(interface, check_host, check_ip)
             observation["egress_stable"] = before == after
@@ -144,7 +147,7 @@ def measure(domain, first, second, repeats=2, target_address=None):
             "automatic_route_change": False,
             "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
             "target_address": target_ip,
-            "note": "HTTPS root only; interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
+            "note": "HTTPS root only; elapsed_ms covers TCP, TLS and response headers, not DNS lookup or download speed. Interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
 
 
 def main():

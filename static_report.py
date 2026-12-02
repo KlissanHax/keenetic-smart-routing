@@ -57,8 +57,15 @@ def comparison_text(comparison):
         attempts = item.get("attempts", [])
         if not isinstance(attempts, list):
             continue
-        values = [str(a.get("http_status", a.get("error", "нет результата")))
-                  for a in attempts[:3] if isinstance(a, dict)]
+        values = []
+        for attempt in attempts[:3]:
+            if not isinstance(attempt, dict):
+                continue
+            value = str(attempt.get("http_status", attempt.get("error", "нет результата")))
+            elapsed = attempt.get('elapsed_ms')
+            if isinstance(elapsed, int) and not isinstance(elapsed, bool) and 0 <= elapsed <= 3600000:
+                value += ' (' + str(elapsed) + ' мс)'
+            values.append(value)
         if values:
             lines.append(str(item.get("interface", "интерфейс")) + ": " + ", ".join(values))
     return "; ".join(lines)

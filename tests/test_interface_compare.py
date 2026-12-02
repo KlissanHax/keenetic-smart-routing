@@ -45,6 +45,8 @@ class InterfaceComparisonTests(unittest.TestCase):
         result = comparison.measure("example.com", "eth3", "nwg0")
         self.assertIn('started_at', result)
         self.assertTrue(result["egress_distinct"])
+        self.assertTrue(all(isinstance(a['elapsed_ms'], int) and a['elapsed_ms'] >= 0
+                            for observation in result['observations'] for a in observation['attempts']))
         self.assertEqual([[a["http_status"] for a in x["attempts"]] for x in result["observations"]], [[403, 403], [403, 403]])
         self.assertNotIn("8.8.8.8", str(result))
         self.assertEqual(result["dns_route"], "system_default_unverified")
@@ -107,7 +109,10 @@ class InterfaceComparisonTests(unittest.TestCase):
     @patch("interface_compare.egress", side_effect=["8.8.8.8", "8.8.8.8", "1.1.1.1", "1.1.1.1"])
     def test_inconsistent_attempts_remain_visible(self, _egress, _request, _resolve, _index):
         result = comparison.measure("example.com", "eth3", "nwg0")
-        self.assertEqual(result["observations"][0]["attempts"], [{"http_status": 403}, {"error": "OSError"}])
+        attempts = result["observations"][0]["attempts"]
+        self.assertEqual(attempts[0]['http_status'], 403)
+        self.assertEqual(attempts[1]['error'], 'OSError')
+        self.assertTrue(all(isinstance(item['elapsed_ms'], int) and item['elapsed_ms'] >= 0 for item in attempts))
         self.assertEqual(result["review_hint"], "inconsistent_or_incomplete")
 
     def test_review_hint_requires_repeated_denial_and_success(self):

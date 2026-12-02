@@ -47,10 +47,10 @@ class StaticReportTests(unittest.TestCase):
         queue = {"candidates": [{"domain": "example.com", "comparison": {
             "review_hint": "repeated_difference_review_manually",
             "observations": [{"interface": "<wan>", "attempts": [{"http_status": 403}, {"http_status": 403}]},
-                             {"interface": "vpn", "attempts": [{"http_status": 200}]}]}}]}
+                             {"interface": "vpn", "attempts": [{"http_status": 200, "elapsed_ms": 120}]}]}}]}
         page = static_report.render(queue)
         self.assertIn("&lt;wan&gt;: 403, 403", page)
-        self.assertIn("vpn: 200", page)
+        self.assertIn("vpn: 200 (120 мс)", page)
         self.assertNotIn("<wan>", page)
 
     def test_comparison_target_is_html_escaped(self):
