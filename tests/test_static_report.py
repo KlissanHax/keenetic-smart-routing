@@ -9,6 +9,13 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_control_token_is_never_rendered_in_recent_events(self):
+        secret = 'a' * 32
+        line = '2026-12-02 12:00:00 started - {"control_token":"' + secret + '"}'
+        page = static_report.render({'candidates': []}, live=True, recent_events=[line])
+        self.assertNotIn(secret, page)
+        self.assertIn('служебная запись управления скрыта', page)
+
     def test_large_queue_is_visibly_limited_and_search_still_works(self):
         queue = {'candidates': [{'domain': 'd%d.example' % n} for n in range(1001)]}
         page = static_report.render(queue, live=True)

@@ -320,7 +320,10 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     if recent_events is not None:
         if not isinstance(recent_events, list) or any(not isinstance(line, str) for line in recent_events):
             raise ValueError("invalid event list")
-        events = recent_events[-30:]
+        # Lifecycle records contain a per-instance stop token. Keep the
+        # original private log for control, but never expose such lines here.
+        events = ['[служебная запись управления скрыта]' if 'control_token' in line else line
+                  for line in recent_events[-30:]]
         if search:
             events = [line for line in events if search.casefold() in line.casefold()]
         events_section = ('<section><h2>Последние записи журнала</h2>'
