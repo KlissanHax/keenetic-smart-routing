@@ -1,0 +1,24 @@
+{
+  "demo": true,
+  "candidates": [
+    {
+      "domain": "example.com",
+      "decision": "manual_review_only",
+      "issue_count": 2,
+      "signals": {"http_access_denied": 2},
+      "all_results": {"http_access_denied": 2},
+      "last_observed": "пример",
+      "comparison": {
+        "source": "saved_file_not_independently_verified",
+        "review_hint": "repeated_difference_review_manually",
+        "started_at": "2026-01-01T00:00:00+00:00",
+        "observations": [
+          {"interface": "direct-example", "attempts": [{"http_status": 403, "elapsed_ms": 120}]},
+          {"interface": "vpn-example", "attempts": [{"http_status": 200, "elapsed_ms": 180}]}
+        ]
+      }
+    }
+  ],
+  "invalid_results": 0,
+  "note": "Synthetic example, not a real observation."
+}
