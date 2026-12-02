@@ -64,7 +64,15 @@ class ReportTests(unittest.TestCase):
         result = report.summarize([line('example.com', [{'code': 'tcp_timeout'}]),
                                    line('example.com', [{'code': 'ok', 'http_status': 200}])])
         self.assertEqual(result['domains'][0]['last_result'], 'responded')
+        self.assertEqual(result['domains'][0]['first'], '2026-11-30 12:00:00')
         self.assertEqual(result['domains'][0]['counts']['tcp_error'], 1)
+
+    def test_first_and_last_are_log_order_not_a_duration_claim(self):
+        first = line('example.com', [{'code': 'tcp_timeout'}])
+        second = line('example.com', [{'code': 'tcp_timeout'}]).replace('12:00:00', '11:00:00', 1)
+        item = report.summarize([first, second])['domains'][0]
+        self.assertEqual(item['first'], '2026-11-30 12:00:00')
+        self.assertEqual(item['last'], '2026-11-30 11:00:00')
 
     def test_passive_dns_reply_is_separate_from_probe_verdict(self):
         reply = '2026-11-30 12:00:00 dns_reply example.com {"type":"A","response":"NXDOMAIN"}'

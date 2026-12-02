@@ -29,6 +29,7 @@ def make_queue(summary, minimum=2):
         if total >= minimum:
             queue.append({"domain": item["domain"], "issue_count": total,
                           "signals": issues, "all_results": counts, "last_observed": item["last"],
+                          "first_observed": item.get("first"),
                           "last_result": item.get("last_result"),
                           "passive_dns_replies": item.get("passive_dns_replies", {}),
                           "decision": "manual_review_only"})

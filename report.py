@@ -48,7 +48,7 @@ def verdict(result):
 
 
 def summarize(lines):
-    domains = defaultdict(lambda: {"counts": Counter(), "last": None, "last_result": None})
+    domains = defaultdict(lambda: {"counts": Counter(), "first": None, "last": None, "last_result": None})
     passive = defaultdict(Counter)
     passive_matched = defaultdict(Counter)
     seen = {}
@@ -115,9 +115,12 @@ def summarize(lines):
             continue
         item = domains[parts[3]]
         item["counts"][group] += 1
-        item["last"] = parts[0] + " " + parts[1]
+        timestamp = (parts[0] + " " + parts[1])[:40]
+        if item['first'] is None:
+            item['first'] = timestamp
+        item["last"] = timestamp
         item["last_result"] = group
-    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "last": item["last"], "last_result": item["last_result"],
+    return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
                          "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,

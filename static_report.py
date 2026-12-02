@@ -113,6 +113,9 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         comparison = candidate.get("comparison")
         latest = candidate.get("last_result")
         latest_text = (SIGNAL_LABELS.get(str(latest), str(latest)) + "; " if latest else "")
+        first = candidate.get('first_observed')
+        if isinstance(first, str) and len(first) <= 40:
+            latest_text = 'первая запись: ' + first + '; последняя: ' + latest_text
         cells = [candidate.get("domain", ""), signals, comparison_text(comparison),
                  latest_text + str(candidate.get("last_observed", ""))]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
@@ -334,6 +337,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + ('<p><strong>Демонстрация: все данные вымышлены.</strong></p>' if queue.get('demo') is True else '') + """
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
 <p>Пассивный наблюдатель видит только обычные DNS-запросы IPv4 по UDP. DoH, DoT, IPv6, DNS по TCP, кэш и подключения по IP могут остаться незамеченными; пустой отчёт не гарантирует, что проблем нет.</p>
+<p>Первая и последняя записи определяются порядком в журнале; часы устройства могли измениться.</p>
 <p>Наблюдатель видит только обычные IPv4 UDP DNS-запросы к порту 53. Кэш, DoH/DoT, DNS по TCP и IPv6 и прямые обращения по IP могут остаться невидимыми; пустой отчёт не подтверждает отсутствие проблем.</p>
 """ + refresh_note + """
 """ + control_link + """
