@@ -46,6 +46,7 @@ class StaticReportTests(unittest.TestCase):
     def test_empty_queue_and_invalid_input(self):
         self.assertIn("Нет случаев для просмотра", static_report.render({"candidates": []}))
         self.assertIn('пустой отчёт не подтверждает отсутствие проблем', static_report.render({"candidates": []}))
+        self.assertIn('DoH, DoT, IPv6, DNS по TCP', static_report.render({"candidates": []}))
         self.assertIn("Неразобранных результатов: <strong>2</strong>", static_report.render({"candidates": [], "invalid_results": 2}))
         with self.assertRaises(ValueError):
             static_report.render({"candidates": "invalid"})
