@@ -71,7 +71,7 @@ class StaticReportTests(unittest.TestCase):
     def test_comparison_timestamp_is_escaped_and_legacy_time_is_unknown(self):
         comparison = {'observations': [], 'started_at': '<bad>'}
         queue = {'candidates': [{'domain': 'example.com', 'comparison': comparison}]}
-        self.assertIn('начало: &lt;bad&gt;', static_report.render(queue))
+        self.assertIn('начало по часам устройства: &lt;bad&gt;', static_report.render(queue))
         del comparison['started_at']
         self.assertIn('время проверки не указано', static_report.render(queue))
 
