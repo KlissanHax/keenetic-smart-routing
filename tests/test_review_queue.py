@@ -15,9 +15,10 @@ class ReviewQueueTests(unittest.TestCase):
                       "started_at": "2026-12-02T17:00:00+00:00"}
         review_queue.attach_comparison(queue, comparison)
         self.assertEqual(queue['candidates'][0]['comparison']['started_at'], comparison['started_at'])
-        comparison['started_at'] = 'x' * 41
-        with self.assertRaises(ValueError):
-            review_queue.attach_comparison({"candidates": [{"domain": "example.com"}]}, comparison)
+        for invalid in ('x' * 41, 'yesterday', '2026-12-02T17:00:00'):
+            comparison['started_at'] = invalid
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                review_queue.attach_comparison({"candidates": [{"domain": "example.com"}]}, comparison)
 
     def test_batch_with_invalid_later_target_leaves_queue_unchanged(self):
         queue = {"candidates": [{"domain": "one.example"}, {"domain": "two.example"}]}

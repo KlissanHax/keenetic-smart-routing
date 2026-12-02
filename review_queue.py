@@ -1,5 +1,6 @@
 """Prepare a private manual-review queue from an observer log; no networking."""
 import argparse
+from datetime import datetime
 import ipaddress
 import json
 from pathlib import Path
@@ -55,6 +56,13 @@ def validate_comparison(comparison):
     started_at = comparison.get('started_at')
     if started_at is not None and (not isinstance(started_at, str) or not 1 <= len(started_at) <= 40):
         raise ValueError('invalid comparison timestamp')
+    if started_at is not None:
+        try:
+            timestamp = datetime.fromisoformat(started_at)
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                raise ValueError('timezone required')
+        except ValueError as exc:
+            raise ValueError('invalid comparison timestamp') from exc
     address = None
     if target is not None:
         if not isinstance(target, str):
