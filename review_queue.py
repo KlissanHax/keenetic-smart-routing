@@ -42,8 +42,8 @@ def make_queue(summary, minimum=2):
             "note": "Observations are not proof of blocking; no comparisons or route changes were made."}
 
 
-def attach_comparison(queue, comparison):
-    """Attach one saved comparison to an existing candidate; never add a route."""
+def validate_comparison(comparison):
+    """Validate all fields used when attaching a comparison."""
     if not isinstance(comparison, dict) or not isinstance(comparison.get("domain"), str):
         raise ValueError("comparison must be an interface-comparison object")
     if excluded_from_vpn(comparison["domain"]):
@@ -51,12 +51,19 @@ def attach_comparison(queue, comparison):
     if comparison.get("automatic_route_change") is not False or not isinstance(comparison.get("observations"), list):
         raise ValueError("comparison is missing expected safety metadata")
     target = comparison.get('target_address')
+    address = None
     if target is not None:
         if not isinstance(target, str):
             raise ValueError('invalid comparison destination')
         address = ipaddress.ip_address(target)
         if address.version != 4 or not address.is_global:
             raise ValueError('invalid comparison destination')
+    return address
+
+
+def attach_comparison(queue, comparison):
+    """Attach one saved comparison to an existing candidate; never add a route."""
+    address = validate_comparison(comparison)
     for item in queue["candidates"]:
         if item["domain"] == comparison["domain"]:
             if "comparison" in item:
@@ -65,7 +72,7 @@ def attach_comparison(queue, comparison):
                                   "review_hint": comparison.get("review_hint"),
                                   "egress_distinct": comparison.get("egress_distinct"),
                                   "observations": comparison["observations"]}
-            if target is not None:
+            if address is not None:
                 item['comparison']['target_address'] = str(address)
             queue["note"] = "Comparison came from a local file; no route changes were made."
             return queue
@@ -98,6 +105,7 @@ def attach_available(queue, comparisons):
             item = by_domain[domain]
             if domain in seen or "comparison" in item:
                 raise ValueError("duplicate comparison for the same domain")
+            validate_comparison(comparison)
             seen.add(domain)
             pending.append(comparison)
             counts["attached"] += 1

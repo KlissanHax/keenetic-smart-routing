@@ -9,6 +9,18 @@ import review_queue
 
 
 class ReviewQueueTests(unittest.TestCase):
+    def test_batch_with_invalid_later_target_leaves_queue_unchanged(self):
+        queue = {"candidates": [{"domain": "one.example"}, {"domain": "two.example"}]}
+        original = json.loads(json.dumps(queue))
+        comparisons = [
+            {"domain": "one.example", "observations": [], "automatic_route_change": False},
+            {"domain": "two.example", "observations": [], "automatic_route_change": False,
+             "target_address": "127.0.0.1"},
+        ]
+        with self.assertRaises(ValueError):
+            review_queue.attach_available(queue, comparisons)
+        self.assertEqual(queue, original)
+
     def test_cli_rejects_oversized_comparison(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
