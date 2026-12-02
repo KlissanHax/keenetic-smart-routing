@@ -133,11 +133,27 @@ def totals(summary):
     counts = Counter()
     for item in summary["domains"]:
         counts.update(item["counts"])
+    passive_counts = Counter()
+    passive_matched = Counter()
+    labels = ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL')
+    for item in summary.get('passive_dns_observations', []):
+        replies = item.get('replies', {})
+        matched = item.get('matched_queries', {})
+        if not isinstance(replies, dict) or not isinstance(matched, dict):
+            continue
+        for label in labels:
+            count, match = replies.get(label, 0), matched.get(label, 0)
+            if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 5000:
+                passive_counts[label] += count
+                if isinstance(match, int) and not isinstance(match, bool) and 0 <= match <= count:
+                    passive_matched[label] += match
     return {"domain_count": len(summary["domains"]), "result_counts": dict(counts),
             "invalid_results": summary["invalid_results"],
             "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
             "passive_dns_shown": len(summary.get("passive_dns_observations", [])),
             "passive_dns_truncated": summary.get("passive_dns_truncated", False),
+            "passive_dns_reply_counts_shown": dict(passive_counts),
+            "passive_dns_matched_counts_shown": dict(passive_matched),
             "observed_shown": len(summary.get("observed_domains", [])),
             "observed_truncated": summary.get("observed_truncated", False),
             "invalid_seen": summary.get("invalid_seen", 0), "route": summary["route"]}

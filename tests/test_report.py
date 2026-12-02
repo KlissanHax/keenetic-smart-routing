@@ -97,6 +97,15 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("2026-11-30", aggregate)
         self.assertIn("tcp_error", aggregate)
 
+    def test_summary_counts_passive_matches_without_names(self):
+        prefix = '2026-11-30 12:00:00 dns_reply secret.example '
+        result = report.summarize([prefix + '{"type":"A","response":"NXDOMAIN","query_match":true}',
+                                   prefix + '{"type":"A","response":"NXDOMAIN"}'])
+        aggregate = report.totals(result)
+        self.assertNotIn('secret.example', json.dumps(aggregate))
+        self.assertEqual(aggregate['passive_dns_reply_counts_shown']['A NXDOMAIN'], 2)
+        self.assertEqual(aggregate['passive_dns_matched_counts_shown']['A NXDOMAIN'], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
