@@ -759,6 +759,7 @@ def main():
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
+    print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
         print("Emergency control: http://127.0.0.1:%d/control" % server.server_port, flush=True)
     print("Login: viewer", flush=True)
