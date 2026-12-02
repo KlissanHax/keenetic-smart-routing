@@ -43,6 +43,8 @@ def comparison_text(comparison):
         return "Не выполнялось"
     hint = comparison.get("review_hint", "не выполнялось")
     lines = [HINT_LABELS.get(str(hint), str(hint))]
+    started_at = comparison.get('started_at')
+    lines.append('начало: ' + started_at if isinstance(started_at, str) and len(started_at) <= 40 else 'время проверки не указано')
     target = comparison.get('target_address')
     if isinstance(target, str) and len(target) <= 45:
         lines.append('проверенный адрес: ' + target)

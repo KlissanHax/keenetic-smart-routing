@@ -43,6 +43,7 @@ class InterfaceComparisonTests(unittest.TestCase):
     @patch("interface_compare.egress", side_effect=["8.8.8.8", "8.8.8.8", "1.1.1.1", "1.1.1.1"])
     def test_compares_interfaces_without_storing_egress_ip(self, _egress, _request, _resolve, _index):
         result = comparison.measure("example.com", "eth3", "nwg0")
+        self.assertIn('started_at', result)
         self.assertTrue(result["egress_distinct"])
         self.assertEqual([[a["http_status"] for a in x["attempts"]] for x in result["observations"]], [[403, 403], [403, 403]])
         self.assertNotIn("8.8.8.8", str(result))

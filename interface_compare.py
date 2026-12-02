@@ -5,6 +5,7 @@ run explicitly with sufficient privileges for SO_BINDTODEVICE; it is not part
 of the unprivileged background observer.
 """
 import argparse
+from datetime import datetime, timezone
 import http.client
 import ipaddress
 import json
@@ -87,6 +88,7 @@ def review_hint(observations, egress_distinct):
 
 
 def measure(domain, first, second, repeats=2, target_address=None):
+    started_at = datetime.now(timezone.utc).isoformat()
     if first == second:
         raise ValueError("interfaces must differ")
     if repeats not in (1, 2, 3):
@@ -137,7 +139,7 @@ def measure(domain, first, second, repeats=2, target_address=None):
         observations.append(observation)
     first_ip, second_ip = (item.pop("_egress") for item in observations)
     distinct = first_ip != second_ip if first_ip and second_ip else None
-    return {"domain": domain, "observations": observations,
+    return {"domain": domain, "started_at": started_at, "observations": observations,
             "egress_distinct": distinct, "review_hint": review_hint(observations, distinct),
             "automatic_route_change": False,
             "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",

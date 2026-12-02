@@ -1,5 +1,6 @@
 """Run bounded, explicitly selected comparisons; never modifies router settings."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
@@ -77,11 +78,12 @@ def run_selected(queue, domains, first, second, directory, target_address=None):
                 raise FileExistsError('comparison output already exists')
         validate_interfaces(first, second)
         for domain, output in paths:
+            started_at = datetime.now(timezone.utc).isoformat()
             try:
                 result = (measure(domain, first, second, target_address=target_address) if target_address is not None
                           else measure(domain, first, second))
             except (OSError, ValueError) as exc:
-                result = {"domain": domain, "observations": [], "egress_distinct": None,
+                result = {"domain": domain, "started_at": started_at, "observations": [], "egress_distinct": None,
                           "review_hint": "insufficient_evidence", "automatic_route_change": False,
                           "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
                           "target_address": target_address, "error": type(exc).__name__}
