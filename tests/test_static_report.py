@@ -9,6 +9,15 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_cli_rejects_oversized_queue_without_creating_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'queue.json'
+            output = Path(directory) / 'report.html'
+            path.write_bytes(b' ' * (5 * 1024 * 1024 + 1))
+            result = subprocess.run([sys.executable, 'static_report.py', str(path), '--out', str(output)], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+
     def test_passive_match_is_shown_with_uncertainty(self):
         queue = {'candidates': [], 'passive_dns_observations': [
             {'domain': 'example.com', 'replies': {'A NXDOMAIN': 2},
@@ -29,6 +38,7 @@ class StaticReportTests(unittest.TestCase):
 
     def test_empty_queue_and_invalid_input(self):
         self.assertIn("Нет случаев для просмотра", static_report.render({"candidates": []}))
+        self.assertIn('пустой отчёт не подтверждает отсутствие проблем', static_report.render({"candidates": []}))
         self.assertIn("Неразобранных результатов: <strong>2</strong>", static_report.render({"candidates": [], "invalid_results": 2}))
         with self.assertRaises(ValueError):
             static_report.render({"candidates": "invalid"})

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from domain_policy import excluded_from_vpn
 from inventory_audit import audit_groups
+from inventory_diff import read_bounded_file
 from private_file import write_private_new
 
 SIGNAL_LABELS = {
@@ -23,6 +24,7 @@ SIGNAL_LABELS = {
     "legacy_ok_http_status_unknown": "Старая запись без HTTP-статуса",
     "not_public_skipped": "Непубличный адрес пропущен",
 }
+MAX_QUEUE_BYTES = 5 * 1024 * 1024
 HINT_LABELS = {
     "repeated_difference_review_manually": "Повторяется различие — проверить вручную",
     "insufficient_evidence": "Недостаточно данных",
@@ -315,6 +317,7 @@ th,td{padding:.7rem;text-align:left;vertical-align:top;border-bottom:1px solid #
 th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#192530;padding:1rem} input,button{font:inherit;padding:.35rem}</style></head>
 <body><main><h1>Случаи для ручной проверки</h1>
 <p>""" + source_description + """ Ошибки не доказывают блокировку; маршруты не менялись.</p>
+<p>Наблюдатель видит только обычные IPv4 UDP DNS-запросы к порту 53. Кэш, DoH/DoT, DNS по TCP и IPv6 и прямые обращения по IP могут остаться невидимыми; пустой отчёт не подтверждает отсутствие проблем.</p>
 """ + refresh_note + """
 """ + control_link + """
 """ + selection_link + """
@@ -337,7 +340,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="new HTML file; will not overwrite")
     args = parser.parse_args()
     try:
-        queue = json.loads(args.queue.read_text(encoding="utf-8-sig"))
+        queue = json.loads(read_bounded_file(args.queue, MAX_QUEUE_BYTES).decode("utf-8-sig"))
         html = render(queue)
         write_private_new(args.out, html)
         print("Private offline report created.")
