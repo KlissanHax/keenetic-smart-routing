@@ -16,6 +16,8 @@ def run():
     from report import summarize
     from review_queue import make_queue
     from import_plan import plan
+    from inventory_audit import audit
+    from dashboard import passive_choices
     import observer
 
     results = {}
@@ -40,6 +42,16 @@ def run():
     results['import_plan_is_read_only'] = (planned['fits_assumed_limit'] is False
                                            and planned['projected_entries'] == 2
                                            and planned['network_changes'] is False)
+    audit_result = audit({'network_changes': False, 'groups': [
+        {'name': 'vpn', 'entries': ['example.ru', 'example.com', 'child.example.com'],
+         'excluded_entries': [], 'routes': []}]})
+    results['inventory_audit_read_only'] = (len(audit_result['findings']['ru_entries']) == 1
+                                            and len(audit_result['findings']['parent_child']) == 1
+                                            and audit_result['network_changes'] is False)
+    passive = passive_choices({'passive_dns_observations': [
+        {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
+        {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})
+    results['passive_review_excludes_ru'] = set(passive) == {'example.com'}
     original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
     class NoActiveQueue:
         def put_nowait(self, value):
