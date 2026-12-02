@@ -31,6 +31,8 @@ class InventoryTests(unittest.TestCase):
         result = stable_inventory(lambda _: next(outputs))
         self.assertEqual(result['stability_check'], 'two_equal_reads_not_atomic')
         self.assertFalse(result['network_changes'])
+        self.assertFalse(result['live_state_verified'])
+        self.assertEqual(result['source_commands'], ['show sc object-group fqdn', 'show sc dns-proxy route'])
 
     def test_stable_inventory_rejects_concurrent_changes(self):
         outputs = iter([GROUPS, ROUTES, GROUPS.replace('example.com', 'other.example'), ROUTES])

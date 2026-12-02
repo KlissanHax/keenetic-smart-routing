@@ -33,9 +33,11 @@ def verify(before, after, group_name, names):
             'no_ru_in_target_snapshot': not ru_in_target,
             'ru_in_groups_with_dns_routes': ru_in_routed_groups,
             'observed_changes': compare(before, after)['changes'],
-            'network_changes': False, 'actual_route_verified': False, 'automatically_approved': False,
+            'network_changes': False, 'live_state_verified': False,
+            'actual_route_verified': False, 'automatically_approved': False,
             'note': ('Textual comparison of saved DNS lists and associated DNS routes only; other '
-                     'router configuration is not checked. Not a backup, proof of effective routing, '
+                     'router configuration is not checked. The snapshots may differ from live state. '
+                     'Not a backup, proof of effective routing, '
                      'absence of shared-IP effects, or permission to change configuration.')}
 
 

@@ -114,7 +114,9 @@ def inventory(groups_text, routes_text):
     return {'created_at': datetime.now(timezone.utc).isoformat(),
             'groups': [{**group, 'ru_entries': [d for d in group['entries'] if excluded_from_vpn(d)]}
                        for group in groups.values()],
-            'scope': 'configured DNS routes only; effective traffic path is not verified',
+            'scope': 'show sc DNS configuration only; live state and effective traffic path are not verified',
+            'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'],
+            'live_state_verified': False,
             'network_changes': False}
 
 

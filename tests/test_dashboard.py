@@ -498,6 +498,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('ожидаемые изменения совпали', page)
         self.assertIn('ожидаемых новых записей: 1', page)
         self.assertIn('фактический маршрут и остальные настройки роутера не проверены', page)
+        self.assertIn('Снимки могут отличаться от действующего состояния', page)
         after['groups'][0]['entries'].append('unexpected.ru')
         after_path.write_text(json.dumps(after), encoding='utf-8')
         self.request(path='/selection')

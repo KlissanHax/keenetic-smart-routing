@@ -671,7 +671,8 @@ class Handler(BaseHTTPRequestHandler):
                             if verification['ru_entries_in_target'] else '; .ru в целевой группе не найдены')
                 verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +
                                      '. Проверены только сохранённые снимки; фактический маршрут и остальные настройки '
-                                     'роутера не проверены. Групп с DNS-маршрутами и записями .ru: ' +
+                                     'роутера не проверены. Снимки могут отличаться от действующего состояния. '
+                                     'Групп с DNS-маршрутами и записями .ru: ' +
                                      str(len(verification['ru_in_groups_with_dns_routes'])) +
                                      '; их интерфейсы нужно проверить отдельно.</p><details><summary>Текстовые изменения</summary><pre>' +
                                      escape(json.dumps(verification['observed_changes'], ensure_ascii=False, indent=2)) +
