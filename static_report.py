@@ -251,10 +251,10 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                         continue
                 routes = ', '.join(', '.join('%s=%s' % (key, value) for key, value in route)
                                    for route in sorted(group['routes'])) or 'не указаны'
-                sections.append('<details><summary>' + text(name) + ' — показано записей: ' + str(len(entries)) +
+                sections.append('<details><summary>' + text(name) + ' — совпало записей: ' + str(len(entries)) +
                                 ' из ' + str(len(group['entries'])) +
                                 '</summary><p>DNS-маршруты: ' + text(routes) + '</p><p>Записи списка:</p><pre>' +
-                                text('\n'.join(entries)) + '</pre><p>Исключения списка:</p><pre>' +
+                                text('\n'.join(entries)) + '</pre><p>Длинный текст может быть сокращён; используйте поиск.</p><p>Исключения списка:</p><pre>' +
                                 text('\n'.join(excluded)) + '</pre></details>')
             ru_warning = ('<p>Записи .ru найдены в списках, к которым привязаны DNS-маршруты. '
                           'Проверьте интерфейс и фактический путь отдельно:</p><ul>' + ''.join(ru_flags) + '</ul>') if ru_flags else ''
