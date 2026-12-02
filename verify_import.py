@@ -23,11 +23,15 @@ def verify(before, after, group_name, names):
                        'routes': set(group['routes'])} for name, group in old.items()}
     expected[group_name]['entries'].update(expected_additions)
     ru_in_target = sorted(entry for entry in new[group_name]['entries'] if excluded_from_vpn(entry))
+    ru_in_routed_groups = [{'group': name, 'entries': sorted(entry for entry in group['entries'] if excluded_from_vpn(entry))}
+                           for name, group in sorted(new.items()) if group['routes']
+                           and any(excluded_from_vpn(entry) for entry in group['entries'])]
     return {'target_group': group_name, 'expected_additions': sorted(expected_additions),
             'already_present_exact': sorted(set(selected) - expected_additions),
             'expected_dns_lists_match': new == expected,
             'ru_entries_in_target': ru_in_target,
             'no_ru_in_target_snapshot': not ru_in_target,
+            'ru_in_groups_with_dns_routes': ru_in_routed_groups,
             'observed_changes': compare(before, after)['changes'],
             'network_changes': False, 'actual_route_verified': False, 'automatically_approved': False,
             'note': ('Textual comparison of saved DNS lists and associated DNS routes only; other '

@@ -56,6 +56,7 @@ class VerifyImportTests(unittest.TestCase):
         self.assertTrue(result['expected_dns_lists_match'])
         self.assertFalse(result['no_ru_in_target_snapshot'])
         self.assertEqual(result['ru_entries_in_target'], ['existing.ru'])
+        self.assertEqual(result['ru_in_groups_with_dns_routes'], [{'group': 'vpn', 'entries': ['existing.ru']}])
 
     def test_cli_compares_synthetic_snapshots_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
