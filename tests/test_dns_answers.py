@@ -17,6 +17,14 @@ def record(owner, typ, data):
 
 
 class DNSAnswerTests(unittest.TestCase):
+    def test_conflicting_alias_and_error_answers_are_rejected(self):
+        address = record(b'\xc0\x0c', 1, socket.inet_aton('1.2.3.4'))
+        cname = record(b'\xc0\x0c', 5, b'\x05alias\xc0\x0c')
+        for response in (header(count=2) + cname + address,
+                         header(flags=0x8183) + address):
+            with self.subTest(response=response), self.assertRaises(ValueError):
+                parse_response(response, 'example.com', 10)
+
     def test_only_answers_for_requested_name_and_cname_are_included(self):
         # alias.example.com is encoded as alias + pointer to the question.
         alias = b'\x05alias\xc0\x0c'

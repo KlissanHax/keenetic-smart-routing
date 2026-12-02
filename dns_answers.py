@@ -99,6 +99,10 @@ def parse_response(data, name, ident, qtype=1):
             break
         current = aliases[current]
     addresses = sorted({address for owner, address in records if owner in reachable})
+    if any(owner in aliases for owner, _ in records if owner in reachable):
+        raise ValueError('CNAME owner also contains an address')
+    if flags & 15 and addresses:
+        raise ValueError('error response contains usable address answers')
     return {'rcode': flags & 15, 'truncated': False, 'addresses': addresses}
 
 
