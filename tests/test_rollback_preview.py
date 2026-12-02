@@ -33,6 +33,15 @@ class RollbackPreviewTests(unittest.TestCase):
         self.assertEqual(result['entries_that_would_be_removed'], [])
         self.assertTrue(result['observed_changes_for_review'])
 
+    def test_change_in_another_group_also_withholds_suggestion(self):
+        before = snapshot()
+        current = copy.deepcopy(before)
+        current['groups'][0]['entries'].append('new.example')
+        current['groups'][1]['routes'].append({'interface': 'eth3'})
+        result = preview(before, current, 'vpn', ['new.example'])
+        self.assertFalse(result['snapshot_matches_expected'])
+        self.assertEqual(result['entries_that_would_be_removed'], [])
+
     def test_existing_entry_is_never_suggested_for_removal(self):
         result = preview(snapshot(), snapshot(), 'vpn', ['existing.example'])
         self.assertTrue(result['snapshot_matches_expected'])
