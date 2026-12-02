@@ -21,6 +21,7 @@ def run():
     from dashboard import passive_choices
     from passive_review import prepare
     from verify_import import verify
+    from rollback_preview import preview as rollback_preview
     from chunk_selection import chunks
     import interface_compare
     import diagnose as diagnosis
@@ -83,6 +84,9 @@ def run():
     after_snapshot = {'created_at': 'test', 'network_changes': False, 'groups': [
         {'name': 'vpn', 'entries': ['existing.example', 'new.example'], 'excluded_entries': [], 'routes': []}]}
     verification = verify(snapshot, after_snapshot, 'vpn', ['new.example'])
+    rollback = rollback_preview(snapshot, after_snapshot, 'vpn', ['new.example'])
+    results['rollback_preview_read_only'] = (rollback['entries_that_would_be_removed'] == ['new.example']
+                                              and rollback['network_changes'] is False)
     results['import_verification_read_only'] = (verification['expected_dns_lists_match'] is True
                                                  and verification['actual_route_verified'] is False)
     passive = passive_choices({'passive_dns_observations': [
