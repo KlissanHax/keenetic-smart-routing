@@ -21,6 +21,7 @@ def run():
     from dashboard import passive_choices
     from passive_review import prepare
     from verify_import import verify
+    from chunk_selection import chunks
     import interface_compare
     import diagnose as diagnosis
     import observer
@@ -62,6 +63,11 @@ def run():
     sample = '2026-01-01 00:00:00 result site.ru dns_error'
     results['review_does_not_propose_ru'] = not make_queue(summarize([sample]), minimum=1)['candidates']
     queue = {'candidates': [{'domain': 'new.example', 'decision': 'manual_review_only'}]}
+    batch_names = ['d%d.example' % index for index in range(301)]
+    batch_queue = {'candidates': [{'domain': name, 'decision': 'manual_review_only'} for name in batch_names]}
+    batch = chunks(batch_queue, batch_names)
+    results['bounded_manual_chunks'] = ([len(part) for part in batch['parts']] == [300, 1]
+                                         and batch['network_changes'] is False)
     snapshot = {'created_at': 'test', 'network_changes': False, 'groups': [
         {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [], 'routes': []}]}
     planned = plan(queue, snapshot, 'vpn', ['new.example'], 1)
