@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import comparison_store
 
 from comparison_store import load_directory
 from private_file import write_private_new
@@ -49,6 +51,27 @@ class ComparisonStoreTests(unittest.TestCase):
             path.symlink_to(real)
             with self.assertRaises((ValueError, OSError)):
                 load_directory(root)
+
+    @unittest.skipUnless(os.name == 'posix' and os.scandir in os.supports_fd and os.open in os.supports_dir_fd,
+                         'secure POSIX directory descriptors')
+    def test_directory_replacement_cannot_redirect_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root, moved, replacement = parent / 'current', parent / 'old', parent / 'replacement'
+            root.mkdir(mode=0o700)
+            replacement.mkdir(mode=0o700)
+            store(root, 'example.com', {'domain': 'example.com', 'observations': [],
+                                        'automatic_route_change': False, 'marker': 'original'})
+            store(replacement, 'example.com', {'domain': 'example.com', 'observations': [],
+                                               'automatic_route_change': False, 'marker': 'replacement'})
+            original_load = comparison_store._load_open_directory
+            def swap_then_load(path, directory_fd):
+                root.rename(moved)
+                replacement.rename(root)
+                return original_load(path, directory_fd)
+            with patch('comparison_store._load_open_directory', side_effect=swap_then_load):
+                result = load_directory(root)
+            self.assertEqual(result[0]['marker'], 'original')
 
     def test_attach_skips_ru_and_unmatched_without_applying_routes(self):
         queue = {"candidates": [{"domain": "example.com", "decision": "manual_review_only"}]}

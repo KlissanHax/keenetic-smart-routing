@@ -15,13 +15,30 @@ FILE_NAME = re.compile(r"comparison-[0-9a-f]{16}\.json")
 
 def load_directory(path):
     root = Path(path)
-    info = root.lstat()
-    if not stat.S_ISDIR(info.st_mode) or root.is_symlink():
-        raise ValueError("comparison directory must not be a symlink")
-    if os.name == "posix" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
-        raise ValueError("comparison directory must be owned and private")
+    dir_fd = None
+    if os.name == 'posix':
+        if (os.open not in os.supports_dir_fd or os.scandir not in os.supports_fd
+                or not hasattr(os, 'O_DIRECTORY') or not hasattr(os, 'O_NOFOLLOW')):
+            raise ValueError('secure directory access is unavailable')
+        dir_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    else:
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or root.is_symlink():
+            raise ValueError('comparison directory must not be a symlink')
+    try:
+        if dir_fd is not None:
+            info = os.fstat(dir_fd)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                raise ValueError('comparison directory must be owned and private')
+        return _load_open_directory(root, dir_fd)
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+
+
+def _load_open_directory(root, dir_fd):
     names = []
-    with os.scandir(root) as entries:
+    with os.scandir(dir_fd if dir_fd is not None else root) as entries:
         for index, entry in enumerate(entries):
             if index >= MAX_ENTRIES:
                 raise ValueError("too many directory entries")
@@ -35,7 +52,7 @@ def load_directory(path):
     total = 0
     for name in sorted(names):
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        fd = os.open(root / name, flags)
+        fd = os.open(name, flags, dir_fd=dir_fd) if dir_fd is not None else os.open(root / name, flags)
         with os.fdopen(fd, "rb") as source:
             meta = os.fstat(source.fileno())
             if not stat.S_ISREG(meta.st_mode) or meta.st_size > MAX_FILE_BYTES:
