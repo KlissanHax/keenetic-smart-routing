@@ -35,6 +35,21 @@ def compact_seen(cache, now, next_prune, ttl):
     return cache, next_prune
 
 
+class PacketRateGuard:
+    """Stop processing if a fixed one-second window exceeds its packet budget."""
+    def __init__(self, maximum, now):
+        self.maximum = maximum
+        self.window = now
+        self.count = 0
+
+    def record(self, now):
+        if now < self.window or now - self.window >= 1:
+            self.window = now
+            self.count = 0
+        self.count += 1
+        return self.count > self.maximum
+
+
 def log_event(stage, domain, result=''):
     global records
     with log_lock:
@@ -136,6 +151,8 @@ def argument_parser():
     parser.add_argument('--control-dir', help='optional pre-created private directory for cooperative stop requests')
     parser.add_argument('--duration-seconds', type=int, default=14400, help='bounded run duration: 30 to 14400 seconds')
     parser.add_argument('--max-records', type=int, default=5000, help='bounded log records: 50 to 5000')
+    parser.add_argument('--max-packets-per-second', type=int, default=2000,
+                        help='stop on excess packets in one fixed second: 100 to 50000 (default 2000)')
     return parser
 
 
@@ -145,8 +162,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.uid is None) != (args.gid is None):
         parser.error('specify both --uid and --gid, or neither')
-    if not 30 <= args.duration_seconds <= 14400 or not 50 <= args.max_records <= 5000:
-        parser.error('duration or record limit out of range')
+    if (not 30 <= args.duration_seconds <= 14400 or not 50 <= args.max_records <= 5000
+            or not 100 <= args.max_packets_per_second <= 50000):
+        parser.error('duration, record or packet-rate limit out of range')
     record_limit = args.max_records
     uid = args.uid if args.uid is not None else 65534
     gid = args.gid if args.gid is not None else 65534
@@ -177,6 +195,7 @@ def main(argv=None):
         print('WARNING: default nobody UID/GID may be shared with other services', flush=True)
     identity = read_identity(os.getpid())
     skipped_capacity = {'queries': 0, 'dns_replies': 0}
+    traffic_counts = {'packets': 0, 'dns_queries': 0, 'dns_errors': 0, 'matched_dns_errors': 0}
     mode = 'passive' if args.passive_only else 'active'
     lifecycle = json.dumps({'pid': os.getpid(), 'identity': identity, 'control_token': control_token, 'mode': mode}, separators=(',', ':'))
     log_event('started', '-', lifecycle)
@@ -188,6 +207,8 @@ def main(argv=None):
     start_worker(args.passive_only)
     deadline = time.monotonic() + args.duration_seconds
     next_heartbeat = time.monotonic() + 60
+    rate_guard = PacketRateGuard(args.max_packets_per_second, time.monotonic())
+    packet_rate_exceeded = False
     control_requested = False
     while not stop.is_set() and interrupted[0] is None and time.monotonic() < deadline:
         ready = select.select([sock], [], [], 5)[0]
@@ -208,15 +229,22 @@ def main(argv=None):
                 control_token = None
         if now >= next_heartbeat:
             heartbeat = json.dumps({'pid': os.getpid(), 'identity': identity, 'control_token': control_token, 'mode': mode,
-                                    'skipped_capacity': skipped_capacity}, separators=(',', ':'))
+                                    'skipped_capacity': skipped_capacity, 'traffic_counts': traffic_counts}, separators=(',', ':'))
             log_event('heartbeat', '-', heartbeat)
             next_heartbeat = now + 60
         if not ready: continue
         packet = sock.recv(65535)
+        traffic_counts['packets'] += 1
+        if rate_guard.record(time.monotonic()):
+            packet_rate_exceeded = True
+            break
         if args.observe_dns_errors:
             matched = matcher.observe(packet, now)
             reply = dns_error_from_frame(packet)
             if reply:
+                traffic_counts['dns_errors'] += 1
+                if matched is True:
+                    traffic_counts['matched_dns_errors'] += 1
                 reply_key = (reply['domain'], reply['type'], reply['response'], matched)
                 if now - reply_seen.get(reply_key, -61) >= 60:
                     reply_seen, next_reply_prune = compact_seen(reply_seen, now, next_reply_prune, 60)
@@ -227,19 +255,22 @@ def main(argv=None):
                     else:
                         skipped_capacity['dns_replies'] += 1
         domain = name_from_query(packet)
+        if domain:
+            traffic_counts['dns_queries'] += 1
         if domain and now - seen.get(domain, -3601) >= 3600:
             seen, next_seen_prune = compact_seen(seen, now, next_seen_prune, 3600)
             if len(seen) >= 4096:
                 skipped_capacity['queries'] += 1
                 continue
             dispatch_observation(domain, now, seen, args.passive_only)
-    reason = 'control' if control_requested else ('signal' if interrupted[0] is not None else ('log_limit' if stop.is_set() else 'time_limit'))
+    reason = ('control' if control_requested else 'signal' if interrupted[0] is not None else
+              'packet_rate_limit' if packet_rate_exceeded else 'log_limit' if stop.is_set() else 'time_limit')
     if control_fd is not None:
         os.close(control_fd)
     with log_lock:
         print('%s stopped - %s' % (time.strftime('%Y-%m-%d %H:%M:%S'),
                                   json.dumps({'pid': os.getpid(), 'identity': identity, 'reason': reason, 'control_token': control_token, 'mode': mode,
-                                              'skipped_capacity': skipped_capacity}, separators=(',', ':'))), flush=True)
+                                              'skipped_capacity': skipped_capacity, 'traffic_counts': traffic_counts}, separators=(',', ':'))), flush=True)
 
 
 if __name__ == "__main__":

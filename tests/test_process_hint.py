@@ -1,5 +1,6 @@
 from pathlib import Path
 import datetime
+import json
 import tempfile
 import unittest
 
@@ -78,6 +79,21 @@ class ProcessHintTests(unittest.TestCase):
         self.assertIn("старше трёх минут", stale)
         future = lifecycle_freshness(entry, datetime.datetime(2026, 11, 30, 11, 55))
         self.assertIn("впереди локальных часов", future)
+
+    def test_traffic_counters_are_optional_bounded_and_consistent(self):
+        prefix = '2026-11-30 12:01:00 heartbeat - '
+        valid = {'pid': 123, 'traffic_counts': {'packets': 20, 'dns_queries': 5,
+                                               'dns_errors': 3, 'matched_dns_errors': 1}}
+        self.assertEqual(latest_lifecycle([prefix + json.dumps(valid)])['traffic_counts'], valid['traffic_counts'])
+        valid['traffic_counts']['matched_dns_errors'] = 4
+        self.assertIsNone(latest_lifecycle([prefix + json.dumps(valid)])['traffic_counts'])
+        valid['traffic_counts']['matched_dns_errors'] = True
+        self.assertIsNone(latest_lifecycle([prefix + json.dumps(valid)])['traffic_counts'])
+        self.assertIsNone(latest_lifecycle([prefix + '{"pid":123}'])['traffic_counts'])
+
+    def test_rate_limit_stop_reason_is_preserved(self):
+        line = '2026-11-30 12:01:00 stopped - {"pid":123,"reason":"packet_rate_limit"}'
+        self.assertEqual(latest_lifecycle([line])['reason'], 'packet_rate_limit')
 
 
 if __name__ == "__main__":

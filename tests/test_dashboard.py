@@ -125,6 +125,20 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Пропущено из-за заполнения кэша с запуска: запросов 4, ответов 2', page)
         self.assertIn('пассивный, без активных проверок доменов', page)
 
+    def test_traffic_counters_are_shown_as_historical_and_incomplete(self):
+        event = {'pid': 123, 'identity': None, 'mode': 'passive',
+                 'traffic_counts': {'packets': 20, 'dns_queries': 5, 'dns_errors': 3, 'matched_dns_errors': 1}}
+        self.log.write_text('2026-11-30 12:00:00 heartbeat - ' + json.dumps(event), encoding='utf-8')
+        _, _, page = self.request()
+        self.assertIn('В последней служебной записи с запуска: пакетов 20', page)
+        self.assertIn('Возможны повторы и пропуски', page)
+
+    def test_rate_limit_reason_is_visible(self):
+        event = {'pid': 123, 'identity': None, 'reason': 'packet_rate_limit'}
+        self.log.write_text('2026-11-30 12:00:00 stopped - ' + json.dumps(event), encoding='utf-8')
+        _, _, page = self.request()
+        self.assertIn('остановка из-за высокой частоты пакетов', page)
+
     def test_domain_search_shows_suffix_overlap_without_modifying_snapshot(self):
         path = Path(self.temp.name) / 'full.json'
         self.server.inventory_full_path = path

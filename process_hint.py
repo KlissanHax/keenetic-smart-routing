@@ -71,13 +71,20 @@ def latest_lifecycle(lines):
             if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
                 token = None
             reason = data.get('reason')
-            if reason not in ('control', 'signal', 'log_limit', 'time_limit'):
+            if reason not in ('control', 'signal', 'log_limit', 'time_limit', 'packet_rate_limit'):
                 reason = None
             mode = data.get('mode')
             if mode not in ('active', 'passive'):
                 mode = None
+            traffic = data.get('traffic_counts')
+            if (not isinstance(traffic, dict) or set(traffic) != {'packets', 'dns_queries', 'dns_errors', 'matched_dns_errors'}
+                    or any(not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 2**63 - 1 for value in traffic.values())
+                    or traffic['dns_queries'] > traffic['packets'] or traffic['dns_errors'] > traffic['packets']
+                    or traffic['matched_dns_errors'] > traffic['dns_errors']):
+                traffic = None
             return {"stage": parts[2], "timestamp": timestamp, "pid": pid, "identity": identity,
-                    "skipped_capacity": skipped, "control_token": token, "reason": reason, "mode": mode}
+                    "skipped_capacity": skipped, "control_token": token, "reason": reason, "mode": mode,
+                    "traffic_counts": traffic}
         except (ValueError, TypeError):
             continue
     return None

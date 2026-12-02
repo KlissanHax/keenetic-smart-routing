@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from unittest.mock import patch
 
-from observer import argument_parser, compact_seen, dispatch_observation, main, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
+from observer import PacketRateGuard, argument_parser, compact_seen, dispatch_observation, main, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -28,6 +28,15 @@ class ObserverTests(unittest.TestCase):
         self.assertFalse(parser.parse_args(['--active-probes']).passive_only)
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(['--passive-only', '--active-probes'])
+
+    def test_packet_rate_guard_stops_on_burst_and_resets_after_window(self):
+        guard = PacketRateGuard(3, 10.0)
+        self.assertFalse(guard.record(10.0))
+        self.assertFalse(guard.record(10.1))
+        self.assertFalse(guard.record(10.2))
+        self.assertTrue(guard.record(10.3))
+        self.assertFalse(guard.record(11.0))
+        self.assertFalse(guard.record(9.0))
 
     def test_passive_mode_never_queues_or_starts_active_probes(self):
         seen = {}
@@ -82,7 +91,8 @@ class ObserverTests(unittest.TestCase):
 
     def test_invalid_run_limits_fail_before_opening_raw_socket(self):
         for args in (['--duration-seconds', '29'], ['--duration-seconds', '14401'],
-                     ['--max-records', '49'], ['--max-records', '5001']):
+                     ['--max-records', '49'], ['--max-records', '5001'],
+                     ['--max-packets-per-second', '99'], ['--max-packets-per-second', '50001']):
             with self.subTest(args=args), patch('observer.socket.socket') as factory, redirect_stderr(StringIO()):
                 with self.assertRaises(SystemExit):
                     main(args)
