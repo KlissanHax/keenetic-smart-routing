@@ -16,6 +16,7 @@ def capacity(group, selected, limit):
     additions = [name for name in selected if name not in group['entries']]
     current = len(group['entries'])
     return {'assumed_limit': limit, 'current_entries': current,
+            'excluded_entries_not_counted': len(group.get('excluded_entries', ())),
             'already_present_exact': existing, 'new_exact_entries': additions,
             'projected_entries': current + len(additions),
             'fits_assumed_limit': current + len(additions) <= limit}
@@ -45,7 +46,8 @@ def plan(queue, snapshot, group_name, names, limit):
             'network_changes': False, 'automatically_approved': False,
             'note': ('Manual estimate from a saved snapshot and user-supplied limit only. '
                      'Snapshot may be stale; actual capacity, route, matching semantics and '
-                     'shared IP effects are not verified. Nothing is imported.')}
+                     'shared IP effects are not verified. The estimate counts included entries only, '
+                     'not exclusions or per-import limits. Nothing is imported.')}
 
 
 def main():

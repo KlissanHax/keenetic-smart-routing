@@ -617,9 +617,10 @@ class Handler(BaseHTTPRequestHandler):
                 if limit is not None:
                     for name, group in sorted(snapshot['groups'].items()):
                         estimate = capacity(group, selected, limit)
-                        status = 'поместятся' if estimate['fits_assumed_limit'] else 'превысят указанный лимит'
+                        status = 'по оценке в пределах лимита' if estimate['fits_assumed_limit'] else 'по оценке превышают лимит'
                         projections.append('<li>' + escape(name) + ': ' + str(estimate['projected_entries']) +
-                                           ' из ' + str(limit) + ' — ' + status + '</li>')
+                                           ' из ' + str(limit) + ' — ' + status +
+                                           '; исключений не учтено: ' + str(estimate['excluded_entries_not_counted']) + '</li>')
                 lines = []
                 for item in findings:
                     for group in item['overlaps']:
@@ -629,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
                         lines.append('<li>' + escape(item['candidate']) + ' / ' + escape(group['group']) +
                                      escape(detail) + '</li>')
                 overlap_html = ('<p>Текстовые пересечения со снимком от ' + escape(snapshot['created_at']) +
-                                '. Актуальный маршрут и общие IP не проверены.</p>' +
+                                '. Актуальный маршрут и общие IP не проверены; ограничения импорта не учтены.</p>' +
                                 ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>') +
                                 '<p>Размеры списков по снимку; действующие лимиты и свободные места не проверены.</p>' +
                                 ('<ul>' + ''.join(counts) + '</ul>' if counts else '<p>Списков в снимке нет.</p>') +

@@ -21,6 +21,13 @@ def snapshot():
 
 
 class ImportPlanTests(unittest.TestCase):
+    def test_capacity_explicitly_reports_unaccounted_exclusions(self):
+        state = snapshot()
+        state['groups'][0]['excluded_entries'] = ['exclude.example.com']
+        result = plan(queue(), state, 'vpn', ['new.example'], 2)
+        self.assertEqual(result['excluded_entries_not_counted'], 1)
+        self.assertIn('not exclusions or per-import limits', result['note'])
+
     def test_exact_duplicates_and_parent_overlap_are_distinguished(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')):
             result = plan(queue(), snapshot(), 'vpn', ['example.com', 'child.example.com'], 2)

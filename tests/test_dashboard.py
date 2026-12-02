@@ -365,7 +365,8 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request('POST', '/selection', headers=headers,
                                      body='token=' + token + '&domain=sub.example.com&limit=1')
         self.assertEqual(code, 200)
-        self.assertIn('vpn: 2 из 1 — превысят указанный лимит', page)
+        self.assertIn('vpn: 2 из 1 — по оценке превышают лимит', page)
+        self.assertIn('исключений не учтено: 0', page)
         self.assertIn('Настройки не изменены', page)
         self.assertEqual(json.loads(snapshot.read_text(encoding='utf-8')), saved)
 
