@@ -90,5 +90,7 @@ class QueryMatcher:
         if not reply:
             return None
         key = (dest_ip, source_ip, dest_port, dns[:2], reply['domain'], reply['type'])
-        when = self.pending.pop(key, None)
+        # A single packet can be observed on more than one interface. Keep the
+        # short-lived query so duplicate responses are not mislabeled unmatched.
+        when = self.pending.get(key)
         return bool(when is not None and 0 <= now - when <= self.ttl)

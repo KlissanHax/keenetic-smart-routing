@@ -16,11 +16,11 @@ def frame(reply=False, transaction=b'\x12\x34', client_port=50000, qtype=1):
 
 
 class QueryMatcherTests(unittest.TestCase):
-    def test_exact_tuple_and_question_match_then_consumed(self):
+    def test_duplicate_response_on_another_interface_still_matches(self):
         matcher = QueryMatcher()
         self.assertIsNone(matcher.observe(frame(), 10))
         self.assertTrue(matcher.observe(frame(reply=True), 11))
-        self.assertFalse(matcher.observe(frame(reply=True), 12))
+        self.assertTrue(matcher.observe(frame(reply=True), 12))
 
     def test_mismatched_id_port_type_and_expiry_are_unmatched(self):
         for kwargs in ({'transaction': b'\x12\x35'}, {'client_port': 50001}, {'qtype': 28}):
