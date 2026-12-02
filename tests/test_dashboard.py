@@ -151,7 +151,7 @@ class DashboardTests(unittest.TestCase):
         path = Path(self.temp.name) / 'full.json'
         self.server.inventory_full_path = path
         data = {'created_at': 'then', 'network_changes': False,
-                'groups': [{'name': 'vpn', 'entries': ['example.com'], 'excluded_entries': [],
+                'groups': [{'name': 'vpn', 'entries': ['example.com', 'notexample.com'], 'excluded_entries': [],
                             'routes': [{'interface': 'Wireguard0'}]}]}
         path.write_text(json.dumps(data), encoding='utf-8')
         code, _, page = self.request(path='/?q=sub.example.com')
@@ -159,6 +159,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Пересечения для sub.example.com', page)
         self.assertIn('родительские записи — example.com', page)
         self.assertIn('Текстовый обзор снимка', page)
+        _, _, raw_page = self.request(path='/?q=example.com')
+        self.assertIn('возможный суффикс без точки — notexample.com', raw_page)
         self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)
         _, _, ru_page = self.request(path='/?q=example.ru')
         self.assertNotIn('Пересечения для example.ru', ru_page)

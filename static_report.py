@@ -335,7 +335,11 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
             rows.append('<li>' + text(overlap['group']) + ': родительские записи — ' +
                         text(', '.join(overlap['configured_parents']) or 'нет') + '; дочерние — ' +
                         text(', '.join(overlap['configured_children']) or 'нет') + '; связанные исключения — ' +
-                        text(', '.join(overlap['related_exclusions']) or 'нет') + '</li>')
+                        text(', '.join(overlap['related_exclusions']) or 'нет') +
+                        '; возможный суффикс без точки — ' +
+                        text(', '.join(overlap.get('possible_raw_suffix_collisions', [])) or 'нет') +
+                        '; возможный суффикс исключений без точки — ' +
+                        text(', '.join(overlap.get('possible_raw_suffix_exclusions', [])) or 'нет') + '</li>')
         overlap_section = ('<section><h2>Пересечения для ' + text(overlap_review['candidate']) +
                            '</h2><p>Сравнение имён в сохранённом снимке, а не проверка фактического маршрута '
                            'или безопасности правила.</p>' + ('<ul>' + ''.join(rows) + '</ul>' if rows else '<p>Совпадений в снимке нет.</p>') + '</section>')
