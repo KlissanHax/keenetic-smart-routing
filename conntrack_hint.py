@@ -27,6 +27,12 @@ def summarize(lines, client, destination, interface_addresses):
     for label, address in interface_addresses.items():
         if not isinstance(label, str) or not LABEL.fullmatch(label):
             raise ValueError('invalid interface label')
+        try:
+            ipaddress.ip_address(label)
+        except ValueError:
+            pass
+        else:
+            raise ValueError('interface label cannot be an IP address')
         addresses[label] = ipv4(address)
     counts = {label: {'flows': 0, 'reply_bytes_lifetime': 0} for label in addresses}
     unmatched, ambiguous, malformed = 0, 0, 0

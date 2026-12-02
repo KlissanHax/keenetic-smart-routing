@@ -27,7 +27,7 @@ class ConntrackHintTests(unittest.TestCase):
         self.assertEqual(result['matched_by_translation']['one']['flows'], 0)
 
     def test_bad_addresses_and_labels_are_rejected(self):
-        for labels in ({'../bad': '100.64.0.2'}, {'wan': 'not-an-ip'}, {}):
+        for labels in ({'../bad': '100.64.0.2'}, {'192.168.1.97': '100.64.0.2'}, {'wan': 'not-an-ip'}, {}):
             with self.subTest(labels=labels), self.assertRaises(ValueError):
                 summarize([], '192.168.1.97', '8.8.8.8', labels)
         with self.assertRaises(ValueError):
