@@ -232,6 +232,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('vpn: соединений 1', page)
         self.assertIn('2026-12-02T17:00:00+00:00', page)
         self.assertIn('счётчики накопительные', page.lower())
+        self.assertIn('Метки и адреса интерфейсов заданы пользователем', page)
         data['matched_by_translation']['vpn']['flows'] = True
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать сводку', self.request()[2])
