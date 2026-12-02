@@ -380,6 +380,9 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('не подтверждают блокировку', page)
         self.assertIn('unknown.example', page)
+        self.assertIn('Данные для ручного сравнения', page)
+        self.assertIn('explicit_passive_selection', page)
+        self.assertIn('сравнение выполняет реальные сетевые запросы', page)
         self.assertEqual(json.loads(self.queue.read_text(encoding='utf-8')), data)
 
     def test_passive_selection_rechecks_current_data(self):

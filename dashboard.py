@@ -598,11 +598,26 @@ class Handler(BaseHTTPRequestHandler):
                                  if projections else ''))
             except (OSError, UnicodeError, ValueError, TypeError):
                 overlap_html = '<p>Снимок недоступен или повреждён; пересечения не проверялись.</p>'
+        comparison_html = ''
+        if len(selected) <= 3:
+            comparison_queue = {'candidates': [
+                {'domain': name, 'decision': 'manual_review_only',
+                 'source': 'explicit_passive_selection' if name in passive_names else 'review_queue'}
+                for name in selected], 'network_changes': False, 'automatically_approved': False,
+                'note': 'Prepared manually; no network check or route change has been performed.'}
+            comparison_html = ('<details><summary>Данные для ручного сравнения</summary>'
+                               '<p>Можно сохранить этот текст в приватный JSON-файл и передать его команде '
+                               'сравнения. Сохранение и сравнение панель не запускает; сравнение выполняет '
+                               'реальные сетевые запросы.</p><textarea readonly rows="10" cols="60">' +
+                               escape(json.dumps(comparison_queue, ensure_ascii=False, indent=2)) + '</textarea></details>')
+        else:
+            comparison_html = '<p>Для подготовки ручного сравнения выбери не более трёх доменов.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea>' + shared_html + gaming_html + overlap_html + '<p><a href="/selection">Назад</a></p>')
+                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html +
+                          '<p><a href="/selection">Назад</a></p>')
 
 
 def serve_bounded(server, seconds, clock=time.monotonic):
