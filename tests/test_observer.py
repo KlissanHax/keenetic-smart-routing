@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from unittest.mock import patch
 
-from observer import PacketRateGuard, argument_parser, compact_seen, dispatch_observation, main, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
+from observer import PacketRateGuard, argument_parser, compact_seen, dispatch_observation, main, maybe_udp_dns, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -118,6 +118,28 @@ class ObserverTests(unittest.TestCase):
 
     def test_regular_query(self):
         self.assertEqual(name_from_query(packet()), "example.com")
+        self.assertTrue(maybe_udp_dns(packet()))
+        response = bytearray(packet())
+        response[34:38] = b'\x00\x35\x9c\x40'
+        self.assertTrue(maybe_udp_dns(response))
+
+    def test_prefilter_rejects_non_dns_without_crashing_on_truncation(self):
+        data = bytearray(packet())
+        data[36:38] = b'\x00\x50'  # UDP destination port 80.
+        self.assertFalse(maybe_udp_dns(data))
+        for size in range(42):
+            self.assertFalse(maybe_udp_dns(packet()[:size]))
+        data = bytearray(packet())
+        data[23] = 6
+        self.assertFalse(maybe_udp_dns(data))
+
+    def test_prefilter_keeps_valid_dns_with_ipv4_options(self):
+        data = bytearray(packet())
+        data[14] = 0x46
+        data[16:18] = struct.pack('!H', struct.unpack('!H', data[16:18])[0] + 4)
+        data[34:34] = b'\x01\x01\x01\x01'
+        self.assertTrue(maybe_udp_dns(data))
+        self.assertEqual(name_from_query(data), 'example.com')
 
     def test_internal_name_skipped(self):
         self.assertIsNone(name_from_query(packet("router.local")))

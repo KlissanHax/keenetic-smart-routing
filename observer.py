@@ -124,6 +124,18 @@ def name_from_query(packet):
     return name
 
 
+def maybe_udp_dns(packet):
+    """Cheap prefilter only; full validation remains in the DNS parsers."""
+    if len(packet) < 42 or packet[12:14] != b'\x08\x00' or packet[14] >> 4 != 4 or packet[23] != 17:
+        return False
+    ihl = (packet[14] & 15) * 4
+    udp = 14 + ihl
+    if ihl < 20 or udp + 4 > len(packet):
+        return False
+    source, destination = struct.unpack('!HH', packet[udp:udp + 4])
+    return source == 53 or destination == 53
+
+
 def validate_drop_ids(uid, gid):
     for value in (uid, gid):
         if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 2147483647:
@@ -238,6 +250,8 @@ def main(argv=None):
         if rate_guard.record(time.monotonic()):
             packet_rate_exceeded = True
             break
+        if not maybe_udp_dns(packet):
+            continue
         if args.observe_dns_errors:
             matched = matcher.observe(packet, now)
             reply = dns_error_from_frame(packet)
