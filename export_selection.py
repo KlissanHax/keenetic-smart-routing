@@ -5,7 +5,10 @@ import json
 from pathlib import Path
 import re
 from domain_policy import excluded_from_vpn
+from inventory_diff import read_bounded_file
 from private_file import write_private_new
+
+MAX_QUEUE_BYTES = 5 * 1024 * 1024
 
 
 def domain_name(value):
@@ -54,7 +57,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="new local file; will not overwrite")
     args = parser.parse_args()
     try:
-        queue = json.loads(args.queue.read_text(encoding="utf-8-sig"))
+        queue = json.loads(read_bounded_file(args.queue, MAX_QUEUE_BYTES).decode("utf-8-sig"))
         selected = make_selection(queue, args.domains)
         write_private_new(args.out, "\n".join(selected) + "\n")
         print("Local file created. Review routing scope before importing; router settings were not changed.")

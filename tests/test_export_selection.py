@@ -43,6 +43,26 @@ class ExportSelectionTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(output.read_text(encoding="utf-8"), "do not overwrite")
 
+    def test_cli_rejects_oversized_queue_without_creating_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            q = base / "queue.json"
+            output = base / "out.txt"
+            q.write_bytes(b" " * (5 * 1024 * 1024 + 1))
+            result = subprocess.run([sys.executable, "export_selection.py", str(q), "www.example.com", "--out", str(output)], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(output.exists())
+
+    def test_cli_exports_valid_queue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            q = base / "queue.json"
+            output = base / "out.txt"
+            q.write_text(json.dumps(self.queue), encoding="utf-8")
+            result = subprocess.run([sys.executable, "export_selection.py", str(q), "www.example.com", "--out", str(output)], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+            self.assertEqual(output.read_text(encoding="utf-8"), "www.example.com\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -307,6 +307,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('родительские: example.com', page)
         self.assertIn('Актуальный маршрут и общие IP не проверены', page)
+        self.assertIn('vpn: 1 записей; исключений: 0', page)
+        self.assertIn('действующие лимиты и свободные места не проверены', page)
         snapshot.unlink()
         self.request(path='/selection')
         token = self.server.pending_selection

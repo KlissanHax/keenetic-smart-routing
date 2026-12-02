@@ -527,6 +527,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 snapshot = read_inventory_full(self.server.inventory_full_path)
                 findings = review_groups(snapshot['groups'], selected)['candidates']
+                counts = ['<li>' + escape(name) + ': ' + str(len(group['entries'])) +
+                          ' записей; исключений: ' + str(len(group['excluded_entries'])) + '</li>'
+                          for name, group in sorted(snapshot['groups'].items())]
                 lines = []
                 for item in findings:
                     for group in item['overlaps']:
@@ -537,7 +540,9 @@ class Handler(BaseHTTPRequestHandler):
                                      escape(detail) + '</li>')
                 overlap_html = ('<p>Текстовые пересечения со снимком от ' + escape(snapshot['created_at']) +
                                 '. Актуальный маршрут и общие IP не проверены.</p>' +
-                                ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>'))
+                                ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>') +
+                                '<p>Размеры списков по снимку; действующие лимиты и свободные места не проверены.</p>' +
+                                ('<ul>' + ''.join(counts) + '</ul>' if counts else '<p>Списков в снимке нет.</p>'))
             except (OSError, UnicodeError, ValueError, TypeError):
                 overlap_html = '<p>Снимок недоступен или повреждён; пересечения не проверялись.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
