@@ -6,7 +6,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 from unittest.mock import patch
 
-from observer import PacketRateGuard, argument_parser, compact_seen, dispatch_observation, main, maybe_udp_dns, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
+from observer import PacketRateGuard, argument_parser, compact_seen, control_state, dispatch_observation, main, maybe_udp_dns, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -21,6 +21,13 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_control_error_requires_observer_to_stop(self):
+        with patch('observer.consume_stop', side_effect=[False, True, OSError('failed'), ValueError('bad')]):
+            self.assertEqual(control_state(1, 'token'), 'waiting')
+            self.assertEqual(control_state(1, 'token'), 'requested')
+            self.assertEqual(control_state(1, 'token'), 'error')
+            self.assertEqual(control_state(1, 'token'), 'error')
+
     def test_passive_is_default_and_active_probes_require_explicit_flag(self):
         parser = argument_parser()
         self.assertTrue(parser.parse_args([]).passive_only)

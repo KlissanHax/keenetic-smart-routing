@@ -50,6 +50,14 @@ class PacketRateGuard:
         return self.count > self.maximum
 
 
+def control_state(fd, token):
+    """An unavailable configured stop channel terminates observation safely."""
+    try:
+        return 'requested' if consume_stop(fd, token) else 'waiting'
+    except (OSError, ValueError):
+        return 'error'
+
+
 def log_event(stage, domain, result=''):
     global records
     with log_lock:
@@ -224,6 +232,7 @@ def main(argv=None):
     rate_guard = PacketRateGuard(args.max_packets_per_second, time.monotonic())
     packet_rate_exceeded = False
     control_requested = False
+    control_failed = False
     while not stop.is_set() and interrupted[0] is None and time.monotonic() < deadline:
         ready = select.select([sock], [], [], 5)[0]
         if interrupted[0] is not None:
@@ -232,15 +241,14 @@ def main(argv=None):
         if matcher is not None:
             matcher.prune(now)
         if control_fd is not None:
-            try:
-                if consume_stop(control_fd, control_token):
-                    control_requested = True
-                    break
-            except (OSError, ValueError):
-                log_event('control_error', '-', 'stop_control_disabled')
-                os.close(control_fd)
-                control_fd = None
-                control_token = None
+            state = control_state(control_fd, control_token)
+            if state == 'requested':
+                control_requested = True
+                break
+            if state == 'error':
+                log_event('control_error', '-', 'observer_stopping')
+                control_failed = True
+                break
         if now >= next_heartbeat:
             heartbeat = json.dumps({'pid': os.getpid(), 'identity': identity, 'control_token': control_token, 'mode': mode,
                                     'skipped_capacity': skipped_capacity, 'traffic_counts': traffic_counts}, separators=(',', ':'))
@@ -279,7 +287,7 @@ def main(argv=None):
                 skipped_capacity['queries'] += 1
                 continue
             dispatch_observation(domain, now, seen, args.passive_only)
-    reason = ('control' if control_requested else 'signal' if interrupted[0] is not None else
+    reason = ('control' if control_requested else 'control_error' if control_failed else 'signal' if interrupted[0] is not None else
               'packet_rate_limit' if packet_rate_exceeded else 'log_limit' if stop.is_set() else 'time_limit')
     if control_fd is not None:
         os.close(control_fd)

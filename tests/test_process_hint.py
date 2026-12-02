@@ -94,6 +94,8 @@ class ProcessHintTests(unittest.TestCase):
     def test_rate_limit_stop_reason_is_preserved(self):
         line = '2026-11-30 12:01:00 stopped - {"pid":123,"reason":"packet_rate_limit"}'
         self.assertEqual(latest_lifecycle([line])['reason'], 'packet_rate_limit')
+        line = '2026-11-30 12:01:00 stopped - {"pid":123,"reason":"control_error"}'
+        self.assertEqual(latest_lifecycle([line])['reason'], 'control_error')
 
 
 if __name__ == "__main__":
