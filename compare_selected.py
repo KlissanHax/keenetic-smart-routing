@@ -1,6 +1,7 @@
 """Run bounded, explicitly selected comparisons; never modifies router settings."""
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -52,12 +53,18 @@ def validate_interfaces(first, second):
         socket.if_nametoindex(interface)
 
 
-def run_selected(queue, domains, first, second, directory):
+def run_selected(queue, domains, first, second, directory, target_address=None):
     paths = selected_targets(queue, domains, directory)
+    if target_address is not None:
+        candidate = ipaddress.ip_address(target_address)
+        if len(paths) != 1 or candidate.version != 4 or not candidate.is_global:
+            raise ValueError('explicit address requires one domain and a public IPv4')
+        target_address = str(candidate)
     validate_interfaces(first, second)
     for domain, output in paths:
         try:
-            result = measure(domain, first, second)
+            result = (measure(domain, first, second, target_address=target_address) if target_address is not None
+                      else measure(domain, first, second))
         except (OSError, ValueError) as exc:
             result = {"domain": domain, "observations": [], "egress_distinct": None,
                       "review_hint": "insufficient_evidence", "automatic_route_change": False,
@@ -73,11 +80,13 @@ def main():
     parser.add_argument("second_interface")
     parser.add_argument("domains", nargs="+")
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--address", help="explicit public IPv4, only for one selected domain")
     args = parser.parse_args()
     try:
         data = read_bounded_file(args.queue, MAX_QUEUE_BYTES)
         queue = json.loads(data.decode("utf-8-sig"))
-        count = run_selected(queue, args.domains, args.first_interface, args.second_interface, args.out_dir)
+        count = run_selected(queue, args.domains, args.first_interface, args.second_interface, args.out_dir,
+                             target_address=args.address)
         print("Saved %d local comparison files; no routing rules changed." % count)
     except (OSError, ValueError, TypeError, UnicodeError) as exc:
         parser.exit(1, "Comparison stopped: " + type(exc).__name__ + "\n")

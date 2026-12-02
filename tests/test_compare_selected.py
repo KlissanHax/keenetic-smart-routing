@@ -64,6 +64,24 @@ class SelectedComparisonTests(unittest.TestCase):
 
     @patch.object(compare_selected.socket, "SO_BINDTODEVICE", 25, create=True)
     @patch("compare_selected.socket.if_nametoindex", return_value=1)
+    @patch("compare_selected.measure")
+    def test_explicit_address_for_one_selected_domain(self, measure, _index):
+        measure.return_value = {'domain': 'one.example', 'observations': [], 'automatic_route_change': False,
+                                'target_address': '9.9.9.9'}
+        compare_selected.run_selected(self.queue, ['one.example'], 'wan', 'vpn', self.root, target_address='9.9.9.9')
+        measure.assert_called_once_with('one.example', 'wan', 'vpn', target_address='9.9.9.9')
+        self.assertEqual(json.loads(next(self.root.glob('*.json')).read_text())['target_address'], '9.9.9.9')
+
+    @patch("compare_selected.measure")
+    def test_explicit_address_rejects_multiple_targets_and_private_ips_before_network(self, measure):
+        for names, address in ((['one.example', 'two.example'], '9.9.9.9'),
+                               (['one.example'], '192.168.1.1')):
+            with self.subTest(names=names, address=address), self.assertRaises(ValueError):
+                compare_selected.run_selected(self.queue, names, 'wan', 'vpn', self.root, target_address=address)
+        measure.assert_not_called()
+
+    @patch.object(compare_selected.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("compare_selected.socket.if_nametoindex", return_value=1)
     @patch("compare_selected.measure", side_effect=OSError("sensitive exception detail"))
     def test_dns_or_transport_failure_is_inconclusive_and_does_not_log_details(self, _measure, _index):
         compare_selected.run_selected(self.queue, ["one.example"], "wan", "vpn", self.root)
