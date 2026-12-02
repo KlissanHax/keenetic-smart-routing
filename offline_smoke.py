@@ -19,6 +19,7 @@ def run():
     from import_plan import plan
     from inventory_audit import audit
     from dashboard import passive_choices
+    from passive_review import prepare
     import interface_compare
     import observer
 
@@ -63,6 +64,10 @@ def run():
         {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
         {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})
     results['passive_review_excludes_ru'] = set(passive) == {'example.com'}
+    selected_passive = prepare({'passive_dns_observations': [
+        {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]}, ['example.com'])
+    results['passive_selection_no_network'] = (selected_passive['network_changes'] is False
+                                               and selected_passive['automatically_approved'] is False)
     original_index = interface_compare.socket.if_nametoindex
     original_resolve, original_request, original_egress = (interface_compare.public_ipv4,
                                                             interface_compare.request,

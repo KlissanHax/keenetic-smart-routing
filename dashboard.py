@@ -23,6 +23,7 @@ from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity
 from domain_policy import gaming_platform_scope, shared_platform_scope
+from passive_review import passive_choices
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -65,40 +66,6 @@ def read_inventory_full(path):
     if sum(len(g['entries']) + len(g['excluded_entries']) for g in parsed.values()) > 5000:
         raise ValueError('inventory exceeds dashboard display limit')
     return {'created_at': created, 'groups': parsed}
-
-
-def passive_choices(queue):
-    """Eligible unverified passive DNS names for explicit, manual preview only."""
-    if not isinstance(queue, dict) or not isinstance(queue.get('passive_dns_observations', []), list):
-        raise ValueError('invalid passive observations')
-    observations = queue.get('passive_dns_observations', [])
-    if len(observations) > 1000:
-        raise ValueError('too many passive observations')
-    found = {}
-    for item in observations:
-        if not isinstance(item, dict) or not isinstance(item.get('replies'), dict):
-            continue
-        try:
-            name = domain_name(item.get('domain'))
-        except ValueError:
-            continue
-        if name != item.get('domain'):
-            continue
-        signals = []
-        matched = item.get('matched_queries', {})
-        if not isinstance(matched, dict):
-            continue
-        for label in ('A NXDOMAIN', 'AAAA NXDOMAIN', 'A SERVFAIL', 'AAAA SERVFAIL'):
-            count = item['replies'].get(label)
-            if isinstance(count, int) and not isinstance(count, bool) and 0 < count <= 5000:
-                detail = label + ': ' + str(count)
-                observed = matched.get(label)
-                if isinstance(observed, int) and not isinstance(observed, bool) and 0 < observed <= count:
-                    detail += ' (сопоставлено: ' + str(observed) + ')'
-                signals.append(detail)
-        if signals:
-            found[name] = ', '.join(signals)
-    return found
 
 
 def read_dns_comparison(path):
