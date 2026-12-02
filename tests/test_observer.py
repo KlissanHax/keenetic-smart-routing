@@ -144,6 +144,14 @@ class ObserverTests(unittest.TestCase):
     def test_internal_name_skipped(self):
         self.assertIsNone(name_from_query(packet("router.local")))
 
+    def test_invalid_labels_and_non_query_opcodes_are_ignored(self):
+        for name in ('-bad.example', 'bad-.example', 'bad_name.example'):
+            with self.subTest(name=name):
+                self.assertIsNone(name_from_query(packet(name)))
+        altered = bytearray(packet())
+        altered[44] |= 0x08  # DNS opcode, not a standard query.
+        self.assertIsNone(name_from_query(altered))
+
     def test_truncated_or_invalid_packet_skipped(self):
         self.assertIsNone(name_from_query(packet()[:-2]))
         bad = bytearray(packet())

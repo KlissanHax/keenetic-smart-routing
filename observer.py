@@ -105,7 +105,7 @@ def name_from_query(packet):
     udp_length = struct.unpack('!H', packet[udp+4:udp+6])[0]
     if udp_length < 20 or udp + udp_length > ip + ip_length: return None
     dns = packet[udp+8:udp+udp_length]
-    if dns[2] & 0x80 or dns[4:6] != b'\x00\x01': return None
+    if dns[2] & 0xf8 or dns[4:6] != b'\x00\x01': return None
     p, parts = 12, []
     terminated = False
     while p < len(dns):
@@ -114,13 +114,15 @@ def name_from_query(packet):
             terminated = True
             break
         if n > 63 or p+n > len(dns): return None
-        try: parts.append(dns[p:p+n].decode('ascii').lower())
+        try: label = dns[p:p+n].decode('ascii').lower()
         except UnicodeError: return None
+        if (not label[0].isalnum() or not label[-1].isalnum()
+                or not all(c.isalnum() or c == '-' for c in label)): return None
+        parts.append(label)
         p += n
     if not terminated or p + 4 > len(dns): return None
     name = '.'.join(parts)
     if len(parts) < 2 or len(name) > 253 or name.endswith(('.lan','.local','.arpa','.home','.internal','.localhost')): return None
-    if not all(c.isalnum() or c in '-.' for c in name): return None
     return name
 
 
