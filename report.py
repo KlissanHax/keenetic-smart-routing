@@ -53,6 +53,7 @@ def summarize(lines):
     passive_matched = defaultdict(Counter)
     seen = {}
     invalid = 0
+    omitted_results = 0
     invalid_passive = 0
     invalid_seen = 0
     for line in lines:
@@ -109,6 +110,9 @@ def summarize(lines):
         except (ValueError, TypeError, AttributeError):
             invalid += 1
             continue
+        if parts[3] not in domains and len(domains) >= 5000:
+            omitted_results += 1
+            continue
         item = domains[parts[3]]
         item["counts"][group] += 1
         item["last"] = parts[0] + " " + parts[1]
@@ -117,6 +121,7 @@ def summarize(lines):
                          "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,
+            "omitted_result_records": omitted_results,
             "invalid_passive_replies": invalid_passive,
             "passive_dns_observations": [{"domain": name, "replies": dict(counts),
                                            "matched_queries": dict(passive_matched.get(name, {}))}
@@ -149,6 +154,7 @@ def totals(summary):
                     passive_matched[label] += match
     return {"domain_count": len(summary["domains"]), "result_counts": dict(counts),
             "invalid_results": summary["invalid_results"],
+            "omitted_result_records": summary.get("omitted_result_records", 0),
             "invalid_passive_replies": summary.get("invalid_passive_replies", 0),
             "passive_dns_shown": len(summary.get("passive_dns_observations", [])),
             "passive_dns_truncated": summary.get("passive_dns_truncated", False),

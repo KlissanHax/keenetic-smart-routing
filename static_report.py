@@ -80,6 +80,9 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     invalid_results = queue.get("invalid_results", 0)
     if not isinstance(invalid_results, int) or isinstance(invalid_results, bool) or invalid_results < 0:
         raise ValueError("invalid result count")
+    omitted_results = queue.get('omitted_result_records', 0)
+    if not isinstance(omitted_results, int) or isinstance(omitted_results, bool) or omitted_results < 0:
+        raise ValueError('invalid omitted result count')
     invalid_passive = queue.get('invalid_passive_replies', 0)
     if not isinstance(invalid_passive, int) or isinstance(invalid_passive, bool) or invalid_passive < 0:
         raise ValueError('invalid passive count')
@@ -329,6 +332,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 """ + partial_note + """
 """ + comparison_note + """
 <p>Неразобранных результатов: <strong>""" + str(invalid_results) + """</strong>. Причиной может быть неполная запись.</p>
+<p>Пропущенных результатов из-за ограничения числа доменов: <strong>""" + str(omitted_results) + """</strong>.</p>
 <p>Неразобранных или пропущенных пассивных DNS-ответов: <strong>""" + str(invalid_passive) + """</strong>.</p>
 <p>Неразобранных или пропущенных записей о доменах: <strong>""" + str(invalid_seen) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>

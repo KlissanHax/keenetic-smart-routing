@@ -12,6 +12,14 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_domain_count_is_bounded_even_for_untrusted_logs(self):
+        lines = ['2026-12-02 20:00:00 result d%d.example tcp_timeout' % n for n in range(5001)]
+        result = report.summarize(lines)
+        self.assertEqual(len(result['domains']), 5000)
+        self.assertEqual(result['invalid_results'], 0)
+        self.assertEqual(result['omitted_result_records'], 1)
+        self.assertEqual(report.totals(result)['omitted_result_records'], 1)
+
     def test_log_reader_rejects_oversize_instead_of_truncating(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'log'
