@@ -628,7 +628,11 @@ class Handler(BaseHTTPRequestHandler):
                     for group in item['overlaps']:
                         detail = ('; родительские: ' + (', '.join(group['configured_parents']) or 'нет') +
                                   '; дочерние: ' + (', '.join(group['configured_children']) or 'нет') +
-                                  '; исключения: ' + (', '.join(group['related_exclusions']) or 'нет'))
+                                  '; исключения: ' + (', '.join(group['related_exclusions']) or 'нет') +
+                                  '; возможное совпадение суффикса без точки: ' +
+                                  (', '.join(group['possible_raw_suffix_collisions']) or 'нет') +
+                                  '; возможное совпадение исключений без точки: ' +
+                                  (', '.join(group['possible_raw_suffix_exclusions']) or 'нет'))
                         lines.append('<li>' + escape(item['candidate']) + ' / ' + escape(group['group']) +
                                      escape(detail) + '</li>')
                 overlap_html = ('<p>Текстовые пересечения со снимком от ' + escape(snapshot['created_at']) +

@@ -30,13 +30,21 @@ def review_groups(groups, names):
             children = sorted(entry for entry in group['entries'] if entry != candidate and at_or_below(entry, candidate))
             excluded = sorted(entry for entry in group['excluded_entries']
                               if at_or_below(candidate, entry) or at_or_below(entry, candidate))
-            if parents or children or excluded:
+            raw_suffix = sorted(entry for entry in group['entries']
+                                if ((candidate.endswith(entry) and not at_or_below(candidate, entry))
+                                    or (entry.endswith(candidate) and not at_or_below(entry, candidate))))
+            raw_excluded = sorted(entry for entry in group['excluded_entries']
+                                  if ((candidate.endswith(entry) and not at_or_below(candidate, entry))
+                                      or (entry.endswith(candidate) and not at_or_below(entry, candidate))))
+            if parents or children or excluded or raw_suffix or raw_excluded:
                 overlaps.append({'group': name, 'configured_parents': parents,
                                  'configured_children': children, 'related_exclusions': excluded,
+                                 'possible_raw_suffix_collisions': raw_suffix,
+                                 'possible_raw_suffix_exclusions': raw_excluded,
                                  'routes': [dict(route) for route in sorted(group['routes'])]})
         findings.append({'candidate': candidate, 'overlaps': overlaps})
     return {'candidates': findings, 'network_changes': False,
-            'scope': 'textual suffix overlap in a saved configuration only; '
+            'scope': 'textual suffix overlap, including possible matches without a label boundary, in a saved configuration only; '
                      'not proof of actual DNS matching, route, or safe scope'}
 
 
