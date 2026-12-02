@@ -529,6 +529,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('ожидаемые изменения совпали', page)
         self.assertIn('ожидаемых новых записей: 1', page)
+        self.assertIn('Кандидаты на удаление при ручном откате: new.example', page)
         self.assertIn('фактический маршрут и остальные настройки роутера не проверены', page)
         self.assertIn('Снимки могут отличаться от действующего состояния', page)
         after['groups'][0]['entries'].append('unexpected.ru')
@@ -538,6 +539,7 @@ class DashboardTests(unittest.TestCase):
         _, _, page = self.request('POST', '/selection', headers=headers,
                                   body='token=' + token + '&manual_domain=new.example&target_group=vpn')
         self.assertIn('есть отличия от ожидаемых изменений', page)
+        self.assertIn('Кандидаты на удаление не предложены', page)
         self.assertIn('unexpected.ru', page)
 
     def test_before_snapshot_requires_after_snapshot(self):

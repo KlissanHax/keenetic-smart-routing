@@ -695,12 +695,18 @@ class Handler(BaseHTTPRequestHandler):
                     result_label += '; новых записей для подтверждения нет'
                 if before_snapshot == after_snapshot:
                     result_label += '; снимки идентичны'
+                if verification['expected_dns_lists_match']:
+                    rollback_text = ('Кандидаты на удаление при ручном откате: ' +
+                                     (', '.join(verification['expected_additions']) or 'нет новых записей'))
+                else:
+                    rollback_text = 'Кандидаты на удаление не предложены: снимки отличаются от ожидаемых.'
                 ru_label = ('; .ru в целевой группе: ' + ', '.join(verification['ru_entries_in_target'])
                             if verification['ru_entries_in_target'] else '; .ru в целевой группе не найдены')
                 verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +
                                      '. Проверены только сохранённые снимки; фактический маршрут и остальные настройки '
                                      'роутера не проверены. Снимки могут отличаться от действующего состояния. '
-                                     'Групп с DNS-маршрутами и записями .ru: ' +
+                                     + escape(rollback_text) + ' Это не выполнение отката. '
+                                     + 'Групп с DNS-маршрутами и записями .ru: ' +
                                      str(len(verification['ru_in_groups_with_dns_routes'])) +
                                      '; их интерфейсы нужно проверить отдельно.</p><details><summary>Текстовые изменения</summary><pre>' +
                                      escape(json.dumps(verification['observed_changes'], ensure_ascii=False, indent=2)) +
