@@ -1,4 +1,5 @@
 import tempfile
+import stat
 import warnings
 from pathlib import Path
 import unittest
@@ -38,6 +39,19 @@ class VerifyBundleTests(unittest.TestCase):
             result = verify_bundle.verify(path, Path.cwd())
             self.assertFalse(result['matches_local_sources'])
             self.assertEqual(result['different_files'], ['README.md'])
+
+    def test_symlink_entry_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'bundle.zip'
+            with zipfile.ZipFile(path, 'w') as bundle:
+                for name, content in build_bundle.read_sources(Path.cwd()):
+                    info = zipfile.ZipInfo(name)
+                    if name == 'README.md':
+                        info.create_system = 3
+                        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    bundle.writestr(info, content)
+            with self.assertRaises(ValueError):
+                verify_bundle.verify(path, Path.cwd())
 
 
 if __name__ == '__main__':
