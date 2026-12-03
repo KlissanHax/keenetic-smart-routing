@@ -2,7 +2,7 @@
 import argparse
 import base64
 import binascii
-from datetime import datetime
+from datetime import datetime, timezone
 import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -173,6 +173,49 @@ def read_connection_hint(path):
     return data
 
 
+def read_confirmation(path):
+    data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
+    states = ('first_interface_root_responded_latest', 'repeated_difference_manual_review',
+              'waiting_for_spacing', 'inconclusive', 'inconclusive_future_timestamp', 'stale_history')
+    if (not isinstance(data, dict) or data.get('state') not in states
+            or data.get('network_changes') is not False or data.get('automatically_approved') is not False
+            or data.get('blocking_confirmed') is not False or domain_name(data.get('domain')) != data['domain']):
+        raise ValueError('invalid confirmation review')
+    for key in ('first_interface', 'second_interface'):
+        if not isinstance(data.get(key), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', data[key]):
+            raise ValueError('invalid interface label')
+    if data['first_interface'] == data['second_interface']:
+        raise ValueError('duplicate interface label')
+    for key, upper in (('comparison_count', 100), ('minimum_gap_seconds', 86400), ('max_age_seconds', 604800)):
+        value = data.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= upper:
+            raise ValueError('invalid confirmation count or interval')
+    timestamps = []
+    for key in ('earliest_started_at', 'latest_started_at'):
+        value = data.get(key)
+        if not isinstance(value, str) or len(value) > 40:
+            raise ValueError('invalid timestamp')
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError('timestamp needs a timezone')
+        timestamps.append(parsed)
+    try:
+        if timestamps[0] > timestamps[1]:
+            raise ValueError('timestamps out of order')
+        if (data['state'] == 'repeated_difference_manual_review' and
+                (data['comparison_count'] < 2 or
+                 (timestamps[1] - timestamps[0]).total_seconds() < data['minimum_gap_seconds'])):
+            raise ValueError('repeated comparison has insufficient spacing')
+        now = datetime.now(timezone.utc)
+        latest_age = (now - timestamps[1]).total_seconds()
+        oldest_age = (now - timestamps[0]).total_seconds()
+    except OverflowError as exc:
+        raise ValueError('invalid timestamp range') from exc
+    data['display_stale'] = (latest_age < 0 or latest_age > data['max_age_seconds'] or
+                             (data['state'] == 'repeated_difference_manual_review' and oldest_age > data['max_age_seconds']))
+    return data
+
+
 def read_recent_events(path, limit=MAX_LOG_LINES):
     with open_regular_file(path) as source:
         source.seek(0, 2)
@@ -187,7 +230,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -197,6 +240,7 @@ class Dashboard(HTTPServer):
         self.dns_result_path = Path(dns_result_path) if dns_result_path is not None else None
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
         self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
+        self.confirmation_path = Path(confirmation_path) if confirmation_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.pending_stop = None
         self.pending_selection = None
@@ -495,6 +539,7 @@ class Handler(BaseHTTPRequestHandler):
             dns_comparison = None
             dns_answers = None
             connection_hint = None
+            confirmation = None
             if self.server.inventory_path is not None:
                 try:
                     inventory_summary = read_inventory_summary(self.server.inventory_path)
@@ -525,11 +570,16 @@ class Handler(BaseHTTPRequestHandler):
                     connection_hint = read_connection_hint(self.server.connection_hint_path)
                 except (OSError, ValueError, UnicodeError, TypeError):
                     connection_hint = False
+            if self.server.confirmation_path is not None:
+                try:
+                    confirmation = read_confirmation(self.server.confirmation_path)
+                except (OSError, ValueError, UnicodeError, TypeError):
+                    confirmation = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
                           inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison,
                           dns_answers=dns_answers, control_enabled=self.server.control_dir is not None,
-                          connection_hint=connection_hint)
+                          connection_hint=connection_hint, confirmation=confirmation)
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -797,6 +847,7 @@ def main():
     parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
     parser.add_argument("--connection-hint", type=Path, help="optional saved, unverified conntrack summary")
+    parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -812,7 +863,7 @@ def main():
         parser.error('before snapshot requires --inventory-full')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

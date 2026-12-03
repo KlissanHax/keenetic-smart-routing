@@ -1,0 +1,87 @@
+import copy
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from confirmation import evaluate as evaluate_history
+
+
+def evaluate(records, gap, now='2026-12-03T10:06:00+00:00', age=3600):
+    return evaluate_history(records, gap, now, age)
+
+
+def sample(time, direct=403, vpn=200):
+    return {'domain': 'example.com', 'started_at': time, 'target_address': '8.8.8.8',
+            'automatic_route_change': False, 'egress_distinct': True,
+            'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': direct}]},
+                             {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': vpn}]}]}
+
+
+class ConfirmationTests(unittest.TestCase):
+    def test_cli_reviews_saved_comparisons_without_writes(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = sample((now - timedelta(minutes=6)).isoformat())
+            second = sample((now - timedelta(minutes=1)).isoformat())
+            (root / 'first.json').write_text(json.dumps(first), encoding='utf-8')
+            (root / 'second.json').write_text(json.dumps(second), encoding='utf-8')
+            result = subprocess.run([sys.executable, 'confirmation.py', str(root / 'first.json'),
+                                     str(root / 'second.json'), '--gap-seconds', '300',
+                                     '--max-age-seconds', '3600'], capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)['state'], 'repeated_difference_manual_review')
+            self.assertEqual({p.name for p in root.iterdir()}, {'first.json', 'second.json'})
+
+    def setUp(self):
+        self.first = sample('2026-12-03T10:00:00+00:00')
+        self.later = sample('2026-12-03T10:05:00+00:00')
+
+    def test_spaced_differences_require_manual_review_only(self):
+        result = evaluate([self.first, self.later], 300)
+        self.assertEqual(result['state'], 'repeated_difference_manual_review')
+        self.assertFalse(result['blocking_confirmed'])
+        self.assertFalse(result['automatically_approved'])
+        self.assertFalse(result['network_changes'])
+
+    def test_recent_recovery_overrides_historical_failures(self):
+        self.later['observations'][0]['attempts'] = [{'http_status': 200}]
+        self.later['observations'][1]['attempts'] = [{'error': 'TimeoutError'}]
+        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'first_interface_root_responded_latest')
+
+    def test_old_or_future_history_is_not_an_active_candidate(self):
+        self.assertEqual(evaluate([self.first, self.later], 300, age=30)['state'], 'stale_history')
+        self.assertEqual(evaluate([self.first, self.later], 300, age=120)['state'], 'stale_history')
+        self.assertEqual(evaluate([self.first, self.later], 300, now='2026-12-03T10:04:00+00:00')['state'],
+                         'inconclusive_future_timestamp')
+
+    def test_failures_too_close_do_not_meet_spacing(self):
+        self.assertEqual(evaluate([self.first, self.later], 301)['state'], 'waiting_for_spacing')
+        self.assertEqual(evaluate([self.first], 1)['state'], 'waiting_for_spacing')
+
+    def test_unstable_or_incomplete_egress_is_inconclusive(self):
+        for variant in ('egress', 'error', 'redirect'):
+            later = copy.deepcopy(self.later)
+            if variant == 'egress':
+                later['egress_distinct'] = None
+            elif variant == 'error':
+                later['observations'][0]['attempts'] = [{'error': 'TimeoutError'}]
+            else:
+                later['observations'][0]['attempts'][0]['redirect_host'] = 'else.example'
+            with self.subTest(variant=variant):
+                self.assertEqual(evaluate([self.first, later], 1)['state'], 'inconclusive')
+
+    def test_target_interface_ru_and_duplicate_time_are_rejected(self):
+        for key, value in (('domain', 'site.ru'), ('target_address', '1.1.1.1'),
+                           ('started_at', self.first['started_at'])):
+            changed = copy.deepcopy(self.later)
+            changed[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                evaluate([self.first, changed], 1)
+        changed = copy.deepcopy(self.later)
+        changed['observations'][1]['interface'] = 'other'
+        with self.assertRaises(ValueError):
+            evaluate([self.first, changed], 1)

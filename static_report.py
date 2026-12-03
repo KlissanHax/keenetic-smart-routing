@@ -79,7 +79,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -157,6 +157,24 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
     connection_section = ''
+    confirmation_section = ''
+    if confirmation is False:
+        confirmation_section = '<section><h2>История проверок</h2><p>Не удалось прочитать оценку.</p></section>'
+    elif confirmation is not None:
+        labels = {'first_interface_root_responded_latest': 'Последний запрос через первый интерфейс получил ответ 2xx',
+                  'repeated_difference_manual_review': 'Повторяющееся отличие — только для ручной проверки',
+                  'waiting_for_spacing': 'Недостаточно проверок или времени между ними',
+                  'inconclusive': 'Недостаточно сопоставимых данных',
+                  'inconclusive_future_timestamp': 'Время проверки позже часов устройства',
+                  'stale_history': 'На момент оценки данные уже устарели'}
+        label = ('Сохранённая оценка устарела или часы расходятся' if confirmation.get('display_stale')
+                 else labels[confirmation['state']])
+        confirmation_section = ('<section><h2>История проверок</h2><p>' + text(confirmation['domain']) + ': ' +
+                                text(label) + '. Первый интерфейс: ' + text(confirmation['first_interface']) +
+                                '; второй: ' + text(confirmation['second_interface']) + '. Записей: ' +
+                                str(confirmation['comparison_count']) + '; последняя: ' + text(confirmation['latest_started_at']) +
+                                '.</p><p>Данные из сохранённого файла, путь целевого соединения и причина ошибки не подтверждены. '
+                                'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p></section>')
     if connection_hint is False:
         connection_section = '<section><h2>Сводка соединений</h2><p>Не удалось прочитать сводку.</p></section>'
     elif connection_hint is not None:
@@ -390,7 +408,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных записей о доменах: <strong>""" + str(invalid_seen) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + connection_section + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + confirmation_section + connection_section + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
 </main></body></html>"""
 
 

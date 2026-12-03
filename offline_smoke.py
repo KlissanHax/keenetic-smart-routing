@@ -24,6 +24,7 @@ def run():
     from rollback_preview import preview as rollback_preview
     from chunk_selection import chunks
     from conntrack_hint import summarize as conntrack_summary
+    from confirmation import evaluate as evaluate_history
     import interface_compare
     import diagnose as diagnosis
     import observer
@@ -37,6 +38,15 @@ def run():
     hint = conntrack_summary([line], '192.0.2.10', '198.51.100.1', {'vpn': '192.0.2.1'})
     results['conntrack_hint_is_not_route_proof'] = (hint['matched_by_translation']['vpn']['flows'] == 1
                                                      and hint['actual_egress_verified'] is False)
+    def historical(time, direct):
+        return {'domain': 'example.com', 'started_at': time, 'target_address': '8.8.8.8',
+                'automatic_route_change': False, 'egress_distinct': True,
+                'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': direct}]},
+                                 {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
+    history = [historical('2026-01-01T00:00:00+00:00', 403), historical('2026-01-01T00:05:00+00:00', 200)]
+    confirmation = evaluate_history(history, 300, '2026-01-01T00:06:00+00:00', 3600)
+    results['historical_recovery_not_approved'] = (confirmation['state'] == 'first_interface_root_responded_latest'
+                                                     and confirmation['automatically_approved'] is False)
     original_resolve, original_probe = diagnosis.resolve, diagnosis.probe_domain
     def reject_network(*_args, **_kwargs):
         raise RuntimeError('unexpected network access in offline smoke check')

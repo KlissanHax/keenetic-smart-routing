@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
 import json
@@ -15,6 +16,33 @@ from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
+    def test_saved_confirmation_is_marked_stale_and_never_approved(self):
+        path = Path(self.temp.name) / 'confirmation.json'
+        self.server.confirmation_path = path
+        data = {'domain': 'example.com', 'state': 'repeated_difference_manual_review',
+                'first_interface': 'wan', 'second_interface': 'vpn', 'comparison_count': 2,
+                'earliest_started_at': (datetime.now(timezone.utc) - timedelta(hours=2, minutes=5)).isoformat(),
+                'latest_started_at': (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(),
+                'minimum_gap_seconds': 300, 'max_age_seconds': 3600,
+                'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        _, _, page = self.request()
+        self.assertIn('оценка устарела', page)
+        self.assertNotIn('Повторяющееся отличие — только для ручной проверки', page)
+        data['latest_started_at'] = datetime.now(timezone.utc).isoformat()
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('оценка устарела', self.request()[2])
+        data['earliest_started_at'] = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Повторяющееся отличие — только для ручной проверки', self.request()[2])
+        data['automatically_approved'] = True
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
+        data['automatically_approved'] = False
+        data['comparison_count'] = 1
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
+
     def test_bounded_server_stops_at_deadline(self):
         class Fake:
             calls = 0
