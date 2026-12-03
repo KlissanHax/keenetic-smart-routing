@@ -4,7 +4,7 @@ import subprocess
 import signal
 import sys
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import Mock, patch
 
@@ -34,6 +34,13 @@ def result(clock, direct, vpn=200, target='8.8.8.8'):
 
 
 class ConfirmationRunnerTests(unittest.TestCase):
+    def test_cli_returns_nonzero_if_series_has_no_review(self):
+        args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn', '--gap-seconds', '60', '--max-age-seconds', '300']
+        with patch.object(sys, 'argv', args), patch('confirmation_runner.signal.signal'), \
+             patch('confirmation_runner.run', return_value={'review': None, 'error_type': 'TimeoutExpired'}), \
+             redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+            self.assertEqual(main(), 2)
+
     def test_sigterm_stops_series_and_restores_handler(self):
         handlers = []
         def remember(_sig, handler):

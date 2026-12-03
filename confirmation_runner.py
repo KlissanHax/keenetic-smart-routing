@@ -124,9 +124,10 @@ def main():
                 print(message % (index, total), file=sys.stderr, flush=True)
             except OSError:
                 pass
-        print(json.dumps(run(args.domain, args.first_interface, args.second_interface,
-                             args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress), ensure_ascii=False, indent=2))
-        return 0
+        result = run(args.domain, args.first_interface, args.second_interface,
+                     args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result['error_type'] is None and result['review'] is not None else 2
     except KeyboardInterrupt:
         print('Confirmation stopped; no route settings changed.', file=sys.stderr, flush=True)
         return 130
