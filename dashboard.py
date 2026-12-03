@@ -203,6 +203,13 @@ def read_confirmation(path):
         raise ValueError('invalid failure kind')
     if failure_kind is not None and data['state'] not in ('waiting_for_spacing', 'repeated_difference_manual_review'):
         raise ValueError('failure kind contradicts confirmation state')
+    target_address = data.get('target_address')
+    if target_address is not None:
+        if not isinstance(target_address, str):
+            raise ValueError('invalid confirmation target')
+        address = ipaddress.ip_address(target_address)
+        if address.version != 4 or not address.is_global:
+            raise ValueError('invalid confirmation target')
     for key in ('first_interface', 'second_interface'):
         if not isinstance(data.get(key), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', data[key]):
             raise ValueError('invalid interface label')

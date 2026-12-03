@@ -173,6 +173,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         failure = {'http_denied': 'HTTP-отказ', 'transport_error': 'ошибка соединения'}.get(confirmation.get('failure_kind'))
         confirmation_section = ('<section><h2>История проверок</h2><p>' + text(confirmation['domain']) + ': ' +
                                 text(label) + ('. Тип наблюдения: ' + text(failure) if failure else '') +
+                                ('. Общий адрес назначения: ' + text(confirmation['target_address'])
+                                 if confirmation.get('target_address') else '. Адрес назначения не указан') +
                                 '. Первый интерфейс: ' + text(confirmation['first_interface']) +
                                 '; второй: ' + text(confirmation['second_interface']) + '. Записей: ' +
                                 str(confirmation['comparison_count']) + '; последняя: ' + text(confirmation['latest_started_at']) +

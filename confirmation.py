@@ -134,7 +134,8 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
                                        if record[2] == 'transport_error' else []),
                  'egress_distinct': record[1].get('egress_distinct') if type(record[1].get('egress_distinct')) is bool else None}
                 for record in records]
-    return {'state': state, 'domain': signature[0], 'first_interface': signature[2], 'second_interface': signature[3],
+    return {'state': state, 'domain': signature[0], 'target_address': signature[1],
+            'first_interface': signature[2], 'second_interface': signature[3],
             'comparison_count': len(records), 'earliest_started_at': records[0][0].isoformat(),
             'latest_started_at': latest[0].isoformat(), 'last_first_interface_root_2xx_at': last_response,
             'failure_kind': direct if state in ('waiting_for_spacing', 'repeated_difference_manual_review') else None,
