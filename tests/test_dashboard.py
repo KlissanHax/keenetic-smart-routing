@@ -42,6 +42,10 @@ class DashboardTests(unittest.TestCase):
         data['comparison_count'] = 1
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
+        data['state'] = 'waiting_for_spacing'
+        data['earliest_started_at'] = data['latest_started_at']
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('автоматически она не запустится', self.request()[2])
 
     def test_bounded_server_stops_at_deadline(self):
         class Fake:

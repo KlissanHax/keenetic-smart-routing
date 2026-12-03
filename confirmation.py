@@ -1,6 +1,6 @@
 """Evaluate saved comparison history for manual review; never access the network."""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
 from pathlib import Path
@@ -51,6 +51,8 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
     if (not isinstance(max_age_seconds, int) or isinstance(max_age_seconds, bool)
             or not 1 <= max_age_seconds <= 604800):
         raise ValueError('maximum age must be from 1 to 604800 seconds')
+    if max_age_seconds < minimum_gap_seconds:
+        raise ValueError('maximum age must allow the requested spacing')
     now = _time(now)
     records, signature = [], None
     for data in comparisons:
@@ -97,11 +99,18 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         state = 'repeated_difference_manual_review'
     else:
         state = 'inconclusive'
+    next_check = None
+    if state == 'waiting_for_spacing':
+        try:
+            next_check = (latest[0] + timedelta(seconds=minimum_gap_seconds)).isoformat()
+        except OverflowError:
+            state = 'inconclusive'
     last_response = next((record[0].isoformat() for record in reversed(records)
                           if record[2] and all(200 <= status < 300 for status in record[2])), None)
     return {'state': state, 'domain': signature[0], 'first_interface': signature[2], 'second_interface': signature[3],
             'comparison_count': len(records), 'earliest_started_at': records[0][0].isoformat(),
             'latest_started_at': latest[0].isoformat(), 'last_first_interface_root_2xx_at': last_response,
+            'next_check_not_before': next_check,
             'minimum_gap_seconds': minimum_gap_seconds, 'max_age_seconds': max_age_seconds,
             'network_changes': False,
             'automatically_approved': False, 'blocking_confirmed': False,

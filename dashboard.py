@@ -2,7 +2,7 @@
 import argparse
 import base64
 import binascii
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -190,6 +190,8 @@ def read_confirmation(path):
         value = data.get(key)
         if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= upper:
             raise ValueError('invalid confirmation count or interval')
+    if data['max_age_seconds'] < data['minimum_gap_seconds']:
+        raise ValueError('maximum age must allow the requested spacing')
     timestamps = []
     for key in ('earliest_started_at', 'latest_started_at'):
         value = data.get(key)
@@ -217,10 +219,12 @@ def read_confirmation(path):
         now = datetime.now(timezone.utc)
         latest_age = (now - timestamps[1]).total_seconds()
         oldest_age = (now - timestamps[0]).total_seconds()
+        next_check = (timestamps[1] + timedelta(seconds=data['minimum_gap_seconds'])).isoformat()
     except OverflowError as exc:
         raise ValueError('invalid timestamp range') from exc
     data['display_stale'] = (latest_age < 0 or latest_age > data['max_age_seconds'] or
-                             (data['state'] == 'repeated_difference_manual_review' and oldest_age > data['max_age_seconds']))
+                             (data['state'] != 'first_interface_root_responded_latest' and oldest_age > data['max_age_seconds']))
+    data['display_next_check'] = next_check if data['state'] == 'waiting_for_spacing' and not data['display_stale'] else None
     return data
 
 

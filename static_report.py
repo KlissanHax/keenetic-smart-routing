@@ -175,6 +175,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 str(confirmation['comparison_count']) + '; последняя: ' + text(confirmation['latest_started_at']) +
                                 ('. Последний ответ 2xx на первом интерфейсе: ' + text(confirmation['last_first_interface_root_2xx_at'])
                                  if confirmation.get('last_first_interface_root_2xx_at') else '. Ответ 2xx на первом интерфейсе в истории не указан') +
+                                ('. Рекомендуемое время следующей проверки не ранее ' + text(confirmation['display_next_check']) +
+                                 '; автоматически она не запустится' if confirmation.get('display_next_check') else '') +
                                 '.</p><p>Данные из сохранённого файла, путь целевого соединения и причина ошибки не подтверждены. '
                                 'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p></section>')
     if connection_hint is False:

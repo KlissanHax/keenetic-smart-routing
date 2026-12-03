@@ -56,13 +56,17 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result['last_first_interface_root_2xx_at'], self.later['started_at'])
 
     def test_old_or_future_history_is_not_an_active_candidate(self):
-        self.assertEqual(evaluate([self.first, self.later], 300, age=30)['state'], 'stale_history')
-        self.assertEqual(evaluate([self.first, self.later], 300, age=120)['state'], 'stale_history')
+        self.assertEqual(evaluate([self.first, self.later], 1, age=30)['state'], 'stale_history')
+        self.assertEqual(evaluate([self.first, self.later], 60, age=120)['state'], 'stale_history')
+        with self.assertRaises(ValueError):
+            evaluate([self.first, self.later], 300, age=120)
         self.assertEqual(evaluate([self.first, self.later], 300, now='2026-12-03T10:04:00+00:00')['state'],
                          'inconclusive_future_timestamp')
 
     def test_failures_too_close_do_not_meet_spacing(self):
-        self.assertEqual(evaluate([self.first, self.later], 301)['state'], 'waiting_for_spacing')
+        result = evaluate([self.first, self.later], 301)
+        self.assertEqual(result['state'], 'waiting_for_spacing')
+        self.assertEqual(result['next_check_not_before'], '2026-12-03T10:10:01+00:00')
         self.assertEqual(evaluate([self.first], 1)['state'], 'waiting_for_spacing')
 
     def test_unstable_or_incomplete_egress_is_inconclusive(self):
