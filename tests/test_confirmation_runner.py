@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -49,6 +50,25 @@ class ConfirmationRunnerTests(unittest.TestCase):
         child.returncode = 1
         with patch('confirmation_runner.subprocess.Popen', return_value=child), self.assertRaises(OSError):
             bounded_measure('example.com', 'wan', 'vpn')
+
+    def test_real_sleeping_child_is_stopped_on_timeout_without_network(self):
+        real_popen = subprocess.Popen
+        children = []
+        def fake_child(*_args, **kwargs):
+            child = real_popen([sys.executable, '-c', 'import time; time.sleep(20)'], **kwargs)
+            children.append(child)
+            return child
+        try:
+            with patch('confirmation_runner.subprocess.Popen', side_effect=fake_child):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    bounded_measure('example.com', 'wan', 'vpn', timeout_seconds=0.3)
+            self.assertEqual(len(children), 1)
+            self.assertIsNotNone(children[0].poll())
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
 
     def call(self, probe, clock, **kwargs):
         with patch('confirmation_runner.validate_interfaces'):

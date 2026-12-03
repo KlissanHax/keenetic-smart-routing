@@ -12,13 +12,13 @@ from confirmation import _time, evaluate
 from export_selection import domain_name
 
 
-def bounded_measure(domain, first, second):
+def bounded_measure(domain, first, second, *, timeout_seconds=45):
     """Run one comparison in a child that can be stopped on timeout or interrupt."""
     script = Path(__file__).with_name('interface_compare.py')
     proc = subprocess.Popen([sys.executable, '-B', str(script), domain, first, second],
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        stdout, _stderr = proc.communicate(timeout=45)
+        stdout, _stderr = proc.communicate(timeout=timeout_seconds)
     except BaseException:
         try:
             proc.kill()
