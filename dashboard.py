@@ -750,6 +750,20 @@ class Handler(BaseHTTPRequestHandler):
             selected = make_selection(queue, all_names)
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
+        confirmation_warning = ''
+        if self.server.confirmation_path is not None:
+            try:
+                confirmation = read_confirmation(self.server.confirmation_path)
+                if confirmation['domain'] in selected:
+                    if confirmation['display_stale']:
+                        confirmation_warning = ('Сохранённая оценка для выбранного домена устарела или часы расходятся. '
+                                                'Нужна новая проверка; доступ сейчас неизвестен.')
+                    elif confirmation['state'] == 'first_interface_root_responded_latest':
+                        confirmation_warning = ('Последняя сохранённая проверка выбранного домена получила HTTP 2xx '
+                                                'на первом интерфейсе. Возможно, сбой прошёл; проверь доступ заново. '
+                                                'Маршрут и работа всего сервиса не подтверждены.')
+            except (OSError, UnicodeError, ValueError, TypeError):
+                confirmation_warning = 'Сохранённая оценка недоступна: актуальное состояние не проверено.'
         overlap_html = '<p>Снимок роутера не подключён; пересечения не проверялись.</p>'
         shared_warnings = []
         for name in selected:
@@ -866,6 +880,7 @@ class Handler(BaseHTTPRequestHandler):
                 verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
+                          + ('<p>' + escape(confirmation_warning) + '</p>' if confirmation_warning else '')
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +

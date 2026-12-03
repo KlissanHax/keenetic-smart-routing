@@ -63,6 +63,27 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('автоматически она не запустится', self.request()[2])
 
+    def test_selection_warns_about_recent_first_interface_response(self):
+        self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
+        path = Path(self.temp.name) / 'confirmation.json'
+        self.server.confirmation_path = path
+        now = datetime.now(timezone.utc).isoformat()
+        data = {'domain': 'example.com', 'state': 'first_interface_root_responded_latest',
+                'first_interface': 'wan', 'second_interface': 'vpn', 'comparison_count': 1,
+                'earliest_started_at': now, 'latest_started_at': now, 'minimum_gap_seconds': 300,
+                'max_age_seconds': 3600, 'network_changes': False, 'automatically_approved': False,
+                'blocking_confirmed': False}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&manual_domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('Возможно, сбой прошёл; проверь доступ заново', page)
+        self.assertIn('Маршрут и работа всего сервиса не подтверждены', page)
+
     def test_bounded_server_stops_at_deadline(self):
         class Fake:
             calls = 0
