@@ -26,6 +26,7 @@ from import_plan import capacity
 from domain_policy import gaming_platform_scope, shared_platform_scope
 from passive_review import passive_choices
 from verify_import import verify as verify_import
+from confirmation import evaluate as evaluate_confirmation
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -175,6 +176,14 @@ def read_connection_hint(path):
 
 def read_confirmation(path):
     data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
+    if isinstance(data, dict) and 'review' in data:
+        if (data.get('network_changes') is not False or data.get('automatically_approved') is not False
+                or data.get('error_type') is not None or not isinstance(data['review'], dict)
+                or not isinstance(data.get('comparisons'), list)):
+            raise ValueError('incomplete confirmation run')
+        review = data['review']
+        data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),
+                                     datetime.now(timezone.utc).isoformat(), review.get('max_age_seconds'))
     states = ('first_interface_root_responded_latest', 'repeated_difference_manual_review',
               'waiting_for_spacing', 'inconclusive', 'inconclusive_future_timestamp', 'stale_history')
     if (not isinstance(data, dict) or data.get('state') not in states

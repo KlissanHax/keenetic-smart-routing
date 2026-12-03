@@ -35,6 +35,19 @@ class DashboardTests(unittest.TestCase):
         data['earliest_started_at'] = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Повторяющееся отличие — только для ручной проверки', self.request()[2])
+        def comparison(timestamp):
+            return {'domain': 'example.com', 'started_at': timestamp, 'target_address': '8.8.8.8',
+                    'automatic_route_change': False, 'egress_distinct': True,
+                    'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': 403}]},
+                                     {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
+        envelope = {'review': data, 'comparisons': [comparison(data['earliest_started_at']),
+                                                    comparison(data['latest_started_at'])], 'error_type': None,
+                    'network_changes': False, 'automatically_approved': False}
+        path.write_text(json.dumps(envelope), encoding='utf-8')
+        self.assertIn('Повторяющееся отличие — только для ручной проверки', self.request()[2])
+        envelope['error_type'] = 'OSError'
+        path.write_text(json.dumps(envelope), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
         data['automatically_approved'] = True
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])

@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import sys
 import time
 
 from compare_selected import validate_interfaces
@@ -76,6 +77,8 @@ def main():
     parser.add_argument('--rounds', type=int, choices=(2, 3), default=2)
     args = parser.parse_args()
     try:
+        print('Active HTTPS checks requested. Press Ctrl+C to stop; no routes will be changed.',
+              file=sys.stderr, flush=True)
         print(json.dumps(run(args.domain, args.first_interface, args.second_interface,
                              args.gap_seconds, args.max_age_seconds, args.rounds), ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError, OverflowError) as exc:
