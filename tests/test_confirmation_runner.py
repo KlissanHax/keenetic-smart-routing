@@ -133,6 +133,7 @@ class ConfirmationRunnerTests(unittest.TestCase):
                 output = self.call(probe, clock)
                 self.assertIsNone(output['review'])
                 self.assertNotIn('private details', str(output))
+                self.assertEqual(output['error_type'], 'IncomparableComparisons' if mode == 'target' else 'OSError')
 
     def test_inconclusive_or_successful_first_check_stops_immediately(self):
         for direct, vpn in ((200, 200), (503, 503)):

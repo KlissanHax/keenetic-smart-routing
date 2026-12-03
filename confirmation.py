@@ -13,6 +13,10 @@ MAX_COMPARISONS = 100
 TRANSPORT_ERRORS = frozenset({'TimeoutError', 'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError'})
 
 
+class IncomparableComparisons(ValueError):
+    """Saved checks target different domains, addresses or interface pairs."""
+
+
 def _time(value):
     if not isinstance(value, str) or not 1 <= len(value) <= 40:
         raise ValueError('missing or invalid timestamp')
@@ -96,7 +100,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         if signature is None:
             signature = current
         if current != signature:
-            raise ValueError('comparisons are not comparable')
+            raise IncomparableComparisons('comparisons are not comparable')
         records.append((_time(data.get('started_at')), data, _first_outcome(observations[0]), _statuses(observations[1])))
     records.sort(key=lambda x: x[0])
     if len({r[0] for r in records}) != len(records):
