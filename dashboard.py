@@ -179,7 +179,10 @@ def read_confirmation(path):
     if isinstance(data, dict) and 'review' in data:
         if (data.get('network_changes') is not False or data.get('automatically_approved') is not False
                 or data.get('error_type') is not None or not isinstance(data['review'], dict)
-                or not isinstance(data.get('comparisons'), list)):
+                or not isinstance(data.get('comparisons'), list)
+                or data['review'].get('network_changes') is not False
+                or data['review'].get('automatically_approved') is not False
+                or data['review'].get('blocking_confirmed') is not False):
             raise ValueError('incomplete confirmation run')
         review = data['review']
         data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),

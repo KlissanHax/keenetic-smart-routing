@@ -51,6 +51,11 @@ class DashboardTests(unittest.TestCase):
         envelope['error_type'] = 'OSError'
         path.write_text(json.dumps(envelope), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
+        envelope['error_type'] = None
+        envelope['review']['blocking_confirmed'] = True
+        path.write_text(json.dumps(envelope), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
+        envelope['review']['blocking_confirmed'] = False
         data['automatically_approved'] = True
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
