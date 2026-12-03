@@ -89,6 +89,22 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Возможно, сбой прошёл; проверь доступ заново', page)
         self.assertIn('Маршрут и работа всего сервиса не подтверждены', page)
 
+    def test_confirmation_with_contradictory_evidence_is_rejected(self):
+        path = Path(self.temp.name) / 'confirmation.json'
+        self.server.confirmation_path = path
+        now = datetime.now(timezone.utc)
+        first, last = (now - timedelta(minutes=6)).isoformat(), (now - timedelta(minutes=1)).isoformat()
+        data = {'domain': 'example.com', 'state': 'repeated_difference_manual_review',
+                'first_interface': 'wan', 'second_interface': 'vpn', 'comparison_count': 2,
+                'earliest_started_at': first, 'latest_started_at': last, 'minimum_gap_seconds': 300,
+                'max_age_seconds': 3600, 'network_changes': False, 'automatically_approved': False,
+                'blocking_confirmed': False, 'failure_kind': 'http_denied',
+                'last_first_interface_root_2xx_at': last,
+                'evidence': [{'started_at': first, 'first_outcome': 'http_denied', 'second_statuses': [200], 'egress_distinct': True},
+                             {'started_at': last, 'first_outcome': 'root_2xx', 'second_statuses': [200], 'egress_distinct': True}]}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
+
     def test_bounded_server_stops_at_deadline(self):
         class Fake:
             calls = 0

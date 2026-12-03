@@ -269,6 +269,19 @@ def read_confirmation(path):
                 raise ValueError('inconsistent evidence timestamps')
         except OverflowError as exc:
             raise ValueError('invalid evidence timestamp range') from exc
+        if data['state'] == 'first_interface_root_responded_latest' and evidence[-1]['first_outcome'] != 'root_2xx':
+            raise ValueError('latest response contradicts evidence')
+        if data['state'] in ('waiting_for_spacing', 'repeated_difference_manual_review'):
+            kinds = {item['first_outcome'] for item in evidence}
+            if (len(kinds) != 1 or not kinds <= {'http_denied', 'transport_error'}
+                    or any(item['egress_distinct'] is not True or not item['second_statuses']
+                           or any(not 200 <= status < 300 for status in item['second_statuses']) for item in evidence)
+                    or data.get('failure_kind') is not None and data['failure_kind'] not in kinds):
+                raise ValueError('confirmation state contradicts evidence')
+        success = next((item['started_at'] for item in reversed(evidence) if item['first_outcome'] == 'root_2xx'), None)
+        if data.get('last_first_interface_root_2xx_at') != success:
+            raise ValueError('last successful response contradicts evidence')
+    data['evidence_unavailable'] = evidence is None
     return data
 
 

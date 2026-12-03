@@ -181,6 +181,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                  '; автоматически она не запустится' if confirmation.get('display_next_check') else '') +
                                 '.</p><p>Данные из сохранённого файла, путь целевого соединения и причина ошибки не подтверждены. '
                                 'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p>')
+        if confirmation.get('evidence_unavailable'):
+            confirmation_section += '<p>Подробные результаты отсутствуют; проверить вывод по этому файлу невозможно.</p>'
         evidence = confirmation.get('evidence')
         if isinstance(evidence, list):
             outcome_labels = {'root_2xx': 'ответ 2xx', 'http_denied': 'HTTP-отказ',
