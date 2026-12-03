@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from confirmation import evaluate as evaluate_history
 
@@ -55,7 +56,9 @@ class ConfirmationTests(unittest.TestCase):
         self.later = sample('2026-12-03T10:05:00+00:00')
 
     def test_spaced_differences_require_manual_review_only(self):
-        result = evaluate([self.first, self.later], 300)
+        with patch('socket.socket', side_effect=AssertionError('unexpected network')), \
+             patch('socket.getaddrinfo', side_effect=AssertionError('unexpected DNS')):
+            result = evaluate([self.first, self.later], 300)
         self.assertEqual(result['state'], 'repeated_difference_manual_review')
         self.assertFalse(result['blocking_confirmed'])
         self.assertFalse(result['target_route_verified'])
