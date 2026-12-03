@@ -1,11 +1,14 @@
 from datetime import datetime, timedelta, timezone
 import json
 import subprocess
+import signal
 import sys
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from unittest.mock import Mock, patch
 
-from confirmation_runner import bounded_measure, run
+from confirmation_runner import bounded_measure, main, run
 
 
 class FakeClock:
@@ -31,6 +34,19 @@ def result(clock, direct, vpn=200, target='8.8.8.8'):
 
 
 class ConfirmationRunnerTests(unittest.TestCase):
+    def test_sigterm_stops_series_and_restores_handler(self):
+        handlers = []
+        def remember(_sig, handler):
+            handlers.append(handler)
+        def interrupted(*_args):
+            handlers[0](signal.SIGTERM, None)
+        args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn', '--gap-seconds', '60', '--max-age-seconds', '300']
+        with patch.object(sys, 'argv', args), patch('confirmation_runner.signal.getsignal', return_value='previous'), \
+             patch('confirmation_runner.signal.signal', side_effect=remember), \
+             patch('confirmation_runner.run', side_effect=interrupted), redirect_stderr(StringIO()):
+            self.assertEqual(main(), 130)
+        self.assertEqual(handlers[-1], 'previous')
+
     def test_comparison_child_timeout_or_interrupt_is_killed_and_reaped(self):
         for error in (subprocess.TimeoutExpired('child', 45), KeyboardInterrupt()):
             child = Mock(returncode=None)

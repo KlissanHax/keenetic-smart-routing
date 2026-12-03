@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import subprocess
+import signal
 import sys
 import time
 
@@ -106,14 +107,24 @@ def main():
     parser.add_argument('--max-age-seconds', type=int, required=True)
     parser.add_argument('--rounds', type=int, choices=(2, 3), default=2)
     args = parser.parse_args()
+    previous_handler = signal.getsignal(signal.SIGTERM)
+    def stop_on_signal(_signum, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop_on_signal)
     try:
         print('Active HTTPS checks requested. Press Ctrl+C to stop; no routes will be changed.',
               file=sys.stderr, flush=True)
         print(json.dumps(run(args.domain, args.first_interface, args.second_interface,
                              args.gap_seconds, args.max_age_seconds, args.rounds), ensure_ascii=False, indent=2))
+        return 0
+    except KeyboardInterrupt:
+        print('Confirmation stopped; no route settings changed.', file=sys.stderr, flush=True)
+        return 130
     except (OSError, ValueError, TypeError, OverflowError) as exc:
         parser.exit(1, 'Confirmation run failed: ' + type(exc).__name__ + '\n')
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
