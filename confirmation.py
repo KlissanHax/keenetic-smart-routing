@@ -130,6 +130,8 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
                           if record[2] == 'root_2xx'), None)
     evidence = [{'started_at': record[0].isoformat(), 'first_outcome': record[2] or 'unknown',
                  'second_statuses': record[3],
+                 'first_error_types': (sorted({attempt['error'] for attempt in record[1]['observations'][0]['attempts']})
+                                       if record[2] == 'transport_error' else []),
                  'egress_distinct': record[1].get('egress_distinct') if type(record[1].get('egress_distinct')) is bool else None}
                 for record in records]
     return {'state': state, 'domain': signature[0], 'first_interface': signature[2], 'second_interface': signature[3],

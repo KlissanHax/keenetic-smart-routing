@@ -19,6 +19,16 @@ class StaticReportTests(unittest.TestCase):
         self.assertIn('Показаны только первые 20 записей', page)
         self.assertIn('контрольные выходы — не определены', page)
 
+    def test_confirmation_evidence_explains_connection_errors(self):
+        evidence = [{'started_at': '2026-12-03T10:00:00+00:00', 'first_outcome': 'transport_error',
+                     'first_error_types': ['TimeoutError', 'ConnectionResetError'],
+                     'second_statuses': [200], 'egress_distinct': True}]
+        confirmation = {'domain': 'example.com', 'state': 'inconclusive', 'first_interface': 'wan',
+                        'second_interface': 'vpn', 'comparison_count': 1,
+                        'latest_started_at': '2026-12-03T10:00:00+00:00', 'evidence': evidence}
+        page = static_report.render({'candidates': []}, confirmation=confirmation)
+        self.assertIn('ошибка соединения (тайм-аут, сброс соединения)', page)
+
     def test_control_token_is_never_rendered_in_recent_events(self):
         secret = 'a' * 32
         line = '2026-12-02 12:00:00 started - {"control_token":"' + secret + '"}'

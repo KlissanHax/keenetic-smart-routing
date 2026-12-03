@@ -56,6 +56,7 @@ class ConfirmationTests(unittest.TestCase):
         result = evaluate([self.first, self.later], 300)
         self.assertEqual(result['state'], 'repeated_difference_manual_review')
         self.assertEqual(result['failure_kind'], 'transport_error')
+        self.assertEqual(result['evidence'][0]['first_error_types'], ['TimeoutError'])
         self.assertFalse(result['blocking_confirmed'])
         self.assertFalse(result['automatically_approved'])
 

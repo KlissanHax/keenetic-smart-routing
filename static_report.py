@@ -192,8 +192,13 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                 statuses = item['second_statuses']
                 second = ', '.join(map(str, statuses)) if statuses else 'нет сопоставимого ответа'
                 egress = {True: 'различались', False: 'не различались', None: 'не определены'}[item['egress_distinct']]
+                errors = {'TimeoutError': 'тайм-аут', 'ConnectionResetError': 'сброс соединения',
+                          'ConnectionAbortedError': 'соединение прервано', 'BrokenPipeError': 'канал закрыт'}
+                first = outcome_labels[item['first_outcome']]
+                if item.get('first_error_types'):
+                    first += ' (' + ', '.join(errors[value] for value in item['first_error_types']) + ')'
                 rows.append('<li>' + text(item['started_at']) + ': первый — ' +
-                            text(outcome_labels[item['first_outcome']]) + '; второй — ' + text(second) +
+                            text(first) + '; второй — ' + text(second) +
                             '; контрольные выходы — ' + text(egress) + '</li>')
             confirmation_section += ('<details><summary>Отдельные проверки</summary><ul>' + ''.join(rows) + '</ul>' +
                                      ('<p>Показаны только первые 20 записей.</p>' if len(evidence) > 20 else '') + '</details>')

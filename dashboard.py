@@ -26,7 +26,7 @@ from import_plan import capacity
 from domain_policy import gaming_platform_scope, shared_platform_scope
 from passive_review import passive_choices
 from verify_import import verify as verify_import
-from confirmation import evaluate as evaluate_confirmation
+from confirmation import TRANSPORT_ERRORS, evaluate as evaluate_confirmation
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -248,10 +248,16 @@ def read_confirmation(path):
             raise ValueError('invalid confirmation evidence')
         observed_times = []
         for item in evidence:
-            if (not isinstance(item, dict) or set(item) != {'started_at', 'first_outcome', 'second_statuses', 'egress_distinct'}
+            if (not isinstance(item, dict) or not {'started_at', 'first_outcome', 'second_statuses', 'egress_distinct'} <= set(item)
+                    or not set(item) <= {'started_at', 'first_outcome', 'first_error_types', 'second_statuses', 'egress_distinct'}
                     or item['first_outcome'] not in ('root_2xx', 'http_denied', 'transport_error', 'unknown')
                     or item['egress_distinct'] is not None and type(item['egress_distinct']) is not bool):
                 raise ValueError('invalid confirmation evidence')
+            errors = item.get('first_error_types', [])
+            if (not isinstance(errors, list) or len(errors) > len(TRANSPORT_ERRORS)
+                    or any(not isinstance(error, str) or error not in TRANSPORT_ERRORS for error in errors)
+                    or len(set(errors)) != len(errors) or (errors and item['first_outcome'] != 'transport_error')):
+                raise ValueError('invalid first-interface errors')
             statuses = item['second_statuses']
             if (statuses is not None and (not isinstance(statuses, list) or not 1 <= len(statuses) <= 3
                     or any(not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599 for status in statuses))):
