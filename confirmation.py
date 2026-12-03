@@ -9,6 +9,7 @@ from export_selection import domain_name
 from inventory_diff import read_bounded_file
 
 MAX_COMPARISONS = 100
+TRANSPORT_ERRORS = frozenset({'TimeoutError', 'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError'})
 
 
 def _time(value):
@@ -35,6 +36,25 @@ def _statuses(observation):
             return None
         statuses.append(status)
     return statuses
+
+
+def _first_outcome(observation):
+    statuses = _statuses(observation)
+    if statuses is not None:
+        if all(200 <= status < 300 for status in statuses):
+            return 'root_2xx'
+        if all(status in (403, 451) for status in statuses):
+            return 'http_denied'
+        return None
+    if not isinstance(observation, dict) or observation.get('egress_stable') is not True:
+        return None
+    attempts = observation.get('attempts')
+    if (not isinstance(attempts, list) or not 1 <= len(attempts) <= 3
+            or any(not isinstance(attempt, dict) or attempt.get('redirect_host')
+                   or attempt.get('http_status') is not None
+                   or attempt.get('error') not in TRANSPORT_ERRORS for attempt in attempts)):
+        return None
+    return 'transport_error'
 
 
 def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
@@ -76,7 +96,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
             signature = current
         if current != signature:
             raise ValueError('comparisons are not comparable')
-        records.append((_time(data.get('started_at')), data, _statuses(observations[0]), _statuses(observations[1])))
+        records.append((_time(data.get('started_at')), data, _first_outcome(observations[0]), _statuses(observations[1])))
     records.sort(key=lambda x: x[0])
     if len({r[0] for r in records}) != len(records):
         raise ValueError('duplicate comparison timestamps')
@@ -87,13 +107,14 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         state = 'inconclusive_future_timestamp'
     elif age > max_age_seconds:
         state = 'stale_history'
-    elif direct and all(200 <= status < 300 for status in direct):
+    elif direct == 'root_2xx':
         state = 'first_interface_root_responded_latest'
     elif (now - records[0][0]).total_seconds() > max_age_seconds:
         state = 'stale_history'
     elif any(r[1].get('egress_distinct') is not True or r[2] is None or r[3] is None for r in records):
         state = 'inconclusive'
-    elif not all(all(status in (403, 451) for status in r[2]) and all(200 <= status < 300 for status in r[3]) for r in records):
+    elif (any(r[2] not in ('http_denied', 'transport_error') or not all(200 <= status < 300 for status in r[3]) for r in records)
+          or len({r[2] for r in records}) != 1):
         state = 'inconclusive'
     elif len(records) < 2 or (latest[0] - records[0][0]).total_seconds() < minimum_gap_seconds:
         state = 'waiting_for_spacing'
@@ -106,10 +127,11 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         except OverflowError:
             state = 'inconclusive'
     last_response = next((record[0].isoformat() for record in reversed(records)
-                          if record[2] and all(200 <= status < 300 for status in record[2])), None)
+                          if record[2] == 'root_2xx'), None)
     return {'state': state, 'domain': signature[0], 'first_interface': signature[2], 'second_interface': signature[3],
             'comparison_count': len(records), 'earliest_started_at': records[0][0].isoformat(),
             'latest_started_at': latest[0].isoformat(), 'last_first_interface_root_2xx_at': last_response,
+            'failure_kind': direct if state in ('waiting_for_spacing', 'repeated_difference_manual_review') else None,
             'next_check_not_before': next_check,
             'minimum_gap_seconds': minimum_gap_seconds, 'max_age_seconds': max_age_seconds,
             'network_changes': False,

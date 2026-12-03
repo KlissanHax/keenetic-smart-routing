@@ -47,6 +47,23 @@ class ConfirmationTests(unittest.TestCase):
         self.assertFalse(result['automatically_approved'])
         self.assertFalse(result['network_changes'])
         self.assertIsNone(result['last_first_interface_root_2xx_at'])
+        self.assertEqual(result['failure_kind'], 'http_denied')
+
+    def test_repeated_transport_errors_only_become_manual_review(self):
+        for item in (self.first, self.later):
+            item['observations'][0]['attempts'] = [{'error': 'TimeoutError'}]
+        result = evaluate([self.first, self.later], 300)
+        self.assertEqual(result['state'], 'repeated_difference_manual_review')
+        self.assertEqual(result['failure_kind'], 'transport_error')
+        self.assertFalse(result['blocking_confirmed'])
+        self.assertFalse(result['automatically_approved'])
+
+    def test_mixed_failure_kinds_and_certificate_errors_are_inconclusive(self):
+        self.later['observations'][0]['attempts'] = [{'error': 'TimeoutError'}]
+        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
+        for item in (self.first, self.later):
+            item['observations'][0]['attempts'] = [{'error': 'SSLCertVerificationError'}]
+        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
 
     def test_recent_recovery_overrides_historical_failures(self):
         self.later['observations'][0]['attempts'] = [{'http_status': 200}]

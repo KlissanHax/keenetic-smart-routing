@@ -190,6 +190,11 @@ def read_confirmation(path):
             or data.get('network_changes') is not False or data.get('automatically_approved') is not False
             or data.get('blocking_confirmed') is not False or domain_name(data.get('domain')) != data['domain']):
         raise ValueError('invalid confirmation review')
+    failure_kind = data.get('failure_kind')
+    if failure_kind is not None and failure_kind not in ('http_denied', 'transport_error'):
+        raise ValueError('invalid failure kind')
+    if failure_kind is not None and data['state'] not in ('waiting_for_spacing', 'repeated_difference_manual_review'):
+        raise ValueError('failure kind contradicts confirmation state')
     for key in ('first_interface', 'second_interface'):
         if not isinstance(data.get(key), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', data[key]):
             raise ValueError('invalid interface label')

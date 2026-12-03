@@ -169,8 +169,10 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                   'stale_history': 'На момент оценки данные уже устарели'}
         label = ('Сохранённая оценка устарела или часы расходятся' if confirmation.get('display_stale')
                  else labels[confirmation['state']])
+        failure = {'http_denied': 'HTTP-отказ', 'transport_error': 'ошибка соединения'}.get(confirmation.get('failure_kind'))
         confirmation_section = ('<section><h2>История проверок</h2><p>' + text(confirmation['domain']) + ': ' +
-                                text(label) + '. Первый интерфейс: ' + text(confirmation['first_interface']) +
+                                text(label) + ('. Тип наблюдения: ' + text(failure) if failure else '') +
+                                '. Первый интерфейс: ' + text(confirmation['first_interface']) +
                                 '; второй: ' + text(confirmation['second_interface']) + '. Записей: ' +
                                 str(confirmation['comparison_count']) + '; последняя: ' + text(confirmation['latest_started_at']) +
                                 ('. Последний ответ 2xx на первом интерфейсе: ' + text(confirmation['last_first_interface_root_2xx_at'])

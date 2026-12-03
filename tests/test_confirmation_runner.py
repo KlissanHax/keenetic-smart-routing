@@ -42,6 +42,18 @@ class ConfirmationRunnerTests(unittest.TestCase):
         self.assertFalse(output['automatically_approved'])
         self.assertFalse(output['network_changes'])
 
+    def test_repeated_connection_timeouts_are_only_a_manual_hint(self):
+        clock = FakeClock()
+        def probe(*_args):
+            data = result(clock, 403)
+            data['observations'][0]['attempts'] = [{'error': 'TimeoutError'}]
+            return data
+        output = self.call(probe, clock)
+        self.assertEqual(clock.seconds, 60)
+        self.assertEqual(output['review']['state'], 'repeated_difference_manual_review')
+        self.assertEqual(output['review']['failure_kind'], 'transport_error')
+        self.assertFalse(output['review']['blocking_confirmed'])
+
     def test_recovery_stops_without_a_third_probe(self):
         clock, calls = FakeClock(), []
         def probe(*_args):
