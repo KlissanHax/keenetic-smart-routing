@@ -26,6 +26,7 @@ def run():
     from conntrack_hint import summarize as conntrack_summary
     from confirmation import evaluate as evaluate_history
     import interface_compare
+    import confirmation_runner
     import diagnose as diagnosis
     import observer
 
@@ -54,6 +55,24 @@ def run():
     failure = evaluate_history(failure_history, 300, '2026-01-01T00:06:00+00:00', 3600)
     results['transport_failure_not_confirmed'] = (failure['state'] == 'repeated_difference_manual_review'
                                                     and failure['blocking_confirmed'] is False)
+    original_validate = confirmation_runner.validate_interfaces
+    ticks, calls = [0], []
+    from datetime import datetime, timedelta, timezone
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    def fake_probe(_domain, _first, _second):
+        calls.append(True)
+        return historical((base + timedelta(seconds=ticks[0])).isoformat(), 403 if len(calls) == 1 else 200)
+    try:
+        confirmation_runner.validate_interfaces = lambda *_args: None
+        series = confirmation_runner.run('example.com', 'wan', 'vpn', 60, 300, rounds=3,
+                                         probe=fake_probe, clock=lambda: ticks[0],
+                                         sleep=lambda seconds: ticks.__setitem__(0, ticks[0] + seconds),
+                                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        results['synthetic_retry_recovers_without_approval'] = (len(calls) == 2 and
+                    series['review']['state'] == 'first_interface_root_responded_latest' and
+                    series['automatically_approved'] is False)
+    finally:
+        confirmation_runner.validate_interfaces = original_validate
     original_resolve, original_probe = diagnosis.resolve, diagnosis.probe_domain
     def reject_network(*_args, **_kwargs):
         raise RuntimeError('unexpected network access in offline smoke check')
