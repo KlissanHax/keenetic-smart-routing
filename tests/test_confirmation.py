@@ -44,6 +44,8 @@ class ConfirmationTests(unittest.TestCase):
         result = evaluate([self.first, self.later], 300)
         self.assertEqual(result['state'], 'repeated_difference_manual_review')
         self.assertFalse(result['blocking_confirmed'])
+        self.assertFalse(result['target_route_verified'])
+        self.assertFalse(result['service_content_verified'])
         self.assertFalse(result['automatically_approved'])
         self.assertFalse(result['network_changes'])
         self.assertIsNone(result['last_first_interface_root_2xx_at'])

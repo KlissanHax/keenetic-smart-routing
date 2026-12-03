@@ -182,7 +182,9 @@ def read_confirmation(path):
                 or not isinstance(data.get('comparisons'), list)
                 or data['review'].get('network_changes') is not False
                 or data['review'].get('automatically_approved') is not False
-                or data['review'].get('blocking_confirmed') is not False):
+                or data['review'].get('blocking_confirmed') is not False
+                or data['review'].get('target_route_verified', False) is not False
+                or data['review'].get('service_content_verified', False) is not False):
             raise ValueError('incomplete confirmation run')
         review = data['review']
         data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),
@@ -191,7 +193,10 @@ def read_confirmation(path):
               'waiting_for_spacing', 'inconclusive', 'inconclusive_future_timestamp', 'stale_history')
     if (not isinstance(data, dict) or data.get('state') not in states
             or data.get('network_changes') is not False or data.get('automatically_approved') is not False
-            or data.get('blocking_confirmed') is not False or domain_name(data.get('domain')) != data['domain']):
+            or data.get('blocking_confirmed') is not False
+            or data.get('target_route_verified', False) is not False
+            or data.get('service_content_verified', False) is not False
+            or domain_name(data.get('domain')) != data['domain']):
         raise ValueError('invalid confirmation review')
     failure_kind = data.get('failure_kind')
     if failure_kind is not None and failure_kind not in ('http_denied', 'transport_error'):
