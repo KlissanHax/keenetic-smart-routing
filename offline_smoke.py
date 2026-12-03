@@ -47,6 +47,13 @@ def run():
     confirmation = evaluate_history(history, 300, '2026-01-01T00:06:00+00:00', 3600)
     results['historical_recovery_not_approved'] = (confirmation['state'] == 'first_interface_root_responded_latest'
                                                      and confirmation['automatically_approved'] is False)
+    failure_history = [historical('2026-01-01T00:00:00+00:00', 403),
+                       historical('2026-01-01T00:05:00+00:00', 403)]
+    for item in failure_history:
+        item['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+    failure = evaluate_history(failure_history, 300, '2026-01-01T00:06:00+00:00', 3600)
+    results['transport_failure_not_confirmed'] = (failure['state'] == 'repeated_difference_manual_review'
+                                                    and failure['blocking_confirmed'] is False)
     original_resolve, original_probe = diagnosis.resolve, diagnosis.probe_domain
     def reject_network(*_args, **_kwargs):
         raise RuntimeError('unexpected network access in offline smoke check')
