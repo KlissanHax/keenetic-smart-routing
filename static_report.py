@@ -173,6 +173,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 text(label) + '. Первый интерфейс: ' + text(confirmation['first_interface']) +
                                 '; второй: ' + text(confirmation['second_interface']) + '. Записей: ' +
                                 str(confirmation['comparison_count']) + '; последняя: ' + text(confirmation['latest_started_at']) +
+                                ('. Последний ответ 2xx на первом интерфейсе: ' + text(confirmation['last_first_interface_root_2xx_at'])
+                                 if confirmation.get('last_first_interface_root_2xx_at') else '. Ответ 2xx на первом интерфейсе в истории не указан') +
                                 '.</p><p>Данные из сохранённого файла, путь целевого соединения и причина ошибки не подтверждены. '
                                 'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p></section>')
     if connection_hint is False:

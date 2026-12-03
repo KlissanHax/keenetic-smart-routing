@@ -202,6 +202,14 @@ def read_confirmation(path):
     try:
         if timestamps[0] > timestamps[1]:
             raise ValueError('timestamps out of order')
+        last_success = data.get('last_first_interface_root_2xx_at')
+        if last_success is not None:
+            if not isinstance(last_success, str) or not 1 <= len(last_success) <= 40:
+                raise ValueError('invalid last response timestamp')
+            parsed_success = datetime.fromisoformat(last_success)
+            if (parsed_success.tzinfo is None or parsed_success.utcoffset() is None
+                    or not timestamps[0] <= parsed_success <= timestamps[1]):
+                raise ValueError('invalid last response timestamp')
         if (data['state'] == 'repeated_difference_manual_review' and
                 (data['comparison_count'] < 2 or
                  (timestamps[1] - timestamps[0]).total_seconds() < data['minimum_gap_seconds'])):

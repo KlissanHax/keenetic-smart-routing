@@ -46,11 +46,14 @@ class ConfirmationTests(unittest.TestCase):
         self.assertFalse(result['blocking_confirmed'])
         self.assertFalse(result['automatically_approved'])
         self.assertFalse(result['network_changes'])
+        self.assertIsNone(result['last_first_interface_root_2xx_at'])
 
     def test_recent_recovery_overrides_historical_failures(self):
         self.later['observations'][0]['attempts'] = [{'http_status': 200}]
         self.later['observations'][1]['attempts'] = [{'error': 'TimeoutError'}]
-        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'first_interface_root_responded_latest')
+        result = evaluate([self.first, self.later], 300)
+        self.assertEqual(result['state'], 'first_interface_root_responded_latest')
+        self.assertEqual(result['last_first_interface_root_2xx_at'], self.later['started_at'])
 
     def test_old_or_future_history_is_not_an_active_candidate(self):
         self.assertEqual(evaluate([self.first, self.later], 300, age=30)['state'], 'stale_history')

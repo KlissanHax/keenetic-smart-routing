@@ -97,9 +97,11 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         state = 'repeated_difference_manual_review'
     else:
         state = 'inconclusive'
+    last_response = next((record[0].isoformat() for record in reversed(records)
+                          if record[2] and all(200 <= status < 300 for status in record[2])), None)
     return {'state': state, 'domain': signature[0], 'first_interface': signature[2], 'second_interface': signature[3],
             'comparison_count': len(records), 'earliest_started_at': records[0][0].isoformat(),
-            'latest_started_at': latest[0].isoformat(),
+            'latest_started_at': latest[0].isoformat(), 'last_first_interface_root_2xx_at': last_response,
             'minimum_gap_seconds': minimum_gap_seconds, 'max_age_seconds': max_age_seconds,
             'network_changes': False,
             'automatically_approved': False, 'blocking_confirmed': False,
