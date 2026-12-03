@@ -121,6 +121,20 @@ class ConfirmationRunnerTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(output['review']['state'], 'first_interface_root_responded_latest')
 
+    def test_reset_followed_by_response_never_becomes_candidate(self):
+        clock, calls = FakeClock(), []
+        def probe(*_args):
+            calls.append(1)
+            data = result(clock, 200)
+            if len(calls) == 1:
+                data['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+            return data
+        output = self.call(probe, clock, rounds=3)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(output['review']['state'], 'first_interface_root_responded_latest')
+        self.assertFalse(output['review']['blocking_confirmed'])
+        self.assertFalse(output['review']['automatically_approved'])
+
     def test_target_change_or_error_never_returns_old_candidate(self):
         for mode in ('target', 'error'):
             clock, calls = FakeClock(), []
