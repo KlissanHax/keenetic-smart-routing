@@ -29,20 +29,27 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
     error = None
     previous_start = None
     for _ in range(rounds):
+        last_tick = previous_start
         if previous_start is not None:
             while True:
                 now_tick = clock()
-                if now_tick < previous_start:
+                if now_tick < last_tick:
                     error = 'monotonic_clock_changed'
                     review = None
                     break
+                last_tick = now_tick
                 remaining = previous_start + gap_seconds - now_tick
                 if remaining <= 0:
                     break
                 sleep(min(remaining, 30))
             if error:
                 break
-        previous_start = clock()
+        next_start = clock()
+        if last_tick is not None and next_start < last_tick:
+            error = 'monotonic_clock_changed'
+            review = None
+            break
+        previous_start = next_start
         try:
             item = probe(domain, first, second)
             if (not isinstance(item, dict) or item.get('domain') != domain

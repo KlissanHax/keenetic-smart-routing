@@ -90,6 +90,13 @@ class ConfirmationRunnerTests(unittest.TestCase):
                          sleep=clock.sleep, utcnow=clock.utcnow)
         self.assertIsNone(output['review'])
         self.assertEqual(output['error_type'], 'monotonic_clock_changed')
+        ticks = iter([0, 30, 20])
+        with patch('confirmation_runner.validate_interfaces'):
+            output = run('example.com', 'wan', 'vpn', 60, 300,
+                         probe=lambda *_: result(clock, 403), clock=lambda: next(ticks),
+                         sleep=lambda _seconds: None, utcnow=clock.utcnow)
+        self.assertIsNone(output['review'])
+        self.assertEqual(output['error_type'], 'monotonic_clock_changed')
         bad = result(clock, 403)
         bad['observations'][0]['interface'] = 'other'
         output = self.call(lambda *_: bad, clock)
