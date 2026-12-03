@@ -102,6 +102,20 @@ class ConfirmationTests(unittest.TestCase):
             with self.subTest(variant=variant):
                 self.assertEqual(evaluate([self.first, later], 1)['state'], 'inconclusive')
 
+    def test_last_success_must_have_a_stable_first_interface(self):
+        self.later['observations'][0]['attempts'] = [{'http_status': 200}]
+        self.later['observations'][0]['egress_stable'] = False
+        self.assertEqual(evaluate([self.first, self.later], 1)['state'], 'inconclusive')
+
+    def test_prior_success_then_later_denial_is_not_consistent_evidence(self):
+        self.first['observations'][0]['attempts'] = [{'http_status': 200}]
+        self.assertEqual(evaluate([self.first, self.later], 1)['state'], 'inconclusive')
+
+    def test_both_interfaces_failing_do_not_start_a_retry_candidate(self):
+        self.first['observations'][0]['attempts'] = [{'http_status': 503}]
+        self.first['observations'][1]['attempts'] = [{'http_status': 503}]
+        self.assertEqual(evaluate([self.first], 1)['state'], 'inconclusive')
+
     def test_target_interface_ru_and_duplicate_time_are_rejected(self):
         for key, value in (('domain', 'site.ru'), ('target_address', '1.1.1.1'),
                            ('started_at', self.first['started_at'])):
