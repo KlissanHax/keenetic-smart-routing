@@ -1,0 +1,97 @@
+from datetime import datetime, timedelta, timezone
+import unittest
+from unittest.mock import patch
+
+from confirmation_runner import run
+
+
+class FakeClock:
+    def __init__(self):
+        self.seconds = 0
+        self.base = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+
+    def monotonic(self):
+        return self.seconds
+
+    def sleep(self, seconds):
+        self.seconds += seconds
+
+    def utcnow(self):
+        return self.base + timedelta(seconds=self.seconds)
+
+
+def result(clock, direct, vpn=200, target='8.8.8.8'):
+    return {'domain': 'example.com', 'started_at': clock.utcnow().isoformat(), 'target_address': target,
+            'automatic_route_change': False, 'egress_distinct': True,
+            'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': direct}]},
+                             {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': vpn}]}]}
+
+
+class ConfirmationRunnerTests(unittest.TestCase):
+    def call(self, probe, clock, **kwargs):
+        with patch('confirmation_runner.validate_interfaces'):
+            return run('example.com', 'wan', 'vpn', 60, 300, probe=probe,
+                       clock=clock.monotonic, sleep=clock.sleep, utcnow=clock.utcnow, **kwargs)
+
+    def test_repeated_differences_are_spaced_and_not_approved(self):
+        clock = FakeClock()
+        output = self.call(lambda *_: result(clock, 403), clock)
+        self.assertEqual(clock.seconds, 60)
+        self.assertEqual(len(output['comparisons']), 2)
+        self.assertEqual(output['review']['state'], 'repeated_difference_manual_review')
+        self.assertFalse(output['automatically_approved'])
+        self.assertFalse(output['network_changes'])
+
+    def test_recovery_stops_without_a_third_probe(self):
+        clock, calls = FakeClock(), []
+        def probe(*_args):
+            calls.append(1)
+            return result(clock, 403 if len(calls) == 1 else 200)
+        output = self.call(probe, clock, rounds=3)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(output['review']['state'], 'first_interface_root_responded_latest')
+
+    def test_target_change_or_error_never_returns_old_candidate(self):
+        for mode in ('target', 'error'):
+            clock, calls = FakeClock(), []
+            def probe(*_args):
+                calls.append(1)
+                if len(calls) == 2 and mode == 'error':
+                    raise OSError('private details')
+                return result(clock, 403, target='1.1.1.1' if len(calls) == 2 else '8.8.8.8')
+            with self.subTest(mode=mode):
+                output = self.call(probe, clock)
+                self.assertIsNone(output['review'])
+                self.assertNotIn('private details', str(output))
+
+    def test_inconclusive_or_successful_first_check_stops_immediately(self):
+        for direct, vpn in ((200, 200), (503, 503)):
+            clock = FakeClock()
+            output = self.call(lambda *_: result(clock, direct, vpn), clock, rounds=3)
+            self.assertEqual(len(output['comparisons']), 1)
+            self.assertEqual(clock.seconds, 0)
+            self.assertEqual(output['review']['state'],
+                             'first_interface_root_responded_latest' if direct == 200 else 'inconclusive')
+
+    def test_ru_or_invalid_timing_fails_before_network(self):
+        calls = []
+        for domain, gap, age, rounds in (('example.ru', 60, 300, 2), ('example.com', 1, 300, 2),
+                                          ('example.com', 60, 60, 3), ('example.com', 60, 300, 4)):
+            with self.subTest(domain=domain, gap=gap), patch('confirmation_runner.validate_interfaces'), self.assertRaises(ValueError):
+                run(domain, 'wan', 'vpn', gap, age, rounds, probe=lambda *_: calls.append(1))
+        self.assertEqual(calls, [])
+
+    def test_clock_or_interface_mismatch_is_inconclusive(self):
+        clock = FakeClock()
+        ticks = iter([10, 9])
+        with patch('confirmation_runner.validate_interfaces'):
+            output = run('example.com', 'wan', 'vpn', 60, 300,
+                         probe=lambda *_: result(clock, 403), clock=lambda: next(ticks),
+                         sleep=clock.sleep, utcnow=clock.utcnow)
+        self.assertIsNone(output['review'])
+        self.assertEqual(output['error_type'], 'monotonic_clock_changed')
+        bad = result(clock, 403)
+        bad['observations'][0]['interface'] = 'other'
+        output = self.call(lambda *_: bad, clock)
+        self.assertIsNone(output['review'])
+        self.assertEqual(output['error_type'], 'ValueError')

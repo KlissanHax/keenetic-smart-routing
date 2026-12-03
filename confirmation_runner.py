@@ -1,0 +1,86 @@
+"""Explicit repeated comparisons with bounded count and gap; never changes routes."""
+import argparse
+from datetime import datetime, timezone
+import json
+import time
+
+from compare_selected import validate_interfaces
+from confirmation import _time, evaluate
+from export_selection import domain_name
+from interface_compare import measure
+
+
+def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
+        probe=measure, clock=time.monotonic, sleep=time.sleep,
+        utcnow=lambda: datetime.now(timezone.utc)):
+    domain = domain_name(domain)
+    if (not isinstance(gap_seconds, int) or isinstance(gap_seconds, bool)
+            or not 60 <= gap_seconds <= 3600):
+        raise ValueError('gap must be from 60 to 3600 seconds')
+    if not isinstance(rounds, int) or isinstance(rounds, bool) or rounds not in (2, 3):
+        raise ValueError('rounds must be 2 or 3')
+    if (not isinstance(max_age_seconds, int) or isinstance(max_age_seconds, bool)
+            or not gap_seconds * (rounds - 1) <= max_age_seconds <= 604800):
+        raise ValueError('maximum age must cover the selected checks')
+    validate_interfaces(first, second)
+    history = []
+    review = None
+    error = None
+    previous_start = None
+    for _ in range(rounds):
+        if previous_start is not None:
+            while True:
+                now_tick = clock()
+                if now_tick < previous_start:
+                    error = 'monotonic_clock_changed'
+                    review = None
+                    break
+                remaining = previous_start + gap_seconds - now_tick
+                if remaining <= 0:
+                    break
+                sleep(min(remaining, 30))
+            if error:
+                break
+        previous_start = clock()
+        try:
+            item = probe(domain, first, second)
+            if (not isinstance(item, dict) or item.get('domain') != domain
+                    or not isinstance(item.get('observations'), list) or len(item['observations']) != 2
+                    or any(not isinstance(value, dict) for value in item['observations'])
+                    or [value.get('interface') for value in item['observations']] != [first, second]):
+                raise ValueError('comparison target or interfaces changed')
+            if history and _time(item.get('started_at')) <= _time(history[-1].get('started_at')):
+                raise ValueError('comparison clock did not advance')
+            history.append(item)
+            review = evaluate(history, gap_seconds, utcnow().isoformat(), max_age_seconds)
+        except (OSError, ValueError, TypeError, OverflowError) as exc:
+            error = type(exc).__name__
+            review = None
+            break
+        if review['state'] != 'waiting_for_spacing':
+            break
+    return {'review': review, 'comparisons': history, 'error_type': error,
+            'network_changes': False, 'automatically_approved': False,
+            'note': ('Explicit active HTTPS checks were requested; network requests may have occurred. Results are not proof of blocking or '
+                     'target routing; no automatic route change or background scheduling was performed. '
+                     'The run has bounded attempt count, not a guaranteed wall-clock deadline.')}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('domain')
+    parser.add_argument('first_interface')
+    parser.add_argument('second_interface')
+    parser.add_argument('--gap-seconds', type=int, required=True)
+    parser.add_argument('--max-age-seconds', type=int, required=True)
+    parser.add_argument('--rounds', type=int, choices=(2, 3), default=2)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(run(args.domain, args.first_interface, args.second_interface,
+                             args.gap_seconds, args.max_age_seconds, args.rounds), ensure_ascii=False, indent=2))
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
+        parser.exit(1, 'Confirmation run failed: ' + type(exc).__name__ + '\n')
+
+
+if __name__ == '__main__':
+    main()

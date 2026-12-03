@@ -93,12 +93,12 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         state = 'stale_history'
     elif any(r[1].get('egress_distinct') is not True or r[2] is None or r[3] is None for r in records):
         state = 'inconclusive'
+    elif not all(all(status in (403, 451) for status in r[2]) and all(200 <= status < 300 for status in r[3]) for r in records):
+        state = 'inconclusive'
     elif len(records) < 2 or (latest[0] - records[0][0]).total_seconds() < minimum_gap_seconds:
         state = 'waiting_for_spacing'
-    elif all(all(status in (403, 451) for status in r[2]) and all(200 <= status < 300 for status in r[3]) for r in records):
-        state = 'repeated_difference_manual_review'
     else:
-        state = 'inconclusive'
+        state = 'repeated_difference_manual_review'
     next_check = None
     if state == 'waiting_for_spacing':
         try:
