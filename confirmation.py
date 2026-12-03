@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
 from pathlib import Path
+import re
 
 from export_selection import domain_name
 from inventory_diff import read_bounded_file
@@ -88,7 +89,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         if not isinstance(observations, list) or len(observations) != 2 or any(not isinstance(x, dict) for x in observations):
             raise ValueError('expected two observations')
         interfaces = [x.get('interface') for x in observations]
-        if (any(not isinstance(x, str) or not 1 <= len(x) <= 15 for x in interfaces)
+        if (any(not isinstance(x, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', x) for x in interfaces)
                 or interfaces[0] == interfaces[1]):
             raise ValueError('invalid interfaces')
         current = (domain, str(address), *interfaces)

@@ -128,3 +128,6 @@ class ConfirmationTests(unittest.TestCase):
         changed['observations'][1]['interface'] = 'other'
         with self.assertRaises(ValueError):
             evaluate([self.first, changed], 1)
+        changed['observations'][1]['interface'] = '<script>'
+        with self.assertRaises(ValueError):
+            evaluate([self.first, changed], 1)
