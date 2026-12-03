@@ -167,8 +167,9 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                   'inconclusive': 'Недостаточно сопоставимых данных',
                   'inconclusive_future_timestamp': 'Время проверки позже часов устройства',
                   'stale_history': 'На момент оценки данные уже устарели'}
-        label = ('Сохранённая оценка устарела или часы расходятся' if confirmation.get('display_stale')
-                 else labels[confirmation['state']])
+        label = ('Сохранённая оценка устарела или часы расходятся' if confirmation.get('display_stale') else
+                 'Подробные результаты отсутствуют — вывод не проверен' if confirmation.get('evidence_unavailable') else
+                 labels[confirmation['state']])
         failure = {'http_denied': 'HTTP-отказ', 'transport_error': 'ошибка соединения'}.get(confirmation.get('failure_kind'))
         confirmation_section = ('<section><h2>История проверок</h2><p>' + text(confirmation['domain']) + ': ' +
                                 text(label) + ('. Тип наблюдения: ' + text(failure) if failure else '') +

@@ -293,6 +293,8 @@ def read_confirmation(path):
         if data.get('last_first_interface_root_2xx_at') != success:
             raise ValueError('last successful response contradicts evidence')
     data['evidence_unavailable'] = evidence is None
+    if data['evidence_unavailable']:
+        data['display_next_check'] = None
     return data
 
 
@@ -786,8 +788,10 @@ class Handler(BaseHTTPRequestHandler):
                         confirmation_warning = ('Сохранённая оценка для выбранного домена устарела или часы расходятся. '
                                                 'Нужна новая проверка; доступ сейчас неизвестен.')
                     elif confirmation['state'] == 'first_interface_root_responded_latest':
-                        confirmation_warning = ('Последняя сохранённая проверка выбранного домена получила HTTP 2xx '
-                                                'на первом интерфейсе. Возможно, сбой прошёл; проверь доступ заново. '
+                        prefix = ('В сохранённой оценке без подробностей указан HTTP 2xx '
+                                  if confirmation['evidence_unavailable'] else
+                                  'Последняя сохранённая проверка выбранного домена получила HTTP 2xx ')
+                        confirmation_warning = (prefix + 'на первом интерфейсе. Возможно, сбой прошёл; проверь доступ заново. '
                                                 'Маршрут и работа всего сервиса не подтверждены.')
             except (OSError, UnicodeError, ValueError, TypeError):
                 confirmation_warning = 'Сохранённая оценка недоступна: актуальное состояние не проверено.'

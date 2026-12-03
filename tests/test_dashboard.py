@@ -34,7 +34,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('оценка устарела', self.request()[2])
         data['earliest_started_at'] = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
         path.write_text(json.dumps(data), encoding='utf-8')
-        self.assertIn('Повторяющееся отличие — только для ручной проверки', self.request()[2])
+        self.assertIn('Подробные результаты отсутствуют — вывод не проверен', self.request()[2])
         def comparison(timestamp):
             return {'domain': 'example.com', 'started_at': timestamp, 'target_address': '8.8.8.8',
                     'automatic_route_change': False, 'egress_distinct': True,
@@ -70,7 +70,7 @@ class DashboardTests(unittest.TestCase):
         data['state'] = 'waiting_for_spacing'
         data['earliest_started_at'] = data['latest_started_at']
         path.write_text(json.dumps(data), encoding='utf-8')
-        self.assertIn('автоматически она не запустится', self.request()[2])
+        self.assertNotIn('Рекомендуемое время следующей проверки', self.request()[2])
 
     def test_selection_warns_about_recent_first_interface_response(self):
         self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
@@ -90,6 +90,7 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request('POST', '/selection', headers=headers,
                                      body='token=' + token + '&manual_domain=example.com')
         self.assertEqual(code, 200)
+        self.assertIn('В сохранённой оценке без подробностей указан HTTP 2xx', page)
         self.assertIn('Возможно, сбой прошёл; проверь доступ заново', page)
         self.assertIn('Маршрут и работа всего сервиса не подтверждены', page)
 
