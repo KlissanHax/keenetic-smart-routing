@@ -239,6 +239,33 @@ def read_confirmation(path):
     data['display_stale'] = (latest_age < 0 or latest_age > data['max_age_seconds'] or
                              (data['state'] != 'first_interface_root_responded_latest' and oldest_age > data['max_age_seconds']))
     data['display_next_check'] = next_check if data['state'] == 'waiting_for_spacing' and not data['display_stale'] else None
+    evidence = data.get('evidence')
+    if evidence is not None:
+        if not isinstance(evidence, list) or len(evidence) != data['comparison_count'] or len(evidence) > 100:
+            raise ValueError('invalid confirmation evidence')
+        observed_times = []
+        for item in evidence:
+            if (not isinstance(item, dict) or set(item) != {'started_at', 'first_outcome', 'second_statuses', 'egress_distinct'}
+                    or item['first_outcome'] not in ('root_2xx', 'http_denied', 'transport_error', 'unknown')
+                    or item['egress_distinct'] is not None and type(item['egress_distinct']) is not bool):
+                raise ValueError('invalid confirmation evidence')
+            statuses = item['second_statuses']
+            if (statuses is not None and (not isinstance(statuses, list) or not 1 <= len(statuses) <= 3
+                    or any(not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599 for status in statuses))):
+                raise ValueError('invalid confirmation status')
+            value = item['started_at']
+            if not isinstance(value, str) or not 1 <= len(value) <= 40:
+                raise ValueError('invalid evidence timestamp')
+            observed = datetime.fromisoformat(value)
+            if observed.tzinfo is None or observed.utcoffset() is None:
+                raise ValueError('evidence timestamp needs timezone')
+            observed_times.append(observed)
+        try:
+            if (observed_times != sorted(set(observed_times)) or observed_times[0] != timestamps[0]
+                    or observed_times[-1] != timestamps[1]):
+                raise ValueError('inconsistent evidence timestamps')
+        except OverflowError as exc:
+            raise ValueError('invalid evidence timestamp range') from exc
     return data
 
 

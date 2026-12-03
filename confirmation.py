@@ -128,10 +128,15 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
             state = 'inconclusive'
     last_response = next((record[0].isoformat() for record in reversed(records)
                           if record[2] == 'root_2xx'), None)
+    evidence = [{'started_at': record[0].isoformat(), 'first_outcome': record[2] or 'unknown',
+                 'second_statuses': record[3],
+                 'egress_distinct': record[1].get('egress_distinct') if type(record[1].get('egress_distinct')) is bool else None}
+                for record in records]
     return {'state': state, 'domain': signature[0], 'first_interface': signature[2], 'second_interface': signature[3],
             'comparison_count': len(records), 'earliest_started_at': records[0][0].isoformat(),
             'latest_started_at': latest[0].isoformat(), 'last_first_interface_root_2xx_at': last_response,
             'failure_kind': direct if state in ('waiting_for_spacing', 'repeated_difference_manual_review') else None,
+            'evidence': evidence,
             'next_check_not_before': next_check,
             'minimum_gap_seconds': minimum_gap_seconds, 'max_age_seconds': max_age_seconds,
             'network_changes': False,

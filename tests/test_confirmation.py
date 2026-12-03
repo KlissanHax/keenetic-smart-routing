@@ -48,6 +48,7 @@ class ConfirmationTests(unittest.TestCase):
         self.assertFalse(result['network_changes'])
         self.assertIsNone(result['last_first_interface_root_2xx_at'])
         self.assertEqual(result['failure_kind'], 'http_denied')
+        self.assertEqual([item['first_outcome'] for item in result['evidence']], ['http_denied', 'http_denied'])
 
     def test_repeated_transport_errors_only_become_manual_review(self):
         for item in (self.first, self.later):

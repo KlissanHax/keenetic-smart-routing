@@ -180,7 +180,22 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 ('. Рекомендуемое время следующей проверки не ранее ' + text(confirmation['display_next_check']) +
                                  '; автоматически она не запустится' if confirmation.get('display_next_check') else '') +
                                 '.</p><p>Данные из сохранённого файла, путь целевого соединения и причина ошибки не подтверждены. '
-                                'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p></section>')
+                                'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p>')
+        evidence = confirmation.get('evidence')
+        if isinstance(evidence, list):
+            outcome_labels = {'root_2xx': 'ответ 2xx', 'http_denied': 'HTTP-отказ',
+                              'transport_error': 'ошибка соединения', 'unknown': 'неопределённо'}
+            rows = []
+            for item in evidence[:20]:
+                statuses = item['second_statuses']
+                second = ', '.join(map(str, statuses)) if statuses else 'нет сопоставимого ответа'
+                egress = {True: 'различались', False: 'не различались', None: 'не определены'}[item['egress_distinct']]
+                rows.append('<li>' + text(item['started_at']) + ': первый — ' +
+                            text(outcome_labels[item['first_outcome']]) + '; второй — ' + text(second) +
+                            '; контрольные выходы — ' + text(egress) + '</li>')
+            confirmation_section += ('<details><summary>Отдельные проверки</summary><ul>' + ''.join(rows) + '</ul>' +
+                                     ('<p>Показаны только первые 20 записей.</p>' if len(evidence) > 20 else '') + '</details>')
+        confirmation_section += '</section>'
     if connection_hint is False:
         connection_section = '<section><h2>Сводка соединений</h2><p>Не удалось прочитать сводку.</p></section>'
     elif connection_hint is not None:
