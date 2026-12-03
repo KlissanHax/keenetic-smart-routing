@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import json
+import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from confirmation_runner import run
+from confirmation_runner import bounded_measure, run
 
 
 class FakeClock:
@@ -28,6 +30,26 @@ def result(clock, direct, vpn=200, target='8.8.8.8'):
 
 
 class ConfirmationRunnerTests(unittest.TestCase):
+    def test_comparison_child_timeout_or_interrupt_is_killed_and_reaped(self):
+        for error in (subprocess.TimeoutExpired('child', 45), KeyboardInterrupt()):
+            child = Mock(returncode=None)
+            child.communicate.side_effect = [error, (b'', b'')]
+            with self.subTest(error=type(error).__name__), patch('confirmation_runner.subprocess.Popen', return_value=child):
+                with self.assertRaises(type(error)):
+                    bounded_measure('example.com', 'wan', 'vpn')
+                child.kill.assert_called_once()
+                self.assertEqual(child.communicate.call_count, 2)
+
+    def test_comparison_child_success_and_failure(self):
+        data = {'domain': 'example.com'}
+        child = Mock(returncode=0)
+        child.communicate.return_value = (json.dumps(data).encode(), b'')
+        with patch('confirmation_runner.subprocess.Popen', return_value=child):
+            self.assertEqual(bounded_measure('example.com', 'wan', 'vpn'), data)
+        child.returncode = 1
+        with patch('confirmation_runner.subprocess.Popen', return_value=child), self.assertRaises(OSError):
+            bounded_measure('example.com', 'wan', 'vpn')
+
     def call(self, probe, clock, **kwargs):
         with patch('confirmation_runner.validate_interfaces'):
             return run('example.com', 'wan', 'vpn', 60, 300, probe=probe,

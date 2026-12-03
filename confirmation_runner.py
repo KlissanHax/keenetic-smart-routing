@@ -2,17 +2,39 @@
 import argparse
 from datetime import datetime, timezone
 import json
+from pathlib import Path
+import subprocess
 import sys
 import time
 
 from compare_selected import validate_interfaces
 from confirmation import _time, evaluate
 from export_selection import domain_name
-from interface_compare import measure
+
+
+def bounded_measure(domain, first, second):
+    """Run one comparison in a child that can be stopped on timeout or interrupt."""
+    script = Path(__file__).with_name('interface_compare.py')
+    proc = subprocess.Popen([sys.executable, '-B', str(script), domain, first, second],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        stdout, _stderr = proc.communicate(timeout=45)
+    except BaseException:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.communicate()
+        raise
+    if proc.returncode != 0:
+        raise OSError('comparison process failed')
+    if len(stdout) > 65536:
+        raise ValueError('comparison output too large')
+    return json.loads(stdout.decode('utf-8'))
 
 
 def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
-        probe=measure, clock=time.monotonic, sleep=time.sleep,
+        probe=bounded_measure, clock=time.monotonic, sleep=time.sleep,
         utcnow=lambda: datetime.now(timezone.utc)):
     domain = domain_name(domain)
     if (not isinstance(gap_seconds, int) or isinstance(gap_seconds, bool)
@@ -61,7 +83,7 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
                 raise ValueError('comparison clock did not advance')
             history.append(item)
             review = evaluate(history, gap_seconds, utcnow().isoformat(), max_age_seconds)
-        except (OSError, ValueError, TypeError, OverflowError) as exc:
+        except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
             error = type(exc).__name__
             review = None
             break
@@ -71,7 +93,8 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
             'network_changes': False, 'automatically_approved': False,
             'note': ('Explicit active HTTPS checks were requested; network requests may have occurred. Results are not proof of blocking or '
                      'target routing; no automatic route change or background scheduling was performed. '
-                     'The run has bounded attempt count, not a guaranteed wall-clock deadline.')}
+                     'The default subprocess is stopped after 45 seconds per comparison; scheduling and '
+                     'operating-system delays can still extend total time.')}
 
 
 def main():
