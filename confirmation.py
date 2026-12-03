@@ -12,6 +12,7 @@ from private_file import write_private_new
 
 MAX_COMPARISONS = 100
 TRANSPORT_ERRORS = frozenset({'TimeoutError', 'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError'})
+VISIBLE_ERRORS = TRANSPORT_ERRORS | frozenset({'SSLError', 'SSLCertVerificationError'})
 
 
 class IncomparableComparisons(ValueError):
@@ -61,6 +62,14 @@ def _first_outcome(observation):
                    or attempt.get('error') not in TRANSPORT_ERRORS for attempt in attempts)):
         return None
     return 'transport_error'
+
+
+def _visible_errors(observation):
+    attempts = observation.get('attempts') if isinstance(observation, dict) else None
+    if not isinstance(attempts, list) or not 1 <= len(attempts) <= 3:
+        return []
+    return sorted({attempt['error'] for attempt in attempts if isinstance(attempt, dict)
+                   and isinstance(attempt.get('error'), str) and attempt['error'] in VISIBLE_ERRORS})
 
 
 def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
@@ -136,8 +145,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
                           if record[2] == 'root_2xx'), None)
     evidence = [{'started_at': record[0].isoformat(), 'first_outcome': record[2] or 'unknown',
                  'second_statuses': record[3],
-                 'first_error_types': (sorted({attempt['error'] for attempt in record[1]['observations'][0]['attempts']})
-                                       if record[2] == 'transport_error' else []),
+                 'first_error_types': _visible_errors(record[1]['observations'][0]),
                  'egress_distinct': record[1].get('egress_distinct') if type(record[1].get('egress_distinct')) is bool else None}
                 for record in records]
     return {'state': state, 'domain': signature[0], 'target_address': signature[1],

@@ -82,7 +82,9 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
         for item in (self.first, self.later):
             item['observations'][0]['attempts'] = [{'error': 'SSLCertVerificationError'}]
-        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
+        result = evaluate([self.first, self.later], 300)
+        self.assertEqual(result['state'], 'inconclusive')
+        self.assertEqual(result['evidence'][0]['first_error_types'], ['SSLCertVerificationError'])
 
     def test_recent_recovery_overrides_historical_failures(self):
         self.later['observations'][0]['attempts'] = [{'http_status': 200}]

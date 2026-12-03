@@ -196,7 +196,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                 second = ', '.join(map(str, statuses)) if statuses else 'нет сопоставимого ответа'
                 egress = {True: 'различались', False: 'не различались', None: 'не определены'}[item['egress_distinct']]
                 errors = {'TimeoutError': 'тайм-аут', 'ConnectionResetError': 'сброс соединения',
-                          'ConnectionAbortedError': 'соединение прервано', 'BrokenPipeError': 'канал закрыт'}
+                          'ConnectionAbortedError': 'соединение прервано', 'BrokenPipeError': 'канал закрыт',
+                          'SSLError': 'ошибка TLS', 'SSLCertVerificationError': 'ошибка проверки сертификата'}
                 first = outcome_labels[item['first_outcome']]
                 if item.get('first_error_types'):
                     first += ' (' + ', '.join(errors[value] for value in item['first_error_types']) + ')'
