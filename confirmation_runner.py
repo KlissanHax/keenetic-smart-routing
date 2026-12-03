@@ -36,7 +36,7 @@ def bounded_measure(domain, first, second, *, timeout_seconds=45):
 
 def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
         probe=bounded_measure, clock=time.monotonic, sleep=time.sleep,
-        utcnow=lambda: datetime.now(timezone.utc)):
+        utcnow=lambda: datetime.now(timezone.utc), progress=None):
     domain = domain_name(domain)
     if (not isinstance(gap_seconds, int) or isinstance(gap_seconds, bool)
             or not 60 <= gap_seconds <= 3600):
@@ -51,9 +51,11 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
     review = None
     error = None
     previous_start = None
-    for _ in range(rounds):
+    for index in range(rounds):
         last_tick = previous_start
         if previous_start is not None:
+            if progress is not None:
+                progress('waiting', index + 1, rounds)
             while True:
                 now_tick = clock()
                 if now_tick < last_tick:
@@ -74,6 +76,8 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
             break
         previous_start = next_start
         try:
+            if progress is not None:
+                progress('checking', index + 1, rounds)
             item = probe(domain, first, second)
             if (not isinstance(item, dict) or item.get('domain') != domain
                     or not isinstance(item.get('observations'), list) or len(item['observations']) != 2
@@ -114,8 +118,14 @@ def main():
     try:
         print('Active HTTPS checks requested. Press Ctrl+C to stop; no routes will be changed.',
               file=sys.stderr, flush=True)
+        def progress(stage, index, total):
+            message = ('Waiting before comparison %d/%d.' if stage == 'waiting' else 'Running comparison %d/%d.')
+            try:
+                print(message % (index, total), file=sys.stderr, flush=True)
+            except OSError:
+                pass
         print(json.dumps(run(args.domain, args.first_interface, args.second_interface,
-                             args.gap_seconds, args.max_age_seconds, args.rounds), ensure_ascii=False, indent=2))
+                             args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress), ensure_ascii=False, indent=2))
         return 0
     except KeyboardInterrupt:
         print('Confirmation stopped; no route settings changed.', file=sys.stderr, flush=True)

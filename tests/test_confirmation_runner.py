@@ -38,7 +38,7 @@ class ConfirmationRunnerTests(unittest.TestCase):
         handlers = []
         def remember(_sig, handler):
             handlers.append(handler)
-        def interrupted(*_args):
+        def interrupted(*_args, **_kwargs):
             handlers[0](signal.SIGTERM, None)
         args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn', '--gap-seconds', '60', '--max-age-seconds', '300']
         with patch.object(sys, 'argv', args), patch('confirmation_runner.signal.getsignal', return_value='previous'), \
@@ -99,6 +99,15 @@ class ConfirmationRunnerTests(unittest.TestCase):
         self.assertEqual(output['review']['state'], 'repeated_difference_manual_review')
         self.assertFalse(output['automatically_approved'])
         self.assertFalse(output['network_changes'])
+
+    def test_progress_reports_wait_without_private_addresses(self):
+        clock, events = FakeClock(), []
+        with patch('confirmation_runner.validate_interfaces'):
+            run('example.com', 'wan', 'vpn', 60, 300, probe=lambda *_: result(clock, 403),
+                clock=clock.monotonic, sleep=clock.sleep, utcnow=clock.utcnow,
+                progress=lambda *event: events.append(event))
+        self.assertEqual(events, [('checking', 1, 2), ('waiting', 2, 2), ('checking', 2, 2)])
+        self.assertNotIn('example.com', str(events))
 
     def test_repeated_connection_timeouts_are_only_a_manual_hint(self):
         clock = FakeClock()
