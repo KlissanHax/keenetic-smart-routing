@@ -8,6 +8,7 @@ import re
 
 from export_selection import domain_name
 from inventory_diff import read_bounded_file
+from private_file import write_private_new
 
 MAX_COMPARISONS = 100
 TRANSPORT_ERRORS = frozenset({'TimeoutError', 'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError'})
@@ -159,6 +160,7 @@ def main():
     parser.add_argument('comparisons', nargs='+', type=Path)
     parser.add_argument('--gap-seconds', type=int, required=True)
     parser.add_argument('--max-age-seconds', type=int, required=True)
+    parser.add_argument('--out', type=Path, help='optional new local report file; never overwritten')
     args = parser.parse_args()
     try:
         if len(args.comparisons) > 20:
@@ -168,7 +170,12 @@ def main():
             raise ValueError('comparison files exceed size limit')
         data = [json.loads(payload.decode('utf-8-sig')) for payload in payloads]
         result = evaluate(data, args.gap_seconds, datetime.now(timezone.utc).isoformat(), args.max_age_seconds)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
+        if args.out is None:
+            print(output, end='')
+        else:
+            write_private_new(args.out, output)
+            print('Local review saved; no network or routing settings changed.')
     except (OSError, UnicodeError, ValueError, TypeError, OverflowError) as exc:
         parser.exit(1, 'Confirmation review failed: ' + type(exc).__name__ + '\n')
 

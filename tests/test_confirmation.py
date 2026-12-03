@@ -36,6 +36,20 @@ class ConfirmationTests(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout)['state'], 'repeated_difference_manual_review')
             self.assertEqual({p.name for p in root.iterdir()}, {'first.json', 'second.json'})
 
+    def test_cli_report_is_new_file_and_never_overwrites(self):
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'first.json').write_text(json.dumps(sample((now - timedelta(minutes=6)).isoformat())), encoding='utf-8')
+            (root / 'second.json').write_text(json.dumps(sample((now - timedelta(minutes=1)).isoformat())), encoding='utf-8')
+            command = [sys.executable, 'confirmation.py', str(root / 'first.json'), str(root / 'second.json'),
+                       '--gap-seconds', '300', '--max-age-seconds', '3600', '--out', str(root / 'review.json')]
+            subprocess.run(command, capture_output=True, check=True)
+            report = (root / 'review.json').read_bytes()
+            self.assertEqual(json.loads(report)['state'], 'repeated_difference_manual_review')
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual((root / 'review.json').read_bytes(), report)
+
     def setUp(self):
         self.first = sample('2026-12-03T10:00:00+00:00')
         self.later = sample('2026-12-03T10:05:00+00:00')
