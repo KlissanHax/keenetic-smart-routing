@@ -110,6 +110,23 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
 
+    def test_incomplete_confirmation_explains_safe_reason_without_approval(self):
+        path = Path(self.temp.name) / 'confirmation.json'
+        self.server.confirmation_path = path
+        data = {'review': None, 'comparisons': [], 'error_type': 'IncomparableComparisons',
+                'network_changes': False, 'automatically_approved': False}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('адрес назначения или интерфейсы изменились', page)
+        self.assertIn('Оснований для вывода нет', page)
+        self.assertNotIn('Повторяющееся отличие — только для ручной проверки', page)
+        data['error_type'] = '<script>'
+        path.write_text(json.dumps(data), encoding='utf-8')
+        page = self.request()[2]
+        self.assertIn('неизвестная ошибка', page)
+        self.assertNotIn('<script>', page)
+
     def test_bounded_server_stops_at_deadline(self):
         class Fake:
             calls = 0

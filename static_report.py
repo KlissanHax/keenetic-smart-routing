@@ -79,7 +79,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -158,7 +158,16 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     events_section = ""
     connection_section = ''
     confirmation_section = ''
-    if confirmation is False:
+    if confirmation_error is not None:
+        reasons = {'IncomparableComparisons': 'адрес назначения или интерфейсы изменились',
+                   'TimeoutExpired': 'сравнение превысило ограничение времени',
+                   'monotonic_clock_changed': 'часы ожидания изменились',
+                   'OSError': 'ошибка запуска или выполнения проверки',
+                   'ValueError': 'результат проверки оказался некорректным', 'other': 'неизвестная ошибка'}
+        confirmation_section = ('<section><h2>История проверок</h2><p>Серия прервана: ' +
+                                text(reasons.get(confirmation_error, 'неизвестная ошибка')) +
+                                '. Оснований для вывода нет; маршруты не менялись.</p></section>')
+    elif confirmation is False:
         confirmation_section = '<section><h2>История проверок</h2><p>Не удалось прочитать оценку.</p></section>'
     elif confirmation is not None:
         labels = {'first_interface_root_responded_latest': 'Последний запрос через первый интерфейс получил ответ 2xx',

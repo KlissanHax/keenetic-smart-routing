@@ -178,8 +178,15 @@ def read_confirmation(path):
     data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
     if isinstance(data, dict) and 'review' in data:
         if (data.get('network_changes') is not False or data.get('automatically_approved') is not False
-                or data.get('error_type') is not None or not isinstance(data['review'], dict)
-                or not isinstance(data.get('comparisons'), list)
+                or not isinstance(data.get('comparisons'), list) or len(data['comparisons']) > 3):
+            raise ValueError('invalid confirmation run')
+        error = data.get('error_type')
+        if error is not None:
+            if not isinstance(error, str) or not 1 <= len(error) <= 80 or data['review'] is not None:
+                raise ValueError('invalid incomplete confirmation run')
+            known = ('IncomparableComparisons', 'TimeoutExpired', 'monotonic_clock_changed', 'OSError', 'ValueError')
+            return {'run_incomplete': True, 'reason': error if error in known else 'other'}
+        if (not isinstance(data['review'], dict)
                 or data['review'].get('network_changes') is not False
                 or data['review'].get('automatically_approved') is not False
                 or data['review'].get('blocking_confirmed') is not False
@@ -629,6 +636,7 @@ class Handler(BaseHTTPRequestHandler):
             dns_answers = None
             connection_hint = None
             confirmation = None
+            confirmation_error = None
             if self.server.inventory_path is not None:
                 try:
                     inventory_summary = read_inventory_summary(self.server.inventory_path)
@@ -662,13 +670,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.confirmation_path is not None:
                 try:
                     confirmation = read_confirmation(self.server.confirmation_path)
+                    if confirmation.get('run_incomplete'):
+                        confirmation_error = confirmation['reason']
+                        confirmation = None
                 except (OSError, ValueError, UnicodeError, TypeError):
                     confirmation = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
                           inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison,
                           dns_answers=dns_answers, control_enabled=self.server.control_dir is not None,
-                          connection_hint=connection_hint, confirmation=confirmation)
+                          connection_hint=connection_hint, confirmation=confirmation,
+                          confirmation_error=confirmation_error)
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -790,7 +802,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.confirmation_path is not None:
             try:
                 confirmation = read_confirmation(self.server.confirmation_path)
-                if confirmation['domain'] in selected:
+                if confirmation.get('run_incomplete'):
+                    confirmation_warning = 'Серия проверок прервана; оснований для вывода нет.'
+                elif confirmation['domain'] in selected:
                     if confirmation['display_stale']:
                         confirmation_warning = ('Сохранённая оценка для выбранного домена устарела или часы расходятся. '
                                                 'Нужна новая проверка; доступ сейчас неизвестен.')
