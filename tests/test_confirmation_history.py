@@ -50,9 +50,11 @@ class ConfirmationHistoryTests(unittest.TestCase):
         mismatch['comparisons'][0]['target_address'] = '1.1.1.1'
         incomplete = copy.deepcopy(mismatch)
         incomplete['error_type'] = 'TimeoutExpired'
+        fabricated_network = copy.deepcopy(original)
+        fabricated_network['review']['same_network_verified'] = True
         missing_state = copy.deepcopy(original)
         del missing_state['error_type']
-        for entries in ([original, duplicate], [original, mismatch], [original, incomplete], [missing_state]):
+        for entries in ([original, duplicate], [original, mismatch], [original, incomplete], [missing_state], [fabricated_network]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 combine(entries, 300, 3600, '2026-01-01T10:06:00+00:00')
 

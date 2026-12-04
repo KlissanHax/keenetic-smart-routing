@@ -30,7 +30,9 @@ def combine(series, minimum_gap_seconds, max_age_seconds, now):
                 or review.get('automatically_approved') is not False
                 or review.get('blocking_confirmed') is not False
                 or review.get('target_route_verified', False) is not False
-                or review.get('service_content_verified', False) is not False):
+                or review.get('service_content_verified', False) is not False
+                or review.get('same_network_verified', False) is not False
+                or review.get('first_is_direct_verified', False) is not False):
             raise ValueError('invalid series safety metadata')
         comparisons.extend(entry['comparisons'])
     if len(comparisons) > MAX_COMPARISONS:

@@ -69,6 +69,8 @@ class ConfirmationTests(unittest.TestCase):
         self.assertFalse(result['blocking_confirmed'])
         self.assertFalse(result['target_route_verified'])
         self.assertFalse(result['service_content_verified'])
+        self.assertFalse(result['same_network_verified'])
+        self.assertFalse(result['first_is_direct_verified'])
         self.assertEqual(result['target_address'], '8.8.8.8')
         self.assertFalse(result['automatically_approved'])
         self.assertFalse(result['network_changes'])

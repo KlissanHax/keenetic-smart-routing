@@ -194,7 +194,9 @@ def read_confirmation(path):
                 or data['review'].get('automatically_approved') is not False
                 or data['review'].get('blocking_confirmed') is not False
                 or data['review'].get('target_route_verified', False) is not False
-                or data['review'].get('service_content_verified', False) is not False):
+                or data['review'].get('service_content_verified', False) is not False
+                or data['review'].get('same_network_verified', False) is not False
+                or data['review'].get('first_is_direct_verified', False) is not False):
             raise ValueError('incomplete confirmation run')
         review = data['review']
         data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),
@@ -206,6 +208,8 @@ def read_confirmation(path):
             or data.get('blocking_confirmed') is not False
             or data.get('target_route_verified', False) is not False
             or data.get('service_content_verified', False) is not False
+            or data.get('same_network_verified', False) is not False
+            or data.get('first_is_direct_verified', False) is not False
             or domain_name(data.get('domain')) != data['domain']):
         raise ValueError('invalid confirmation review')
     failure_kind = data.get('failure_kind')

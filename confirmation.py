@@ -180,6 +180,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
             'network_changes': False,
             'automatically_approved': False, 'blocking_confirmed': False,
             'target_route_verified': False, 'service_content_verified': False,
+            'same_network_verified': False, 'first_is_direct_verified': False,
             'note': ('Historical HTTPS root responses, using caller-provided clock and age limits only. Interface names and egress checks do not prove the target path; '
                      'a response does not prove the whole service works. No cause or route change is established.')}
 

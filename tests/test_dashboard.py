@@ -126,6 +126,10 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(envelope), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
         envelope['review']['target_route_verified'] = False
+        envelope['review']['same_network_verified'] = True
+        path.write_text(json.dumps(envelope), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
+        envelope['review']['same_network_verified'] = False
         data['automatically_approved'] = True
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
