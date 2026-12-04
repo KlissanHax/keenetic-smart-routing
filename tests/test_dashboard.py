@@ -685,12 +685,12 @@ class DashboardTests(unittest.TestCase):
     def test_manual_selection_can_verify_saved_before_and_after(self):
         self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
         before_path, after_path = Path(self.temp.name) / 'before.json', Path(self.temp.name) / 'after.json'
-        before = {'created_at': 'before', 'network_changes': False,
+        before = {'created_at': '2026-01-01T10:00:00+00:00', 'network_changes': False,
                   'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
             {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [],
              'routes': [{'interface': 'Wireguard0'}]}]}
         after = json.loads(json.dumps(before))
-        after['created_at'] = 'after'
+        after['created_at'] = '2026-01-01T10:01:00+00:00'
         after['groups'][0]['entries'].append('new.example')
         before_path.write_text(json.dumps(before), encoding='utf-8')
         after_path.write_text(json.dumps(after), encoding='utf-8')

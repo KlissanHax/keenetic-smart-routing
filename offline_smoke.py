@@ -125,7 +125,7 @@ def run():
     batch = chunks(batch_queue, batch_names)
     results['bounded_manual_chunks'] = ([len(part) for part in batch['parts']] == [300, 1]
                                          and batch['network_changes'] is False)
-    snapshot = {'created_at': 'test', 'network_changes': False,
+    snapshot = {'created_at': '2026-01-01T10:00:00+00:00', 'network_changes': False,
                 'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [], 'routes': []}]}
     planned = plan(queue, snapshot, 'vpn', ['new.example'], 1)
@@ -138,7 +138,7 @@ def run():
     results['inventory_audit_read_only'] = (len(audit_result['findings']['ru_entries']) == 1
                                             and len(audit_result['findings']['parent_child']) == 1
                                             and audit_result['network_changes'] is False)
-    after_snapshot = {'created_at': 'test', 'network_changes': False,
+    after_snapshot = {'created_at': '2026-01-01T10:01:00+00:00', 'network_changes': False,
                       'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example', 'new.example'], 'excluded_entries': [], 'routes': []}]}
     verification = verify(snapshot, after_snapshot, 'vpn', ['new.example'])

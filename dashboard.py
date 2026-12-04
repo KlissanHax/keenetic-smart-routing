@@ -926,6 +926,8 @@ class Handler(BaseHTTPRequestHandler):
                                 else 'есть отличия от ожидаемых изменений')
                 if not verification['snapshot_sources_match']:
                     result_label += '; источники снимков неизвестны или различаются'
+                if not verification['snapshot_timestamps_ordered']:
+                    result_label += '; порядок времени снимков не подтверждён'
                 result_label += ('; ожидаемых новых записей: ' + str(len(verification['expected_additions'])) +
                                  '; уже были в исходном снимке: ' + str(len(verification['already_present_exact'])))
                 if not verification['expected_additions']:
@@ -937,7 +939,7 @@ class Handler(BaseHTTPRequestHandler):
                                      (', '.join(verification['expected_additions']) or 'нет новых записей'))
                 else:
                     rollback_text = ('Кандидаты на удаление не предложены: изменения отличаются от ожидаемых '
-                                     'или источники снимков неизвестны либо различаются.')
+                                     'либо источники или порядок времени снимков не подтверждены.')
                 ru_label = ('; .ru в целевой группе: ' + ', '.join(verification['ru_entries_in_target'])
                             if verification['ru_entries_in_target'] else '; .ru в целевой группе не найдены')
                 verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +
