@@ -46,6 +46,33 @@ class ObserverTests(unittest.TestCase):
             self.assertEqual(observer.records, 0)
             output.assert_called_once()
 
+    def test_log_write_error_ends_main_loop_without_capture(self):
+        event = threading.Event()
+        with ExitStack() as stack:
+            for name in ('setgroups', 'setgid', 'setuid'):
+                stack.enter_context(patch('observer.os.' + name, create=True))
+            stack.enter_context(patch('observer.os.getuid', return_value=1234, create=True))
+            stack.enter_context(patch('observer.os.getresuid', create=True))
+            stack.enter_context(patch('observer.os.getresgid', create=True))
+            stack.enter_context(patch('observer.socket.AF_PACKET', 17, create=True))
+            sock = stack.enter_context(patch('observer.socket.socket')).return_value
+            stack.enter_context(patch('observer.verify_drop_ids'))
+            stack.enter_context(patch('observer.read_identity', return_value=None))
+            stack.enter_context(patch('observer.signal.signal'))
+            stack.enter_context(patch('observer.stop', event))
+            stack.enter_context(patch('observer.records', 0))
+            stack.enter_context(patch('observer.log_bytes', 0))
+            stack.enter_context(patch('observer.log_write_failed', False))
+            stack.enter_context(patch('observer.log_byte_limit_reached', False))
+            select = stack.enter_context(patch('observer.select.select'))
+            output = stack.enter_context(patch('builtins.print', side_effect=[None, OSError('disk full'), None]))
+            stack.enter_context(patch('builtins.open', return_value=StringIO('CapEff:\t0000000000000000\n')))
+            main(['--uid', '1234', '--gid', '1234'])
+        self.assertTrue(event.is_set())
+        self.assertIn('"reason":"log_write_error"', output.call_args_list[-1].args[0])
+        select.assert_not_called()
+        sock.close.assert_called_once()
+
     def test_controlled_observer_does_not_start_without_process_identity(self):
         output = StringIO()
         with ExitStack() as stack:
