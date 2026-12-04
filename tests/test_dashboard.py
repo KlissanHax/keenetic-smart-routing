@@ -16,6 +16,50 @@ from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
+    def test_list_maintenance_is_only_an_unchecked_saved_snapshot(self):
+        path = Path(self.temp.name) / 'inventory.json'
+        snapshot = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                    'groups': [{'name': 'vpn<script>', 'entries': ['example.com', 'service.ru', 'cdn.amazonaws.com'],
+                                'excluded_entries': ['excluded.example.com'], 'routes': [{'interface': 'wg0'}]}]}
+        path.write_text(json.dumps(snapshot), encoding='utf-8')
+        before = path.read_bytes()
+        self.server.inventory_full_path = path
+        code, _, page = self.request(path='/maintenance')
+        self.assertEqual(code, 200)
+        self.assertIn('сетевые проверки доменов не выполнялись', page)
+        self.assertIn('service.ru', page)
+        self.assertIn('.ru — проверить как исключение', page)
+        self.assertIn('общая платформа', page)
+        self.assertIn('vpn&lt;script&gt;', page)
+        self.assertNotIn('excluded.example.com', page)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIn('/maintenance', self.request()[2])
+
+    def test_list_maintenance_shows_saved_recovery_only_as_manual_hint(self):
+        root = Path(self.temp.name)
+        path, history = root / 'inventory.json', root / 'recovery.json'
+        path.write_text(json.dumps({'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                                    'groups': [{'name': 'vpn', 'entries': ['example.com'],
+                                                'excluded_entries': [], 'routes': []}]}), encoding='utf-8')
+        now = datetime.now(timezone.utc)
+        comparisons = []
+        for minutes in (11, 6, 1):
+            comparisons.append({'domain': 'example.com', 'started_at': (now - timedelta(minutes=minutes)).isoformat(),
+                                'target_address': '8.8.8.8', 'automatic_route_change': False, 'egress_distinct': True,
+                                'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': 200}]},
+                                                 {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]})
+        data = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+                'review': {'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False},
+                'comparisons': comparisons, 'context_label': 'home'}
+        history.write_text(json.dumps(data), encoding='utf-8')
+        self.server.inventory_full_path, self.server.confirmation_path = path, history
+        before = (path.read_bytes(), history.read_bytes())
+        code, _, page = self.request(path='/maintenance')
+        self.assertEqual(code, 200)
+        self.assertIn('разнесённые ответы 2xx', page)
+        self.assertIn('удаление не подтверждено', page)
+        self.assertEqual((path.read_bytes(), history.read_bytes()), before)
+
     def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
         root = Path(self.temp.name)
         declaration, first, second = root / 'declaration.json', root / 'first.json', root / 'second.json'

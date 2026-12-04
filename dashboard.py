@@ -25,7 +25,8 @@ from export_selection import make_selection
 from import_plan import capacity
 from managed_group_guard import inspect as inspect_managed_group
 from mutation_audit import audit as audit_mutation
-from domain_policy import gaming_platform_scope, shared_platform_scope
+from recovery_review import assess as assess_recovery
+from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name
 from passive_review import passive_choices
 from verify_import import verify as verify_import
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
@@ -569,6 +570,60 @@ class Handler(BaseHTTPRequestHandler):
                           '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>',
                           referrer_policy='same-origin')
 
+    def maintenance_page(self):
+        """List saved entries for later review; never probe or change routes."""
+        if self.server.inventory_full_path is None:
+            return self.reply(503, CONTROL_STYLE + '<h1>Снимок списков не подключён</h1><a href="/">К панели</a>')
+        try:
+            snapshot = read_inventory_full(self.server.inventory_full_path)
+            recovery, recovery_message = None, ''
+            if self.server.confirmation_path is not None:
+                try:
+                    raw = read_bounded_file(self.server.confirmation_path, 65536, require_stable=True)
+                    recovery = assess_recovery(json.loads(raw.decode('utf-8-sig')),
+                                               datetime.now(timezone.utc).isoformat())
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    recovery_message = '<p>Сохранённую серию для ревизии прочитать или проверить не удалось.</p>'
+            groups = []
+            for name, group in sorted(snapshot['groups'].items()):
+                rows = []
+                for entry in sorted(group['entries']):
+                    notes = ['не проверен']
+                    if excluded_from_vpn(entry):
+                        notes.append('.ru — проверить как исключение для VPN')
+                    elif onion_name(entry):
+                        notes.append('.onion — не проверять обычным DNS')
+                    else:
+                        try:
+                            if domain_name(entry) != entry:
+                                notes.append('нестандартная запись — ручная проверка')
+                            else:
+                                if shared_platform_scope(entry):
+                                    notes.append('общая платформа — возможны другие сервисы')
+                                if gaming_platform_scope(entry):
+                                    notes.append('игровой сервис — функции могут различаться')
+                        except ValueError:
+                            notes.append('необычная запись — ручная проверка')
+                    if recovery and recovery['domain'] == entry:
+                        if recovery['state'] == 'repeated_root_responses_review_manually':
+                            notes.append('в истории есть разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
+                        else:
+                            notes.append('сохранённой серии недостаточно для вывода о восстановлении')
+                    rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')
+                groups.append('<h2>' + escape(name) + '</h2><p>Записей: ' + str(len(rows)) +
+                              '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
+                              '</p><ul>' + ''.join(rows) + '</ul>')
+            body = ('<h1>Подготовка ревизии списков</h1><p>Сохранённый снимок: ' + escape(snapshot['created_at']) +
+                    '. Это не текущее состояние роутера. Показаны все группы, а не только VPN.</p>'
+                    '<p>При открытии этой страницы сетевые проверки доменов не выполнялись, '
+                    'маршруты и списки не менялись. Один ответ сайта не подтверждает работу всего сервиса. '
+                    'Исключения из списков здесь не показаны. Может отображаться одна заранее сохранённая серия; '
+                    'её адреса, путь, часы и полнота не подтверждены.</p>' + recovery_message + ''.join(groups) +
+                    '<p><a href="/">К панели</a></p>')
+            return self.reply(200, CONTROL_STYLE + body)
+        except (OSError, ValueError, UnicodeError, TypeError):
+            return self.reply(503, CONTROL_STYLE + '<h1>Снимок списков недоступен</h1><a href="/">К панели</a>')
+
     def do_GET(self):
         if not self.valid_host():
             return self.reply(400, "Invalid host")
@@ -586,6 +641,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.stop_status_page()
         if parsed.path == '/selection' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.selection_page()
+        if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
+            return self.maintenance_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
         try:
