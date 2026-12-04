@@ -852,6 +852,10 @@ class Handler(BaseHTTPRequestHandler):
                                                 'Маршрут и работа всего сервиса не подтверждены.')
                     elif confirmation['evidence_unavailable']:
                         confirmation_warning = 'У сохранённой оценки нет подробных проверок; вывод не подтверждён.'
+                    elif confirmation['state'] == 'inconclusive' and confirmation.get('last_first_interface_root_2xx_at'):
+                        confirmation_warning = ('В истории есть более ранний ответ 2xx на первом интерфейсе. '
+                                                'Нельзя считать последующие отказы устойчивой блокировкой; '
+                                                'текущий доступ и маршрут не подтверждены.')
                     elif confirmation['state'] == 'repeated_difference_manual_review':
                         confirmation_warning = ('В сохранённых проверках найдено повторяющееся отличие. '
                                                 'Это повод для ручной проверки, не доказательство блокировки или маршрута.')

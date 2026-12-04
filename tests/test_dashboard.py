@@ -554,6 +554,21 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('не доказательство блокировки или маршрута', page)
         self.assertIn('остальные домены отдельно не проверены', page)
 
+    def test_selection_warns_about_earlier_recovery_followed_by_failures(self):
+        self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}), encoding='utf-8')
+        self.server.confirmation_path = Path(self.temp.name) / 'confirmation.json'
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        review = {'domain': 'example.com', 'state': 'inconclusive', 'display_stale': False,
+                  'evidence_unavailable': False, 'last_first_interface_root_2xx_at': '2026-01-01T10:00:00+00:00'}
+        with patch('dashboard.read_confirmation', return_value=review):
+            code, _, page = self.request('POST', '/selection', headers=headers, body='token=' + token + '&domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('В истории есть более ранний ответ 2xx', page)
+        self.assertIn('Нельзя считать последующие отказы устойчивой блокировкой', page)
+
     def test_selection_rechecks_current_queue_and_rejects_ru(self):
         data = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}
         self.queue.write_text(json.dumps(data), encoding='utf-8')
