@@ -81,8 +81,15 @@ class InterfaceComparisonTests(unittest.TestCase):
         self.assertIsNone(result["egress_distinct"])
 
     def test_non_public_target_rejected_before_socket(self):
+        for address in ("192.168.1.1", "224.0.0.1", "239.1.2.3", "2001:4860:4860::8888"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                comparison.request("eth3", "example.com", address)
+
+    @patch('interface_compare.socket.getaddrinfo')
+    def test_dns_multicast_result_is_rejected(self, resolve):
+        resolve.return_value = [(None, None, None, None, ('224.0.0.1', 443))]
         with self.assertRaises(ValueError):
-            comparison.request("eth3", "example.com", "192.168.1.1")
+            comparison.public_ipv4('example.com')
 
     @patch('interface_compare.socket.if_nametoindex', return_value=1)
     @patch('interface_compare.public_ipv4', return_value='8.8.8.8')
@@ -98,7 +105,7 @@ class InterfaceComparisonTests(unittest.TestCase):
     @patch('interface_compare.socket.if_nametoindex', return_value=1)
     @patch('interface_compare.public_ipv4')
     def test_explicit_nonpublic_address_rejected_before_dns(self, resolve, _index):
-        for address in ('192.168.1.1', '127.0.0.1', '::1', 'bad'):
+        for address in ('192.168.1.1', '127.0.0.1', '224.0.0.1', '::1', 'bad'):
             with self.subTest(address=address), self.assertRaises(ValueError):
                 comparison.measure('example.com', 'wan', 'vpn', target_address=address)
         resolve.assert_not_called()

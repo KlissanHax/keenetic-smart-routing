@@ -55,6 +55,12 @@ class ConfirmationTests(unittest.TestCase):
         self.first = sample('2026-12-03T10:00:00+00:00')
         self.later = sample('2026-12-03T10:05:00+00:00')
 
+    def test_multicast_target_never_becomes_a_review(self):
+        self.first['target_address'] = '224.0.0.1'
+        self.later['target_address'] = '224.0.0.1'
+        with self.assertRaises(ValueError):
+            evaluate([self.first, self.later], 300)
+
     def test_spaced_differences_require_manual_review_only(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')), \
              patch('socket.getaddrinfo', side_effect=AssertionError('unexpected DNS')):

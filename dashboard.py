@@ -94,7 +94,7 @@ def read_dns_comparison(path):
     if not isinstance(data.get('resolver'), str):
         raise ValueError('invalid resolver')
     resolver = ipaddress.ip_address(data['resolver'])
-    if resolver.version != 4 or not resolver.is_global:
+    if resolver.version != 4 or not resolver.is_global or resolver.is_multicast:
         raise ValueError('invalid resolver')
     return data
 
@@ -215,7 +215,7 @@ def read_confirmation(path):
         if not isinstance(target_address, str):
             raise ValueError('invalid confirmation target')
         address = ipaddress.ip_address(target_address)
-        if address.version != 4 or not address.is_global:
+        if address.version != 4 or not address.is_global or address.is_multicast:
             raise ValueError('invalid confirmation target')
     for key in ('first_interface', 'second_interface'):
         if not isinstance(data.get(key), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', data[key]):

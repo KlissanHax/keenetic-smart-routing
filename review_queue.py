@@ -72,7 +72,7 @@ def validate_comparison(comparison):
         if not isinstance(target, str):
             raise ValueError('invalid comparison destination')
         address = ipaddress.ip_address(target)
-        if address.version != 4 or not address.is_global:
+        if address.version != 4 or not address.is_global or address.is_multicast:
             raise ValueError('invalid comparison destination')
     if dns_route == 'target_address_explicit' and address is None:
         raise ValueError('explicit comparison destination is missing')

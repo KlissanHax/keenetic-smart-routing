@@ -20,7 +20,7 @@ from domain_policy import excluded_from_vpn
 def public_ipv4(host):
     records = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
     addresses = list(dict.fromkeys(record[4][0] for record in records))
-    if not addresses or any(not ipaddress.ip_address(a).is_global for a in addresses):
+    if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).is_multicast for a in addresses):
         raise ValueError("unresolved or non-public destination")
     return addresses[0]
 
@@ -39,7 +39,8 @@ def redirect_host(host, location):
 
 
 def request(interface, host, address, read_body=False):
-    if not ipaddress.ip_address(address).is_global:
+    target = ipaddress.ip_address(address)
+    if target.version != 4 or not target.is_global or target.is_multicast:
         raise ValueError("non-public destination")
     if not hasattr(socket, "SO_BINDTODEVICE"):
         raise OSError("interface binding is unavailable")
@@ -61,7 +62,8 @@ def request(interface, host, address, read_body=False):
 
 def egress(interface, host, address):
     status, body = request(interface, host, address, read_body=True)
-    if status != 200 or not ipaddress.ip_address(body).is_global:
+    address = ipaddress.ip_address(body)
+    if status != 200 or address.version != 4 or not address.is_global or address.is_multicast:
         raise ValueError("egress service did not return a public IP")
     return body
 
@@ -110,7 +112,7 @@ def measure(domain, first, second, repeats=2, target_address=None):
         raise ValueError("expected a domain name")
     if target_address is not None:
         candidate = ipaddress.ip_address(target_address)
-        if candidate.version != 4 or not candidate.is_global:
+        if candidate.version != 4 or not candidate.is_global or candidate.is_multicast:
             raise ValueError("explicit destination must be a public IPv4 address")
         target_address = str(candidate)
     check_host = "api.ipify.org"

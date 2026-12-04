@@ -434,7 +434,7 @@ def probe_domain(
     # This observer may see names from the local network. Never probe private
     # services, including when DNS changes between separate lookups.
     try:
-        if any(not ipaddress.ip_address(ip).is_global for ip in ips):
+        if any(not ipaddress.ip_address(ip).is_global or ipaddress.ip_address(ip).is_multicast for ip in ips):
             return _done("non_public_destination", "address is not public", resolved_ips=ips)
     except ValueError:
         return _done("invalid_destination", "invalid IP address")

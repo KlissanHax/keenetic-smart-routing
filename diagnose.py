@@ -42,7 +42,7 @@ def fetch_redirects(domain, limit=3):
             break
         try:
             addresses = resolve(host)["addresses"]
-            if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+            if not addresses or any(not ipaddress.ip_address(ip).is_global or ipaddress.ip_address(ip).is_multicast for ip in addresses):
                 hops.append({"host": host, "error": "non_public_or_unresolved"})
                 break
             path = parts.path or "/"

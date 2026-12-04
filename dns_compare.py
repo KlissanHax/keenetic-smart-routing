@@ -49,7 +49,7 @@ def compare(name, resolver, interfaces, qtype=1):
     import re
     name = domain_name(name)
     address = ipaddress.ip_address(resolver)
-    if address.version != 4 or not address.is_global:
+    if address.version != 4 or not address.is_global or address.is_multicast:
         raise ValueError('resolver must be a public IPv4 address')
     if (len(interfaces) != 2 or interfaces[0] == interfaces[1]
             or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', interface) for interface in interfaces)):

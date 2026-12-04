@@ -97,7 +97,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         if data.get('domain') != domain:
             raise ValueError('domain must be canonical')
         address = ipaddress.ip_address(data.get('target_address'))
-        if address.version != 4 or not address.is_global:
+        if address.version != 4 or not address.is_global or address.is_multicast:
             raise ValueError('expected a public IPv4 target')
         observations = data.get('observations')
         if not isinstance(observations, list) or len(observations) != 2 or any(not isinstance(x, dict) for x in observations):

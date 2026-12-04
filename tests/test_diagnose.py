@@ -73,6 +73,13 @@ class DiagnoseTests(unittest.TestCase):
         self.assertEqual(result.code, "non_public_destination")
         connect.assert_not_called()
 
+    @patch("core.testers.probe.probe_mark.create_connection")
+    @patch("core.testers.probe._resolve", return_value=["224.0.0.1"])
+    def test_multicast_destination_is_not_probed(self, _resolve, connect):
+        result = core_probe.probe_domain("example.com")
+        self.assertEqual(result.code, "non_public_destination")
+        connect.assert_not_called()
+
     @patch("diagnose.resolve", return_value={"addresses": ["192.168.1.1"], "error": None})
     @patch("diagnose.socket.create_connection")
     def test_redirect_probe_rejects_private_addresses(self, connect, _resolve):

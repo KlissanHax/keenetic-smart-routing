@@ -75,7 +75,8 @@ class SelectedComparisonTests(unittest.TestCase):
     @patch("compare_selected.measure")
     def test_explicit_address_rejects_multiple_targets_and_private_ips_before_network(self, measure):
         for names, address in ((['one.example', 'two.example'], '9.9.9.9'),
-                               (['one.example'], '192.168.1.1')):
+                               (['one.example'], '192.168.1.1'),
+                               (['one.example'], '224.0.0.1')):
             with self.subTest(names=names, address=address), self.assertRaises(ValueError):
                 compare_selected.run_selected(self.queue, names, 'wan', 'vpn', self.root, target_address=address)
         measure.assert_not_called()

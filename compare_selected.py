@@ -58,7 +58,7 @@ def run_selected(queue, domains, first, second, directory, target_address=None):
     paths = selected_targets(queue, domains, directory)
     if target_address is not None:
         candidate = ipaddress.ip_address(target_address)
-        if len(paths) != 1 or candidate.version != 4 or not candidate.is_global:
+        if len(paths) != 1 or candidate.version != 4 or not candidate.is_global or candidate.is_multicast:
             raise ValueError('explicit address requires one domain and a public IPv4')
         target_address = str(candidate)
     dir_fd = None
