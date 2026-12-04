@@ -38,6 +38,8 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn('example.com', str(result))
         self.assertNotIn('vpn-list', str(result))
         self.assertFalse(result['actual_route_verified'])
+        self.assertFalse(result['route_order_verified'])
+        self.assertFalse(result['descriptions_and_indices_verified'])
         self.assertFalse(result['network_changes'])
 
     def test_running_difference_or_inconsistent_read_never_reports_match(self):
@@ -49,6 +51,16 @@ class InventoryTests(unittest.TestCase):
                        GROUPS.replace('example.com', 'changed.example'), ROUTES])
         with self.assertRaises(ValueError):
             compare_saved_running(lambda _: next(values))
+
+    def test_comparison_does_not_claim_to_verify_route_indices(self):
+        def read(command):
+            if command.endswith('object-group fqdn'):
+                return GROUPS
+            return ROUTES.replace('index: some-id', 'index: another-id') if command.startswith('show rc ') else ROUTES
+        result = compare_saved_running(read)
+        self.assertTrue(result['saved_and_running_dns_match'])
+        self.assertFalse(result['descriptions_and_indices_verified'])
+        self.assertFalse(result['route_order_verified'])
 
     def test_running_source_is_explicit_and_unknown_source_rejected(self):
         result = inventory(GROUPS, ROUTES, 'rc')

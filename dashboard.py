@@ -922,7 +922,7 @@ class Handler(BaseHTTPRequestHandler):
                     if sum(len(g['entries']) + len(g['excluded_entries']) for g in groups_snapshot.values()) > 5000:
                         raise ValueError('inventory exceeds dashboard display limit')
                 verification = verify_import(before_snapshot, after_snapshot, target_group, selected)
-                result_label = ('ожидаемые изменения совпали' if verification['expected_dns_lists_match']
+                result_label = ('ожидаемые изменения совпали в проверенных текстовых полях' if verification['expected_dns_lists_match']
                                 else 'есть отличия от ожидаемых изменений')
                 if not verification['snapshot_sources_match']:
                     result_label += '; источники снимков неизвестны или различаются'
@@ -943,7 +943,7 @@ class Handler(BaseHTTPRequestHandler):
                 ru_label = ('; .ru в целевой группе: ' + ', '.join(verification['ru_entries_in_target'])
                             if verification['ru_entries_in_target'] else '; .ru в целевой группе не найдены')
                 verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +
-                                     '. Проверены только сохранённые снимки; фактический маршрут и остальные настройки '
+                                     '. Проверены только сохранённые снимки; порядок правил, фактический маршрут и остальные настройки '
                                      'роутера не проверены. Снимки могут отличаться от действующего состояния. '
                                      + escape(rollback_text) + ' Это не выполнение отката; проверь устройство, текущие настройки и резервную копию. '
                                      + 'Групп с DNS-маршрутами и записями .ru: ' +

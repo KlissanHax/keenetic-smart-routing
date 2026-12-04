@@ -17,9 +17,9 @@ def preview(before, current, group, names):
             'entries_that_would_be_removed': check['expected_additions'] if matches else [],
             'already_present_before': check['already_present_exact'],
             'observed_changes_for_review': [] if matches else check['observed_changes'],
-            'network_changes': False, 'automatically_approved': False,
+            'network_changes': False, 'route_order_verified': False, 'automatically_approved': False,
             'note': ('Preview compares only saved DNS-list snapshots, which may not represent live state. '
-                     'It cannot create backups, change settings, guarantee routing or perform rollback. '
+                     'Route order is not verified. It cannot create backups, change settings, guarantee routing or perform rollback. '
                      'Unknown or differing sources, unverified timestamp order and unexpected changes require separate review.')}
 
 

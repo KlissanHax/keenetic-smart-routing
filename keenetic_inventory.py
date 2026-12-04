@@ -144,8 +144,10 @@ def compare_saved_running(read=read_command):
     return {'saved_and_running_dns_match': normalize(saved) == normalize(running),
             'saved_group_count': len(saved['groups']), 'running_group_count': len(running['groups']),
             'network_changes': False, 'live_state_verified': False, 'actual_route_verified': False,
+            'route_order_verified': False, 'descriptions_and_indices_verified': False,
             'note': ('Each source is read twice, sequentially, not atomically. Comparison covers parsed DNS lists '
-                     'and DNS routes only; it does not verify firmware source semantics, other configuration, '
+                     'and selected DNS route fields only, ignoring order, indices, comments and descriptions; '
+                     'it does not verify firmware source semantics, other configuration, '
                      'active packet routes or safety of applying changes.')}
 
 
