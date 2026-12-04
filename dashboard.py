@@ -91,7 +91,18 @@ def read_maintenance_report(path, now):
             for key in ('eligible_total', 'not_selected', 'skipped_special_or_invalid'))
             or data['eligible_total'] != len(data['results']) + data['not_selected']):
         raise ValueError('invalid maintenance counts')
+    offset, next_offset = data.get('window_offset'), data.get('next_offset')
+    if offset is not None:
+        if (not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= data['eligible_total']
+                or offset + len(data['results']) > data['eligible_total']):
+            raise ValueError('invalid batch offset')
+        expected = offset + len(data['results']) if offset + len(data['results']) < data['eligible_total'] else None
+        if next_offset != expected or isinstance(next_offset, bool):
+            raise ValueError('invalid next batch offset')
+    elif next_offset is not None:
+        raise ValueError('next batch offset without a window')
     states = {}
+    all_samples_recorded = data['reason'] == 'completed'
     for row in data['results']:
         if (not isinstance(row, dict) or 'error_type' not in row or 'comparisons' not in row
                 or domain_name(row.get('domain')) != row['domain'] or row['domain'] in states):
@@ -101,8 +112,11 @@ def read_maintenance_report(path, now):
         if (error is not None and (not isinstance(error, str) or not 1 <= len(error) <= 80)) or not isinstance(comparisons, list) or len(comparisons) > 3:
             raise ValueError('invalid maintenance evidence')
         if error is not None or not comparisons or data['reason'] != 'completed':
+            all_samples_recorded = False
             states[row['domain']] = 'incomplete'
             continue
+        if len(comparisons) != 3:
+            all_samples_recorded = False
         series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
                   'review': {'network_changes': False, 'automatically_approved': False,
                              'blocking_confirmed': False}, 'comparisons': comparisons}
@@ -115,7 +129,8 @@ def read_maintenance_report(path, now):
             raise ValueError('maintenance evidence domain changed')
         states[row['domain']] = review['state']
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
-            'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid']}
+            'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid'],
+            'next_offset': next_offset if all_samples_recorded else None}
 
 
 def read_dns_comparison(path):
@@ -678,6 +693,9 @@ class Handler(BaseHTTPRequestHandler):
                                      ', остальных подходящих в том снимке ' + str(batch['not_selected']) +
                                      ', особых или неподходящих ' + str(batch['skipped_special_or_invalid']) +
                                      '. Числа могут не совпадать с текущим состоянием роутера.</p>')
+                    if batch['next_offset'] is not None:
+                        batch_message += ('<p>Следующая порция того же неизменённого снимка начинается с позиции ' +
+                                          str(batch['next_offset']) + '. Это не подтверждает, что другие записи проверены.</p>')
                     if batch['source_group'] not in snapshot['groups']:
                         batch_message += '<p>Группа из отчёта отсутствует в сохранённом снимке; результаты не сопоставлены.</p>'
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):

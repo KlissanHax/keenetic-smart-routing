@@ -110,7 +110,8 @@ class DashboardTests(unittest.TestCase):
         batch_data = {'source_group': 'vpn', 'reason': 'completed', 'network_changes': False,
                       'automatically_approved': False, 'automatic_removal_allowed': False,
                       'actual_route_verified': False, 'snapshot_freshness_verified': False,
-                      'eligible_total': 1, 'not_selected': 0, 'skipped_special_or_invalid': 0,
+                      'eligible_total': 2, 'not_selected': 1, 'skipped_special_or_invalid': 0,
+                      'window_offset': 0, 'next_offset': 1,
                       'results': [{'domain': 'example.com', 'state': 'forged', 'error_type': None,
                                    'comparisons': comparisons}]}
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
@@ -118,11 +119,13 @@ class DashboardTests(unittest.TestCase):
         self.server.maintenance_report_path = batch
         page = self.request(path='/maintenance')[2]
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
+        self.assertIn('следующая порция', page.lower())
         batch_data['reason'] = 'time_limit'
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
         result = read_maintenance_report(batch, now.isoformat())
         self.assertEqual(result['states']['example.com'], 'incomplete')
         self.assertNotIn('в отчёте ревизии разнесённые ответы 2xx', self.request(path='/maintenance')[2])
+        self.assertIsNone(result['next_offset'])
 
     def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
         root = Path(self.temp.name)

@@ -37,6 +37,13 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(len(result['selected']), 30)
         self.assertEqual(result['not_selected'], 5)
         self.assertEqual(result['skipped_special_or_invalid'], 2)
+        self.assertEqual(result['next_offset'], 30)
+        second = prepare(snapshot(names + ['example.ru', 'hidden.onion']), 'vpn', offset=30)
+        self.assertEqual(len(second['selected']), 5)
+        self.assertIsNone(second['next_offset'])
+        self.assertFalse(set(second['selected']) & set(result['selected']))
+        with self.assertRaises(ValueError):
+            prepare(snapshot(names), 'vpn', ['site00.example.com'], offset=30)
         self.assertFalse(result['snapshot_freshness_verified'])
         for selected in (['example.ru'], ['hidden.onion'], ['site00.example.com'] * 2):
             with self.subTest(selected=selected), self.assertRaises(ValueError):

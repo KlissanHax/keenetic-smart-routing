@@ -24,11 +24,13 @@ MAX_COMPARISON_BYTES = 16 * 1024
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 
 
-def prepare(snapshot, group, names=None):
+def prepare(snapshot, group, names=None, offset=0):
     groups = normalize(snapshot)
     if not isinstance(group, str) or group not in groups:
         raise ValueError('saved group is not available')
     entries = groups[group]['entries']
+    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= 30000:
+        raise ValueError('invalid batch offset')
     eligible, skipped = [], 0
     for entry in sorted(entries):
         try:
@@ -38,15 +40,22 @@ def prepare(snapshot, group, names=None):
         except ValueError:
             skipped += 1
     if names is None:
-        selected = eligible[:MAX_DOMAINS]
+        if offset > len(eligible):
+            raise ValueError('batch offset is beyond saved entries')
+        selected = eligible[offset:offset + MAX_DOMAINS]
+        next_offset = offset + len(selected) if offset + len(selected) < len(eligible) else None
     else:
+        if offset:
+            raise ValueError('explicit names cannot be combined with batch offset')
         if not isinstance(names, list) or not 1 <= len(names) <= MAX_DOMAINS:
             raise ValueError('select one to thirty domains')
         if len(set(names)) != len(names) or any(name not in eligible for name in names):
             raise ValueError('selected domain is not eligible in the saved group')
         selected = names[:]
+        next_offset = None
     return {'group': group, 'selected': selected, 'eligible_total': len(eligible),
             'not_selected': len(eligible) - len(selected), 'skipped_special_or_invalid': skipped,
+            'window_offset': offset if names is None else None, 'next_offset': next_offset,
             'network_changes': False, 'snapshot_freshness_verified': False,
             'note': 'Saved configuration only; group, route and current state are not verified.'}
 
@@ -139,6 +148,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
     return {'source_group': plan['group'], 'created_at': utcnow().isoformat(),
             'eligible_total': plan['eligible_total'], 'not_selected': plan['not_selected'],
             'skipped_special_or_invalid': plan['skipped_special_or_invalid'],
+            'window_offset': plan.get('window_offset'), 'next_offset': plan.get('next_offset'),
             'reason': reason, 'results': results, 'network_changes': False,
             'automatically_approved': False, 'automatic_removal_allowed': False,
             'actual_route_verified': False, 'snapshot_freshness_verified': False,
@@ -151,6 +161,7 @@ def main():
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--group', required=True)
     parser.add_argument('--domain', action='append', dest='domains')
+    parser.add_argument('--offset', type=int, default=0, help='start a later batch within the same saved snapshot')
     parser.add_argument('--first-interface')
     parser.add_argument('--second-interface')
     parser.add_argument('--seconds', type=int, default=1200)
@@ -162,7 +173,7 @@ def main():
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop_on_signal)
     try:
-        plan = prepare(load_snapshot(args.snapshot), args.group, args.domains)
+        plan = prepare(load_snapshot(args.snapshot), args.group, args.domains, args.offset)
         if not args.execute:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
             return 0
