@@ -13,7 +13,7 @@ from compare_selected import validate_interfaces
 from confirmation import evaluate
 from confirmation_runner import bounded_measure
 from export_selection import domain_name
-from inventory_diff import load_snapshot, normalize
+from inventory_diff import load_snapshot, normalize, snapshot_fingerprint
 from private_file import write_private_new
 from recovery_review import assess
 
@@ -56,6 +56,7 @@ def prepare(snapshot, group, names=None, offset=0):
     return {'group': group, 'selected': selected, 'eligible_total': len(eligible),
             'not_selected': len(eligible) - len(selected), 'skipped_special_or_invalid': skipped,
             'window_offset': offset if names is None else None, 'next_offset': next_offset,
+            'snapshot_fingerprint': snapshot_fingerprint(snapshot),
             'network_changes': False, 'snapshot_freshness_verified': False,
             'note': 'Saved configuration only; group, route and current state are not verified.'}
 
@@ -153,6 +154,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
             'eligible_total': plan['eligible_total'], 'not_selected': plan['not_selected'],
             'skipped_special_or_invalid': plan['skipped_special_or_invalid'],
             'window_offset': plan.get('window_offset'), 'next_offset': plan.get('next_offset'),
+            'snapshot_fingerprint': plan.get('snapshot_fingerprint'),
             'reason': reason, 'results': results, 'network_changes': False,
             'automatically_approved': False, 'automatic_removal_allowed': False,
             'actual_route_verified': False, 'snapshot_freshness_verified': False,
@@ -166,6 +168,7 @@ def main():
     parser.add_argument('--group', required=True)
     parser.add_argument('--domain', action='append', dest='domains')
     parser.add_argument('--offset', type=int, default=0, help='start a later batch within the same saved snapshot')
+    parser.add_argument('--expect-snapshot', help='fingerprint from the prior batch, required for later offsets')
     parser.add_argument('--first-interface')
     parser.add_argument('--second-interface')
     parser.add_argument('--seconds', type=int, default=1200)
@@ -178,6 +181,8 @@ def main():
     signal.signal(signal.SIGTERM, stop_on_signal)
     try:
         plan = prepare(load_snapshot(args.snapshot), args.group, args.domains, args.offset)
+        if args.offset and args.expect_snapshot != plan['snapshot_fingerprint']:
+            raise ValueError('later batch requires matching saved-snapshot fingerprint')
         if not args.execute:
             print(json.dumps(plan, ensure_ascii=False, indent=2))
             return 0

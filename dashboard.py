@@ -18,7 +18,7 @@ from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
 from review_queue import make_queue, attach_available
 from comparison_store import load_directory
-from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file
+from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file, snapshot_fingerprint
 from rule_review import review_groups
 from export_selection import domain_name
 from export_selection import make_selection
@@ -72,7 +72,7 @@ def read_inventory_full(path):
         raise ValueError('invalid snapshot timestamp')
     if sum(len(g['entries']) + len(g['excluded_entries']) for g in parsed.values()) > 5000:
         raise ValueError('inventory exceeds dashboard display limit')
-    return {'created_at': created, 'groups': parsed}
+    return {'created_at': created, 'groups': parsed, 'fingerprint': snapshot_fingerprint(snapshot)}
 
 
 def read_maintenance_report(path, now):
@@ -91,6 +91,9 @@ def read_maintenance_report(path, now):
             for key in ('eligible_total', 'not_selected', 'skipped_special_or_invalid'))
             or data['eligible_total'] != len(data['results']) + data['not_selected']):
         raise ValueError('invalid maintenance counts')
+    fingerprint = data.get('snapshot_fingerprint')
+    if fingerprint is not None and (not isinstance(fingerprint, str) or not re.fullmatch(r'[0-9a-f]{64}', fingerprint)):
+        raise ValueError('invalid snapshot fingerprint')
     offset, next_offset = data.get('window_offset'), data.get('next_offset')
     if offset is not None:
         if (not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= data['eligible_total']
@@ -133,7 +136,8 @@ def read_maintenance_report(path, now):
                                   'last_started_at': review['last_started_at']}
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
             'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid'],
-            'next_offset': next_offset if all_samples_recorded else None, 'details': details}
+            'next_offset': next_offset if all_samples_recorded else None, 'details': details,
+            'snapshot_fingerprint': fingerprint}
 
 
 def read_dns_comparison(path):
@@ -692,11 +696,14 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     batch = read_maintenance_report(self.server.maintenance_report_path,
                                                     datetime.now(timezone.utc).isoformat())
+                    same_snapshot = batch['snapshot_fingerprint'] is not None and batch['snapshot_fingerprint'] == snapshot['fingerprint']
                     batch_message = ('<p>В сохранённом отчёте: выбранных имён ' + str(len(batch['states'])) +
                                      ', остальных подходящих в том снимке ' + str(batch['not_selected']) +
                                      ', особых или неподходящих ' + str(batch['skipped_special_or_invalid']) +
                                      '. Числа могут не совпадать с текущим состоянием роутера.</p>')
-                    if batch['next_offset'] is not None:
+                    if not same_snapshot:
+                        batch_message += '<p>Снимок в отчёте не совпал или не указан; результаты к списку не привязаны.</p>'
+                    if same_snapshot and batch['next_offset'] is not None:
                         batch_message += ('<p>Следующая порция того же неизменённого снимка начинается с позиции ' +
                                           str(batch['next_offset']) + '. Это не подтверждает, что другие записи проверены.</p>')
                     if batch['source_group'] not in snapshot['groups']:
@@ -728,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
                             notes.append('в истории есть разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
                         else:
                             notes.append('сохранённой серии недостаточно для вывода о восстановлении')
-                    if batch and batch['source_group'] == name and entry in batch['states']:
+                    if batch and same_snapshot and batch['source_group'] == name and entry in batch['states']:
                         if batch['states'][entry] == 'repeated_root_responses_review_manually':
                             info = batch['details'][entry]
                             notes.append('в отчёте ревизии разнесённые ответы 2xx — ручная проверка; '

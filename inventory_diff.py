@@ -1,5 +1,6 @@
 """Compare two locally saved Keenetic inventory snapshots; never change routes."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,13 @@ def normalize(snapshot):
     if total > MAX_ENTRIES:
         raise ValueError('too many entries')
     return result
+
+
+def snapshot_fingerprint(snapshot):
+    """Identify the same saved JSON data; never identify the router or live state."""
+    normalize(snapshot)
+    raw = json.dumps(snapshot, ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('ascii')
+    return hashlib.sha256(raw).hexdigest()
 
 
 def compare(before, after):

@@ -16,6 +16,24 @@ def snapshot(entries):
 
 
 class MaintenanceScanTests(unittest.TestCase):
+    def test_later_cli_batch_requires_matching_saved_snapshot(self):
+        names = ['site%02d.example.com' % n for n in range(35)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'snapshot.json'
+            path.write_text(json.dumps(snapshot(names)), encoding='utf-8')
+            base = [sys.executable, 'maintenance_scan.py', str(path), '--group', 'vpn']
+            initial = json.loads(subprocess.run(base, capture_output=True, text=True, encoding='utf-8', check=True).stdout)
+            denied = subprocess.run(base + ['--offset', '30'], capture_output=True)
+            self.assertNotEqual(denied.returncode, 0)
+            allowed = subprocess.run(base + ['--offset', '30', '--expect-snapshot', initial['snapshot_fingerprint']],
+                                     capture_output=True, text=True, encoding='utf-8', check=True)
+            self.assertEqual(len(json.loads(allowed.stdout)['selected']), 5)
+            names.append('new.example.com')
+            path.write_text(json.dumps(snapshot(names)), encoding='utf-8')
+            changed = subprocess.run(base + ['--offset', '30', '--expect-snapshot', initial['snapshot_fingerprint']],
+                                     capture_output=True)
+            self.assertNotEqual(changed.returncode, 0)
+
     def test_cli_without_execute_only_prepares_plan(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'snapshot.json'
@@ -42,6 +60,7 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(len(second['selected']), 5)
         self.assertIsNone(second['next_offset'])
         self.assertFalse(set(second['selected']) & set(result['selected']))
+        self.assertEqual(second['snapshot_fingerprint'], result['snapshot_fingerprint'])
         with self.assertRaises(ValueError):
             prepare(snapshot(names), 'vpn', ['site00.example.com'], offset=30)
         self.assertFalse(result['snapshot_freshness_verified'])

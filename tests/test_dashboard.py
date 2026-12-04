@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from dashboard import Dashboard, read_confirmation, read_recent_events, read_maintenance_report, serve_bounded
 from private_file import write_private_new
+from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
@@ -112,6 +113,7 @@ class DashboardTests(unittest.TestCase):
                       'actual_route_verified': False, 'snapshot_freshness_verified': False,
                       'eligible_total': 2, 'not_selected': 1, 'skipped_special_or_invalid': 0,
                       'window_offset': 0, 'next_offset': 1,
+                      'snapshot_fingerprint': snapshot_fingerprint(json.loads(path.read_text(encoding='utf-8'))),
                       'results': [{'domain': 'example.com', 'state': 'forged', 'error_type': None,
                                    'comparisons': comparisons}]}
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
@@ -121,6 +123,13 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
         self.assertIn('проверок: 3', page)
         self.assertIn('следующая порция', page.lower())
+        altered = json.loads(path.read_text(encoding='utf-8'))
+        altered['groups'][0]['entries'].append('other.example.com')
+        path.write_text(json.dumps(altered), encoding='utf-8')
+        mismatch = self.request(path='/maintenance')[2]
+        self.assertIn('Снимок в отчёте не совпал', mismatch)
+        self.assertNotIn('в отчёте ревизии разнесённые ответы 2xx', mismatch)
+        self.assertNotIn('следующая порция', mismatch.lower())
         batch_data['reason'] = 'time_limit'
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
         result = read_maintenance_report(batch, now.isoformat())
