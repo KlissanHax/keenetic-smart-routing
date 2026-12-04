@@ -83,7 +83,7 @@ def read_maintenance_report(path, now):
             or data.get('automatic_removal_allowed') is not False
             or data.get('actual_route_verified') is not False
             or data.get('snapshot_freshness_verified') is not False
-            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed')
+            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed', 'interrupted')
             or not isinstance(data.get('source_group'), str) or not 1 <= len(data['source_group']) <= 253
             or not isinstance(data.get('results'), list) or not 1 <= len(data['results']) <= 30):
         raise ValueError('invalid maintenance report')

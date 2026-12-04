@@ -126,6 +126,9 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result['states']['example.com'], 'incomplete')
         self.assertNotIn('в отчёте ревизии разнесённые ответы 2xx', self.request(path='/maintenance')[2])
         self.assertIsNone(result['next_offset'])
+        batch_data['reason'] = 'interrupted'
+        batch.write_text(json.dumps(batch_data), encoding='utf-8')
+        self.assertEqual(read_maintenance_report(batch, now.isoformat())['states']['example.com'], 'incomplete')
 
     def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
         root = Path(self.temp.name)

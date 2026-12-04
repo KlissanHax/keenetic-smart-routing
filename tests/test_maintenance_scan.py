@@ -85,7 +85,7 @@ class MaintenanceScanTests(unittest.TestCase):
                          utcnow=lambda: base + timedelta(seconds=ticks[0]))
         self.assertEqual(result['reason'], 'time_limit')
         self.assertEqual(len(calls), 1)
-        self.assertEqual(result['results'][0]['state'], 'more_spaced_checks_needed')
+        self.assertEqual(result['results'][0]['state'], 'incomplete')
 
     def test_pause_starts_after_previous_probe_finishes(self):
         ticks, calls, base, probe = self.fixture()
@@ -99,6 +99,22 @@ class MaintenanceScanTests(unittest.TestCase):
                 sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
                 utcnow=lambda: base + timedelta(seconds=ticks[0]))
         self.assertGreaterEqual(calls[1][1] - (calls[0][1] + 10), 2)
+
+    def test_interruption_preserves_partial_evidence_without_recovery_claim(self):
+        ticks, calls, base, probe = self.fixture()
+        def interrupted(name, *args, **kwargs):
+            if name == 'b.example.com':
+                raise KeyboardInterrupt()
+            return probe(name, *args, **kwargs)
+        plan = prepare(snapshot(['a.example.com', 'b.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=interrupted, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(result['reason'], 'interrupted')
+        self.assertEqual(len(result['results'][0]['comparisons']), 1)
+        self.assertTrue(all(item['state'] == 'incomplete' for item in result['results']))
+        self.assertFalse(result['automatic_removal_allowed'])
 
     def test_changed_destination_never_becomes_a_recovery_hint(self):
         ticks, calls, base, probe = self.fixture()

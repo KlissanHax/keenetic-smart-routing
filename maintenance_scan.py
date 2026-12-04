@@ -88,54 +88,58 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
     previous_tick = start
     next_probe = start
     reason = 'completed'
-    for _round in range(3):
-        for name in names:
-            if name in errors:
-                continue
-            while True:
-                current = clock()
-                if current < previous_tick:
+    try:
+        for _round in range(3):
+            for name in names:
+                if name in errors:
+                    continue
+                while True:
+                    current = clock()
+                    if current < previous_tick:
+                        reason = 'clock_changed'
+                        break
+                    previous_tick = current
+                    if current >= deadline:
+                        reason = 'time_limit'
+                        break
+                    due = max(next_probe, starts.get(name, start - spacing) + spacing)
+                    wait = due - current
+                    if wait <= 0:
+                        break
+                    sleep(min(wait, deadline - current, 5))
+                if reason != 'completed':
+                    break
+                starts[name] = current
+                try:
+                    item = probe(name, first, second, timeout_seconds=min(45, deadline - current))
+                    if len(json.dumps(item, ensure_ascii=False).encode('utf-8')) > MAX_COMPARISON_BYTES:
+                        raise ValueError('comparison exceeds local limit')
+                    review = evaluate([item], spacing, utcnow().isoformat(), 86400)
+                    if (review['domain'] != name or review['first_interface'] != first
+                            or review['second_interface'] != second):
+                        raise ValueError('comparison target changed')
+                    histories[name].append(item)
+                except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
+                    errors[name] = type(exc).__name__
+                finished = clock()
+                if finished < current:
                     reason = 'clock_changed'
                     break
-                previous_tick = current
-                if current >= deadline:
+                previous_tick = finished
+                next_probe = finished + pace_seconds
+                if finished >= deadline:
                     reason = 'time_limit'
                     break
-                due = max(next_probe, starts.get(name, start - spacing) + spacing)
-                wait = due - current
-                if wait <= 0:
-                    break
-                sleep(min(wait, deadline - current, 5))
             if reason != 'completed':
                 break
-            starts[name] = current
-            try:
-                item = probe(name, first, second, timeout_seconds=min(45, deadline - current))
-                if len(json.dumps(item, ensure_ascii=False).encode('utf-8')) > MAX_COMPARISON_BYTES:
-                    raise ValueError('comparison exceeds local limit')
-                review = evaluate([item], spacing, utcnow().isoformat(), 86400)
-                if (review['domain'] != name or review['first_interface'] != first
-                        or review['second_interface'] != second):
-                    raise ValueError('comparison target changed')
-                histories[name].append(item)
-            except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
-                errors[name] = type(exc).__name__
-            finished = clock()
-            if finished < current:
-                reason = 'clock_changed'
-                break
-            previous_tick = finished
-            next_probe = finished + pace_seconds
-            if finished >= deadline:
-                reason = 'time_limit'
-                break
-        if reason != 'completed':
-            break
+    except KeyboardInterrupt:
+        # bounded_measure terminates its child before propagating interruption.
+        reason = 'interrupted'
     results = []
     for name in names:
         items = histories[name]
         state = 'probe_failed' if name in errors else 'incomplete'
-        if name not in errors and items:
+        if reason == 'completed' and name not in errors and items:
             series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
                       'review': {'network_changes': False, 'automatically_approved': False,
                                  'blocking_confirmed': False}, 'comparisons': items}
@@ -184,7 +188,8 @@ def main():
         if len(output.encode('utf-8')) > MAX_REPORT_BYTES:
             raise ValueError('maintenance report exceeds local limit')
         write_private_new(args.out, output)
-        print('Local report saved; no router settings changed.')
+        print('Local report saved; no router settings changed.' if result['reason'] == 'completed' else
+              'Partial local report saved; no router settings changed.')
         return 0 if result['reason'] == 'completed' and not any(
             item['error_type'] or item['state'] == 'incomparable' for item in result['results']) else 2
     except KeyboardInterrupt:
