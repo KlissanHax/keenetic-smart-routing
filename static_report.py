@@ -79,7 +79,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -156,6 +156,29 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     refresh_meta = ('<meta http-equiv="refresh" content="%d">' % refresh_seconds) if refresh_seconds else ""
     refresh_note = ('<p>Автообновление каждые %d секунд. Наблюдатель не запускается из панели.</p>' % refresh_seconds) if refresh_seconds else ""
     events_section = ""
+    managed_section = ''
+    if managed_inspection is False:
+        managed_section = '<section><h2>Проверка отдельной группы</h2><p>Не удалось прочитать данные; состояние не подтверждено.</p></section>'
+    elif managed_inspection is not None:
+        labels = {'running_snapshot_sources_unverified': 'источники не указывают на работающую конфигурацию',
+                  'snapshot_time_order_unverified': 'порядок времени снимков не подтверждён',
+                  'configuration_changed_between_snapshots': 'между снимками обнаружены изменения',
+                  'declared_group_not_in_snapshot': 'группа отсутствует во втором снимке',
+                  'declared_entries_differ': 'записи группы отличаются от описания',
+                  'group_has_exclusions_requiring_review': 'в группе есть исключения, требуется проверка',
+                  'declared_interface_not_unique': 'выбранный интерфейс не является единственным в правиле',
+                  'declaration_ownership_not_verified': 'право управления группой не подтверждено',
+                  'snapshot_authenticity_and_freshness_not_verified': 'подлинность и актуальность снимков не подтверждены',
+                  'route_order_and_packet_path_not_verified': 'порядок правил и путь пакетов не проверены',
+                  'backup_and_rollback_not_verified': 'резервная копия и откат не проверены',
+                  'automatic_write_not_implemented': 'автоматическая запись ещё не реализована'}
+        blockers = ''.join('<li>' + text(labels.get(code, 'неизвестное ограничение')) + '</li>'
+                           for code in managed_inspection['blockers'])
+        managed_section = ('<section><h2>Проверка отдельной группы</h2><p>По сохранённым файлам: заявлено записей '
+                           + str(managed_inspection['declaration_entries']) + ', отсутствует '
+                           + str(managed_inspection['missing_entries']) + ', лишних '
+                           + str(managed_inspection['extra_entries']) + '. Запись настроек недоступна.</p><ul>'
+                           + blockers + '</ul><p>Это не подтверждение права управления или состояния роутера.</p></section>')
     connection_section = ''
     confirmation_section = ''
     if confirmation_error is not None:
@@ -449,7 +472,7 @@ th{color:#9dc9ec} .wrap{overflow-x:auto} small{color:#a9bac7} pre{white-space:pr
 <p>Неразобранных или пропущенных записей о доменах: <strong>""" + str(invalid_seen) + """</strong>.</p>
 <div class="wrap"><table><thead><tr><th>Домен</th><th>Результаты</th><th>Сравнение</th><th>Последняя запись в журнале</th></tr></thead>
 <tbody>""" + body + """</tbody></table></div>
-<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + confirmation_section + connection_section + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
+<p><small>Сравнение, если есть, загружено из локального файла и независимо не проверено. Время в мс включает соединение и получение заголовков, но не DNS или скорость загрузки.</small></p>""" + managed_section + confirmation_section + connection_section + dns_answers_section + dns_section + overlap_section + inventory_section + passive_section + observed_section + events_section + """
 </main></body></html>"""
 
 

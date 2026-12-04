@@ -23,6 +23,7 @@ from rule_review import review_groups
 from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity
+from managed_group_guard import inspect as inspect_managed_group
 from domain_policy import gaming_platform_scope, shared_platform_scope
 from passive_review import passive_choices
 from verify_import import verify as verify_import
@@ -329,7 +330,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -340,6 +341,7 @@ class Dashboard(HTTPServer):
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
         self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
         self.confirmation_path = Path(confirmation_path) if confirmation_path is not None else None
+        self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.pending_stop = None
         self.pending_selection = None
@@ -348,6 +350,8 @@ class Dashboard(HTTPServer):
             raise ValueError('choose one inventory display mode')
         if self.inventory_before_path is not None and self.inventory_full_path is None:
             raise ValueError('before snapshot requires full after snapshot')
+        if self.managed_declaration_path is not None and (self.inventory_before_path is None or self.inventory_full_path is None):
+            raise ValueError('managed declaration requires two full snapshots')
         self.log_path = Path(log_path) if log_path is not None else None
         if observer_pid is not None and (not isinstance(observer_pid, int) or isinstance(observer_pid, bool) or not 1 <= observer_pid <= 4194304):
             raise ValueError("invalid observer PID")
@@ -640,6 +644,7 @@ class Handler(BaseHTTPRequestHandler):
             connection_hint = None
             confirmation = None
             confirmation_error = None
+            managed_inspection = None
             if self.server.inventory_path is not None:
                 try:
                     inventory_summary = read_inventory_summary(self.server.inventory_path)
@@ -678,12 +683,19 @@ class Handler(BaseHTTPRequestHandler):
                         confirmation = None
                 except (OSError, ValueError, UnicodeError, TypeError):
                     confirmation = False
+            if self.server.managed_declaration_path is not None:
+                try:
+                    declaration = json.loads(read_bounded_file(self.server.managed_declaration_path, 65536, require_stable=True).decode('utf-8-sig'))
+                    managed_inspection = inspect_managed_group(declaration, load_snapshot(self.server.inventory_before_path),
+                                                               load_snapshot(self.server.inventory_full_path))
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    managed_inspection = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
                           refresh_seconds=self.server.refresh_seconds, inventory_summary=inventory_summary,
                           inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison,
                           dns_answers=dns_answers, control_enabled=self.server.control_dir is not None,
                           connection_hint=connection_hint, confirmation=confirmation,
-                          confirmation_error=confirmation_error)
+                          confirmation_error=confirmation_error, managed_inspection=managed_inspection)
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -995,6 +1007,7 @@ def main():
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
     parser.add_argument("--connection-hint", type=Path, help="optional saved, unverified conntrack summary")
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
+    parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -1008,9 +1021,11 @@ def main():
         parser.error('control requires the observer log')
     if args.inventory_before is not None and args.inventory_full is None:
         parser.error('before snapshot requires --inventory-full')
+    if args.managed_declaration is not None and (args.inventory_before is None or args.inventory_full is None):
+        parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

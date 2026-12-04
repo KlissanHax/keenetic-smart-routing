@@ -16,6 +16,33 @@ from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
+    def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
+        root = Path(self.temp.name)
+        declaration, first, second = root / 'declaration.json', root / 'first.json', root / 'second.json'
+        declaration.write_text(json.dumps({'version': 1, 'group': 'scanner', 'interface': 'Wireguard0',
+                                           'entries': ['example.com']}), encoding='utf-8')
+        snapshot = {'created_at': '2026-01-01T10:00:00+00:00', 'network_changes': False,
+                    'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                    'groups': [{'name': 'scanner', 'entries': ['example.com'], 'excluded_entries': [],
+                                'routes': [{'interface': 'Wireguard0'}]}]}
+        first.write_text(json.dumps(snapshot), encoding='utf-8')
+        snapshot['created_at'] = '2026-01-01T10:01:00+00:00'
+        second.write_text(json.dumps(snapshot), encoding='utf-8')
+        self.server.inventory_before_path = first
+        self.server.inventory_full_path = second
+        self.server.managed_declaration_path = declaration
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('Проверка отдельной группы', page)
+        self.assertIn('Запись настроек недоступна', page)
+        self.assertIn('автоматическая запись ещё не реализована', page)
+        declaration.write_text('{bad json', encoding='utf-8')
+        self.assertIn('Не удалось прочитать данные; состояние не подтверждено', self.request()[2])
+
+    def test_managed_declaration_requires_two_snapshots(self):
+        with self.assertRaises(ValueError):
+            Dashboard(self.queue, managed_declaration_path='missing.json')
+
     def test_panel_does_not_schedule_check_after_oldest_evidence_expires(self):
         now = datetime.now(timezone.utc)
         first = (now - timedelta(seconds=200)).isoformat()
