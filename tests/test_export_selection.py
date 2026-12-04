@@ -29,7 +29,7 @@ class ExportSelectionTests(unittest.TestCase):
             make_selection(self.queue, ["example.com"])
 
     def test_invalid_or_internal_names_rejected(self):
-        for value in ("192.168.1.1", "router.local", "*.example.com", "example.com..", "a/../b.com"):
+        for value in ("192.168.1.1", "router.local", "*.example.com", "example.com..", "a/../b.com", "hidden.ONION."):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 make_selection({"candidates": [{"domain": value, "decision": "manual_review_only"}]}, [value])
 

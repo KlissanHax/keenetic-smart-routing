@@ -14,7 +14,7 @@ import socket
 import ssl
 import time
 from urllib.parse import urljoin, urlsplit
-from domain_policy import excluded_from_vpn
+from domain_policy import excluded_from_vpn, onion_name
 
 
 def public_ipv4(host):
@@ -115,6 +115,8 @@ def measure(domain, first, second, repeats=2, target_address=None):
         domain = domain[:-1]
     if excluded_from_vpn(domain):
         raise ValueError(".ru domains are excluded from VPN comparisons")
+    if onion_name(domain):
+        raise ValueError(".onion names require Tor and are not ordinary DNS targets")
     labels = domain.split(".")
     if len(labels) < 2 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
         raise ValueError("expected a domain name")

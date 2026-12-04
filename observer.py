@@ -14,7 +14,7 @@ from diagnose import diagnose
 from process_identity import read_identity
 from dns_reply import dns_error_from_frame
 from dns_match import QueryMatcher
-from domain_policy import excluded_from_vpn
+from domain_policy import excluded_from_vpn, onion_name
 from stop_control import open_control_dir, consume_stop, eligible_instance
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
@@ -112,7 +112,7 @@ def dispatch_observation(domain, now, seen, passive_only):
     log_event('seen', domain)
     if stop.is_set():
         return
-    if passive_only or excluded_from_vpn(domain):
+    if passive_only or excluded_from_vpn(domain) or onion_name(domain):
         seen[domain] = now
         return
     try:

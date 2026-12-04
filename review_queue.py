@@ -8,7 +8,7 @@ from pathlib import Path
 from report import load_log, summarize
 from comparison_store import MAX_FILE_BYTES
 from inventory_diff import read_bounded_file
-from domain_policy import excluded_from_vpn
+from domain_policy import excluded_from_vpn, onion_name
 
 
 ISSUES = frozenset({"http_access_denied", "http_server_or_rate_error", "http_client_error", "http_redirect_or_probe_incomplete",
@@ -21,7 +21,7 @@ def make_queue(summary, minimum=2):
         raise ValueError("minimum must be positive")
     queue = []
     for item in summary["domains"]:
-        if excluded_from_vpn(item.get("domain")):
+        if excluded_from_vpn(item.get("domain")) or onion_name(item.get("domain")):
             continue
         counts = item["counts"]
         issues = {key: value for key, value in counts.items() if key in ISSUES and value > 0}
@@ -49,8 +49,8 @@ def validate_comparison(comparison):
     """Validate all fields used when attaching a comparison."""
     if not isinstance(comparison, dict) or not isinstance(comparison.get("domain"), str):
         raise ValueError("comparison must be an interface-comparison object")
-    if excluded_from_vpn(comparison["domain"]):
-        raise ValueError(".ru domains are excluded from VPN review")
+    if excluded_from_vpn(comparison["domain"]) or onion_name(comparison["domain"]):
+        raise ValueError("domain is excluded from VPN review")
     if comparison.get("automatic_route_change") is not False or not isinstance(comparison.get("observations"), list):
         raise ValueError("comparison is missing expected safety metadata")
     target = comparison.get('target_address')
@@ -119,7 +119,7 @@ def attach_available(queue, comparisons):
         if (not isinstance(domain, str) or comparison.get("automatic_route_change") is not False
                 or not isinstance(comparison.get("observations"), list)):
             raise ValueError("invalid comparison domain")
-        if excluded_from_vpn(domain):
+        if excluded_from_vpn(domain) or onion_name(domain):
             counts["excluded"] += 1
         elif domain not in by_domain:
             counts["unmatched"] += 1

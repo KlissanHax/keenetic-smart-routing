@@ -8,6 +8,14 @@ def excluded_from_vpn(domain):
     return name == "ru" or name.endswith(".ru")
 
 
+def onion_name(domain):
+    """Tor names require Tor-aware handling, not ordinary DNS probing."""
+    if not isinstance(domain, str):
+        return False
+    name = domain.lower().rstrip('.')
+    return name == 'onion' or name.endswith('.onion')
+
+
 # Cautionary examples, not an exhaustive registry or a blocklist.
 SHARED_PLATFORM_SUFFIXES = frozenset({
     'amazonaws.com', 'cloudfront.net', 'azureedge.net', 'azurefd.net',

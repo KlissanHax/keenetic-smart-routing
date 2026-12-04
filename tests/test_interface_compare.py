@@ -71,6 +71,14 @@ class InterfaceComparisonTests(unittest.TestCase):
                 comparison.measure(domain, 'wan', 'vpn')
         resolve.assert_not_called()
 
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4')
+    def test_onion_never_triggers_ordinary_dns(self, resolve, _index):
+        for domain in ('hidden.onion', 'sub.HIDDEN.ONION.'):
+            with self.subTest(domain=domain), self.assertRaises(ValueError):
+                comparison.measure(domain, 'wan', 'vpn')
+        resolve.assert_not_called()
+
     @patch("interface_compare.socket.if_nametoindex", return_value=1)
     @patch("interface_compare.public_ipv4", return_value="1.1.1.1")
     @patch("interface_compare.request", return_value=(200, None))

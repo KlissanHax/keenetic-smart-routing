@@ -4,7 +4,7 @@ import ipaddress
 import json
 from pathlib import Path
 import re
-from domain_policy import excluded_from_vpn
+from domain_policy import excluded_from_vpn, onion_name
 from inventory_diff import read_bounded_file
 from private_file import write_private_new
 
@@ -19,6 +19,8 @@ def domain_name(value):
         name = name[:-1]
     if excluded_from_vpn(name):
         raise ValueError(".ru domains are excluded from VPN exports")
+    if onion_name(name):
+        raise ValueError(".onion names require Tor and are not ordinary VPN candidates")
     if len(name) > 253 or len(name.split(".")) < 2:
         raise ValueError("invalid domain")
     if name.endswith((".local", ".lan", ".home", ".internal", ".localhost", ".arpa")) or name.rsplit(".", 1)[1].isdigit():

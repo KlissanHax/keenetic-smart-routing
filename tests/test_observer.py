@@ -272,6 +272,13 @@ class ObserverTests(unittest.TestCase):
             events.put_nowait.assert_not_called()
             log.assert_called_once_with('seen', 'example.ru')
             self.assertEqual(seen['example.ru'], 123)
+
+    def test_onion_is_observed_but_never_queued_for_dns_probe(self):
+        seen = {}
+        with patch('observer.events') as events, patch('observer.log_event'):
+            dispatch_observation('hidden.onion', 123, seen, False)
+            events.put_nowait.assert_not_called()
+            self.assertEqual(seen['hidden.onion'], 123)
     def test_capacity_pruning_is_rate_limited(self):
         cache = {str(i): 10 for i in range(4096)}
         compacted, next_prune = compact_seen(cache, 20, 0, 60)

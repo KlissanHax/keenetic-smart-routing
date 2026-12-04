@@ -9,6 +9,13 @@ import review_queue
 
 
 class ReviewQueueTests(unittest.TestCase):
+    def test_onion_names_are_not_vpn_review_candidates(self):
+        summary = {'domains': [{'domain': name, 'last': 'time', 'counts': {'tcp_error': 2}}
+                               for name in ('hidden.onion', 'sub.HIDDEN.ONION.', 'onion.example.com')],
+                   'invalid_results': 0}
+        queue = review_queue.make_queue(summary)
+        self.assertEqual([item['domain'] for item in queue['candidates']], ['onion.example.com'])
+
     def test_comparison_timestamp_is_retained_and_bounded(self):
         queue = {"candidates": [{"domain": "example.com"}]}
         comparison = {"domain": "example.com", "observations": [], "automatic_route_change": False,
