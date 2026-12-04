@@ -234,6 +234,7 @@ def main(argv=None):
     start_worker(args.passive_only)
     deadline = time.monotonic() + args.duration_seconds
     next_heartbeat = time.monotonic() + 60
+    next_control_identity_check = time.monotonic() + 5
     rate_guard = PacketRateGuard(args.max_packets_per_second, time.monotonic())
     packet_rate_exceeded = False
     control_requested = False
@@ -251,6 +252,12 @@ def main(argv=None):
         if matcher is not None:
             matcher.prune(now)
         if control_fd is not None:
+            if now >= next_control_identity_check:
+                if not eligible_instance(control_identity):
+                    log_event('control_error', '-', 'observer_stopping')
+                    control_failed = True
+                    break
+                next_control_identity_check = now + 5
             state = control_state(control_fd, control_token)
             if state == 'requested':
                 control_requested = True

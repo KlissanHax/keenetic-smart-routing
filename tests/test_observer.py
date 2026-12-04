@@ -117,6 +117,30 @@ class ObserverTests(unittest.TestCase):
             main(['--uid', '1234', '--gid', '1234', '--control-dir', 'unused'])
         self.assertIn('"reason":"control_error"', output.getvalue())
 
+    def test_controlled_observer_stops_when_identity_becomes_unverifiable(self):
+        output = StringIO()
+        with ExitStack() as stack:
+            for name in ('setgroups', 'setgid', 'setuid', 'close'):
+                stack.enter_context(patch('observer.os.' + name, create=True))
+            stack.enter_context(patch('observer.os.getuid', return_value=1234, create=True))
+            stack.enter_context(patch('observer.os.getresuid', create=True))
+            stack.enter_context(patch('observer.os.getresgid', create=True))
+            stack.enter_context(patch('observer.socket.AF_PACKET', 17, create=True))
+            stack.enter_context(patch('observer.socket.socket'))
+            stack.enter_context(patch('observer.verify_drop_ids'))
+            stack.enter_context(patch('observer.open_control_dir', return_value=10))
+            stack.enter_context(patch('observer.read_identity', return_value={'boot_id': 'a' * 36, 'start_ticks': 1}))
+            eligible = stack.enter_context(patch('observer.eligible_instance', side_effect=[True, False]))
+            stack.enter_context(patch('observer.time.monotonic', side_effect=[0, 0, 0, 0, 6, 6]))
+            stack.enter_context(patch('observer.select.select', return_value=([], [], [])))
+            stack.enter_context(patch('observer.signal.signal'))
+            stack.enter_context(patch('observer.log_event'))
+            stack.enter_context(patch('builtins.open', return_value=StringIO('CapEff:\t0000000000000000\n')))
+            stack.enter_context(redirect_stdout(output))
+            main(['--uid', '1234', '--gid', '1234', '--control-dir', 'unused'])
+        self.assertEqual(eligible.call_count, 2)
+        self.assertIn('"reason":"control_error"', output.getvalue())
+
     def test_control_error_requires_observer_to_stop(self):
         with patch('observer.consume_stop', side_effect=[False, True, OSError('failed'), ValueError('bad')]):
             self.assertEqual(control_state(1, 'token'), 'waiting')
