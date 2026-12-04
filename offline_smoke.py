@@ -191,12 +191,24 @@ def run():
                                                                                                 original_egress)
     original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
     original_consume = observer.consume_stop
+    original_budget = (observer.stop, observer.records, observer.log_bytes, observer.log_byte_limit,
+                       observer.log_byte_limit_reached)
     class NoActiveQueue:
         def put_nowait(self, value):
             raise RuntimeError('passive mode queued an active probe')
     def no_thread(*args, **kwargs):
         raise RuntimeError('passive mode started a worker')
     try:
+        from contextlib import redirect_stdout
+        from io import StringIO
+        observer.stop = observer.threading.Event()
+        observer.records, observer.log_bytes, observer.log_byte_limit = 0, 0, 100
+        observer.log_byte_limit_reached = False
+        with redirect_stdout(StringIO()) as output:
+            observer.log_event('result', 'example.com', 'x' * 200)
+        results['log_byte_budget_stops_without_record'] = (observer.stop.is_set()
+                                                            and observer.log_byte_limit_reached
+                                                            and not output.getvalue())
         def broken_control(*_args):
             raise OSError('synthetic failure')
         observer.consume_stop = broken_control
@@ -213,6 +225,8 @@ def run():
     finally:
         observer.events, observer.log_event, observer.threading.Thread = original_events, original_log, original_thread
         observer.consume_stop = original_consume
+        (observer.stop, observer.records, observer.log_bytes, observer.log_byte_limit,
+         observer.log_byte_limit_reached) = original_budget
     return results
 
 

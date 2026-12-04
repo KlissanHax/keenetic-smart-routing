@@ -1,12 +1,13 @@
 import struct
 import subprocess
 import sys
+import threading
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import patch
 
-from observer import PacketRateGuard, argument_parser, compact_seen, control_state, dispatch_observation, main, maybe_udp_dns, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
+from observer import PacketRateGuard, argument_parser, compact_seen, control_state, dispatch_observation, log_event, main, maybe_udp_dns, name_from_query, start_worker, validate_drop_ids, verify_drop_ids
 
 
 def packet(domain="example.com"):
@@ -21,6 +22,19 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_log_byte_budget_stops_without_writing_oversized_record(self):
+        output, event = StringIO(), threading.Event()
+        with patch('observer.stop', event), patch('observer.records', 0), patch('observer.log_bytes', 0), \
+             patch('observer.log_byte_limit', 100), patch('observer.log_byte_limit_reached', False), redirect_stdout(output):
+            log_event('seen', 'example.com')
+            before = output.getvalue()
+            self.assertTrue(before)
+            log_event('result', 'example.com', 'x' * 200)
+            self.assertEqual(output.getvalue(), before)
+            self.assertTrue(event.is_set())
+            import observer
+            self.assertTrue(observer.log_byte_limit_reached)
+
     def test_controlled_observer_does_not_start_without_process_identity(self):
         output = StringIO()
         with ExitStack() as stack:

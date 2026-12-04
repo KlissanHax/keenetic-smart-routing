@@ -25,6 +25,9 @@ events = queue.Queue(maxsize=256)
 stop = threading.Event()
 records = 0
 record_limit = 5000
+log_bytes = 0
+log_byte_limit = 4 * 1024 * 1024
+log_byte_limit_reached = False
 log_lock = threading.Lock()
 
 
@@ -59,12 +62,19 @@ def control_state(fd, token):
 
 
 def log_event(stage, domain, result=''):
-    global records
+    global records, log_bytes, log_byte_limit_reached
     with log_lock:
         if records >= record_limit:
             stop.set()
             return
-        print('%s %s %s %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), stage, domain, result), flush=True)
+        line = '%s %s %s %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), stage, domain, result)
+        size = len((line + '\n').encode('utf-8'))
+        if log_bytes + size > log_byte_limit:
+            log_byte_limit_reached = True
+            stop.set()
+            return
+        print(line, flush=True)
+        log_bytes += size
         records += 1
         if records >= record_limit: stop.set()
 
@@ -309,7 +319,8 @@ def main(argv=None):
                 continue
             dispatch_observation(domain, now, seen, args.passive_only)
     reason = ('control' if control_requested else 'control_error' if control_failed else 'capture_error' if capture_failed else 'signal' if interrupted[0] is not None else
-              'packet_rate_limit' if packet_rate_exceeded else 'log_limit' if stop.is_set() else 'time_limit')
+              'packet_rate_limit' if packet_rate_exceeded else 'log_byte_limit' if log_byte_limit_reached else
+              'log_limit' if stop.is_set() else 'time_limit')
     if control_fd is not None:
         os.close(control_fd)
     try:

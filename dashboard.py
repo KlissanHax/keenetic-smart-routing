@@ -531,7 +531,7 @@ class Handler(BaseHTTPRequestHandler):
         if (event and (event['pid'], event['identity'], event['control_token']) == watched
                 and event['stage'] == 'stopped' and instance_ended(event['pid'], event['identity']) is True):
             reason = {'control': 'по запросу из панели', 'signal': 'по сигналу',
-                      'log_limit': 'по лимиту записей', 'time_limit': 'по лимиту времени',
+                      'log_limit': 'по лимиту записей', 'log_byte_limit': 'по лимиту размера журнала', 'time_limit': 'по лимиту времени',
                       'packet_rate_limit': 'из-за высокой частоты пакетов',
                       'control_error': 'из-за ошибки канала остановки',
                       'capture_error': 'из-за ошибки наблюдения за пакетами'}.get(event['reason'], 'по неизвестной причине')
@@ -643,6 +643,8 @@ class Handler(BaseHTTPRequestHandler):
                     state += ' Режим по журналу: активные проверки доменов.'
                 if lifecycle.get('reason') == 'packet_rate_limit':
                     state += ' В журнале указана остановка из-за высокой частоты пакетов.'
+                elif lifecycle.get('reason') == 'log_byte_limit':
+                    state += ' В журнале указана остановка по лимиту размера журнала.'
                 elif lifecycle.get('reason') == 'control_error':
                     state += ' В журнале указана остановка из-за ошибки канала управления.'
                 elif lifecycle.get('reason') == 'capture_error':
