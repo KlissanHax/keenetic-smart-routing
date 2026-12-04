@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from inventory_diff import compare, read_bounded_file
+from inventory_diff import compare, load_snapshot, read_bounded_file
 
 
 def sample():
@@ -13,6 +15,22 @@ def sample():
 
 
 class InventoryDiffTests(unittest.TestCase):
+    def test_snapshot_changed_during_read_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'snapshot.json'
+            path.write_text('{"network_changes": false, "groups": []}', encoding='utf-8')
+            real = os.fstat
+            calls = []
+            def fstat(fd):
+                result = real(fd)
+                calls.append(1)
+                if len(calls) == 3:
+                    return SimpleNamespace(st_dev=result.st_dev, st_ino=result.st_ino, st_size=result.st_size + 1,
+                                           st_mtime_ns=result.st_mtime_ns, st_ctime_ns=result.st_ctime_ns)
+                return result
+            with patch('inventory_diff.os.fstat', side_effect=fstat), self.assertRaises(ValueError):
+                load_snapshot(path)
+
     def test_bounded_input_rejects_directory_and_oversize_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)

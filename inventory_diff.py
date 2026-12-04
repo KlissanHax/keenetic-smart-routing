@@ -27,18 +27,24 @@ def open_regular_file(path):
         raise
 
 
-def read_bounded_file(path, limit):
+def read_bounded_file(path, limit, require_stable=False):
     with open_regular_file(path) as source:
-        if os.fstat(source.fileno()).st_size > limit:
+        before = os.fstat(source.fileno())
+        if before.st_size > limit:
             raise ValueError('input must be a bounded regular file')
         raw = source.read(limit + 1)
+        if require_stable:
+            after = os.fstat(source.fileno())
+            fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+            if any(getattr(before, field) != getattr(after, field) for field in fields):
+                raise ValueError('input changed while being read')
     if len(raw) > limit:
         raise ValueError('input exceeds size limit')
     return raw
 
 
 def load_snapshot(path):
-    return json.loads(read_bounded_file(path, MAX_BYTES).decode('utf-8-sig'))
+    return json.loads(read_bounded_file(path, MAX_BYTES, require_stable=True).decode('utf-8-sig'))
 
 
 def normalize(snapshot):
