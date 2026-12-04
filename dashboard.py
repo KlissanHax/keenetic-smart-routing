@@ -24,6 +24,7 @@ from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity
 from managed_group_guard import inspect as inspect_managed_group
+from mutation_audit import audit as audit_mutation
 from domain_policy import gaming_platform_scope, shared_platform_scope
 from passive_review import passive_choices
 from verify_import import verify as verify_import
@@ -505,6 +506,12 @@ class Handler(BaseHTTPRequestHandler):
                                'и не меняется маршрут.</p>' + passive_options)
         verification_input = ('<p><label>Группа для сверки снимков до и после (необязательно): '
                               '<input name="target_group" maxlength="253" autocomplete="off"></label></p>'
+                              '<p><label>Результат предполагаемой операции (необязательно): '
+                              '<select name="operation_result"><option value="">Не указан</option>'
+                              '<option value="success">Получен ответ об успехе</option>'
+                              '<option value="error">Получена ошибка</option>'
+                              '<option value="unknown">Ответ неизвестен</option></select></label></p>'
+                              '<p>Для разбора операции выбери один домен. Панель ничего не выполняет.</p>'
                               if self.server.inventory_before_path is not None else '')
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр выбранных доменов</h1>'
                           '<p>Выбери до 30 имён. Домен и его поддомены могут затронуть другие сервисы; '
@@ -796,23 +803,29 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get_all('Origin', []) != ['http://127.0.0.1:' + str(self.server.server_port)]
                     or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
                 return self.reply(403, 'Invalid request')
-            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=34)
+            form = parse_qsl(raw.decode('ascii'), keep_blank_values=True, strict_parsing=True, max_num_fields=35)
             tokens = [value for key, value in form if key == 'token']
             names = [value for key, value in form if key == 'domain']
             passive_names = [value for key, value in form if key == 'passive']
             manual_values = [value for key, value in form if key == 'manual_domain']
             groups = [value for key, value in form if key == 'target_group']
+            operation_values = [value for key, value in form if key == 'operation_result']
             limits = [value for key, value in form if key == 'limit']
-            if (any(key not in ('token', 'domain', 'passive', 'manual_domain', 'limit', 'target_group') for key, _ in form)
-                    or len(tokens) != 1 or len(manual_values) > 1 or len(limits) > 1 or len(groups) > 1):
+            if (any(key not in ('token', 'domain', 'passive', 'manual_domain', 'limit', 'target_group', 'operation_result') for key, _ in form)
+                    or len(tokens) != 1 or len(manual_values) > 1 or len(limits) > 1 or len(groups) > 1 or len(operation_values) > 1):
                 raise ValueError('invalid selection')
             target_group = groups[0] if groups else ''
+            operation_result = operation_values[0] if operation_values else ''
+            if operation_result not in ('', 'success', 'error', 'unknown') or (operation_result and not target_group):
+                raise ValueError('invalid operation result')
             if (len(target_group) > 253 or any(ord(char) < 32 or ord(char) == 127 for char in target_group)
                     or (target_group and self.server.inventory_before_path is None)):
                 raise ValueError('invalid target group')
             manual = domain_name(manual_values[0]) if manual_values and manual_values[0] else None
             if not 1 <= len(names) + len(passive_names) + bool(manual) <= 30:
                 raise ValueError('invalid selection')
+            if operation_result and len(names) + len(passive_names) + bool(manual) != 1:
+                raise ValueError('operation review requires one domain')
             limit_text = limits[0] if limits else ''
             if limit_text and (not re.fullmatch(r'[0-9]{1,5}', limit_text) or not 1 <= int(limit_text) <= 10000):
                 raise ValueError('invalid limit')
@@ -1000,6 +1013,21 @@ class Handler(BaseHTTPRequestHandler):
                                      '; их интерфейсы нужно проверить отдельно.</p><details><summary>Текстовые изменения</summary><pre>' +
                                      escape(json.dumps(verification['observed_changes'], ensure_ascii=False, indent=2)) +
                                      '</pre></details>')
+                if operation_result:
+                    try:
+                        operation = audit_mutation(before_snapshot, after_snapshot, target_group, selected[0], operation_result)
+                        labels = {'post_state_unavailable': 'снимок после операции недоступен',
+                                  'snapshots_not_comparable': 'источники или порядок времени снимков не подтверждены',
+                                  'no_text_change_observed': 'текстовых изменений в снимке не обнаружено',
+                                  'unexpected_text_changes': 'обнаружены неожиданные текстовые изменения',
+                                  'expected_text_change_observed_after_success': 'в снимке видно ожидаемое изменение после ответа об успехе',
+                                  'expected_text_change_observed_after_error': 'в снимке видно ожидаемое изменение несмотря на ответ об ошибке',
+                                  'expected_text_change_observed_after_unknown_result': 'в снимке видно ожидаемое изменение при неизвестном ответе'}
+                        verification_html += ('<h2>Разбор предполагаемой операции</h2><p>' + escape(labels[operation['state']]) +
+                                              '. Это данные из файлов и указанный тобой ответ, не проверка роутера. '
+                                              'Повтор команды и автоматический откат не разрешены.</p>')
+                    except (ValueError, TypeError, OverflowError):
+                        verification_html += '<p>Не удалось разобрать операцию; повтор команды и автоматический откат не разрешены.</p>'
             except (OSError, UnicodeError, ValueError, TypeError):
                 verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '

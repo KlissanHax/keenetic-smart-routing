@@ -818,6 +818,17 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Кандидаты на удаление при ручном откате: new.example', page)
         self.assertIn('фактический маршрут и остальные настройки роутера не проверены', page)
         self.assertIn('Снимки могут отличаться от действующего состояния', page)
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        _, _, page = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&manual_domain=new.example&target_group=vpn&operation_result=error')
+        self.assertIn('ожидаемое изменение несмотря на ответ об ошибке', page)
+        self.assertIn('Повтор команды и автоматический откат не разрешены', page)
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        code, _, _ = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&manual_domain=new.example&operation_result=error')
+        self.assertEqual(code, 400)
         after['source_commands'] = ['show rc object-group fqdn', 'show rc dns-proxy route']
         after_path.write_text(json.dumps(after), encoding='utf-8')
         self.request(path='/selection')
