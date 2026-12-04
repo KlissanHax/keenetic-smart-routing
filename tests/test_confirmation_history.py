@@ -1,4 +1,5 @@
 import copy
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from confirmation_history import combine
+from dashboard import read_confirmation
 
 
 def item(time, direct):
@@ -64,3 +66,18 @@ class ConfirmationHistoryTests(unittest.TestCase):
             self.assertFalse(json.loads(data)['automatically_approved'])
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertEqual((root / 'history.json').read_bytes(), data)
+
+    def test_long_history_is_accepted_by_panel_and_recomputed(self):
+        now = datetime.now(timezone.utc)
+        observations = [item((now - timedelta(minutes=delta)).isoformat(), status)
+                        for delta, status in ((15, 200), (10, 403), (5, 403), (1, 403))]
+        history = combine([series(*observations[:2]), series(*observations[2:])],
+                          300, 3600, now.isoformat())
+        history['review']['state'] = 'repeated_difference_manual_review'  # Do not trust stored conclusion.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'history.json'
+            path.write_text(json.dumps(history), encoding='utf-8')
+            result = read_confirmation(path)
+        self.assertEqual(result['comparison_count'], 4)
+        self.assertEqual(result['state'], 'inconclusive')
+        self.assertFalse(result['blocking_confirmed'])

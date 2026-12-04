@@ -25,6 +25,7 @@ def run():
     from chunk_selection import chunks
     from conntrack_hint import summarize as conntrack_summary
     from confirmation import evaluate as evaluate_history
+    from confirmation_history import combine as combine_history
     import interface_compare
     import confirmation_runner
     import diagnose as diagnosis
@@ -48,6 +49,15 @@ def run():
     confirmation = evaluate_history(history, 300, '2026-01-01T00:06:00+00:00', 3600)
     results['historical_recovery_not_approved'] = (confirmation['state'] == 'first_interface_root_responded_latest'
                                                      and confirmation['automatically_approved'] is False)
+    def envelope(entries):
+        return {'review': {'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False},
+                'comparisons': entries, 'error_type': None, 'network_changes': False, 'automatically_approved': False}
+    newer_failure = [historical('2026-01-01T00:10:00+00:00', 403),
+                     historical('2026-01-01T00:15:00+00:00', 403)]
+    combined = combine_history([envelope(history), envelope(newer_failure)], 300, 3600,
+                               '2026-01-01T00:16:00+00:00')
+    results['prior_recovery_not_forgotten'] = (combined['review']['state'] == 'inconclusive'
+                                                and combined['automatically_approved'] is False)
     failure_history = [historical('2026-01-01T00:00:00+00:00', 403),
                        historical('2026-01-01T00:05:00+00:00', 403)]
     for item in failure_history:
