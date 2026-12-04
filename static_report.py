@@ -218,6 +218,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 '. Первый интерфейс: ' + text(confirmation['first_interface']) +
                                 '; второй: ' + text(confirmation['second_interface']) + '. Записей: ' +
                                 str(confirmation['comparison_count']) + '; последняя: ' + text(confirmation['latest_started_at']) +
+                                ('. Пользовательская метка сети: ' + text(confirmation['context_label'])
+                                 if confirmation.get('context_label') else '. Метка сети не задана') +
                                 ('. Последний ответ 2xx на первом интерфейсе: ' + text(confirmation['last_first_interface_root_2xx_at'])
                                  if confirmation.get('last_first_interface_root_2xx_at') else '. Ответ 2xx на первом интерфейсе в истории не указан') +
                                 ('. Рекомендуемое время следующей проверки не ранее ' + text(confirmation['display_next_check']) +

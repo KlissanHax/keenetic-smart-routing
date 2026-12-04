@@ -105,12 +105,17 @@ class DashboardTests(unittest.TestCase):
                                      {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
         envelope = {'review': data, 'comparisons': [comparison(data['earliest_started_at']),
                                                     comparison(data['latest_started_at'])], 'error_type': None,
-                    'network_changes': False, 'automatically_approved': False}
+                    'network_changes': False, 'automatically_approved': False, 'context_label': 'home'}
         path.write_text(json.dumps(envelope), encoding='utf-8')
         envelope_page = self.request()[2]
         self.assertIn('Повторяющееся отличие — только для ручной проверки', envelope_page)
         self.assertIn('Отдельные проверки', envelope_page)
+        self.assertIn('Пользовательская метка сети: home', envelope_page)
         self.assertIn('первый — HTTP-отказ (403); второй — 200', envelope_page)
+        envelope['context_label'] = '<script>'
+        path.write_text(json.dumps(envelope), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
+        envelope['context_label'] = 'home'
         del envelope['error_type']
         path.write_text(json.dumps(envelope), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])

@@ -183,6 +183,9 @@ def read_confirmation(path):
                 or 'error_type' not in data
                 or not isinstance(data.get('comparisons'), list) or len(data['comparisons']) > 20):
             raise ValueError('invalid confirmation run')
+        context = data.get('context_label')
+        if context is not None and (not isinstance(context, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context)):
+            raise ValueError('invalid network context label')
         error = data.get('error_type')
         if error is not None:
             if not isinstance(error, str) or not 1 <= len(error) <= 80 or data['review'] is not None:
@@ -201,6 +204,9 @@ def read_confirmation(path):
         review = data['review']
         data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),
                                      datetime.now(timezone.utc).isoformat(), review.get('max_age_seconds'))
+        data['context_label'] = context
+    elif isinstance(data, dict):
+        data.pop('context_label', None)  # A summary alone cannot bind a series to a context.
     states = ('first_interface_root_responded_latest', 'repeated_difference_manual_review',
               'waiting_for_spacing', 'inconclusive', 'inconclusive_future_timestamp', 'stale_history')
     if (not isinstance(data, dict) or data.get('state') not in states
