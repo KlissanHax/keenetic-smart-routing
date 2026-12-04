@@ -12,6 +12,7 @@ from verify_import import snapshot_source, timestamps_ordered
 NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
 MAX_ENTRIES = 300
 MAX_OVERLAP_COMPARISONS = 50000
+MAX_OTHER_ENTRIES = 5000
 
 
 def inspect(manifest, first, second):
@@ -49,19 +50,20 @@ def inspect(manifest, first, second):
             blockers.append('declared_interface_not_unique')
     other_entries = [name.lower().rstrip('.') for group_name, item in current.items() if group_name != manifest['group']
                      for name in item['entries'] | item['excluded_entries']]
-    ip_entry_count = 0
-    for name in other_entries:
-        try:
-            ipaddress.ip_network(name, strict=False)
-        except ValueError:
-            continue
-        ip_entry_count += 1
-    if ip_entry_count:
-        blockers.append('cross_group_ip_entries_not_checked')
     overlap_count = None
-    if len(entries) * len(other_entries) > MAX_OVERLAP_COMPARISONS:
+    ip_entry_count = None
+    if len(other_entries) > MAX_OTHER_ENTRIES or len(entries) * len(other_entries) > MAX_OVERLAP_COMPARISONS:
         blockers.append('cross_group_review_limit_exceeded')
     else:
+        ip_entry_count = 0
+        for name in other_entries:
+            try:
+                ipaddress.ip_network(name, strict=False)
+            except ValueError:
+                continue
+            ip_entry_count += 1
+        if ip_entry_count:
+            blockers.append('cross_group_ip_entries_not_checked')
         overlap_count = sum(1 for candidate in entries for name in other_entries
                             if candidate.endswith(name) or name.endswith(candidate))
         if overlap_count:

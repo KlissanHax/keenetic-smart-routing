@@ -84,6 +84,20 @@ class ManagedGroupGuardTests(unittest.TestCase):
         self.assertIsNone(result['cross_group_textual_overlaps'])
         self.assertFalse(result['ready_to_apply'])
 
+    def test_many_other_entries_are_bounded_even_for_empty_managed_group(self):
+        empty = manifest()
+        empty['entries'] = []
+        self.first['groups'][0]['entries'] = []
+        self.second['groups'][0]['entries'] = []
+        other = {'name': 'user', 'entries': ['other.example'], 'excluded_entries': [], 'routes': []}
+        self.first['groups'].append(other)
+        self.second['groups'].append(other)
+        with patch('managed_group_guard.MAX_OTHER_ENTRIES', 0):
+            result = inspect(empty, self.first, self.second)
+        self.assertIn('cross_group_review_limit_exceeded', result['blockers'])
+        self.assertIsNone(result['cross_group_textual_overlaps'])
+        self.assertIsNone(result['cross_group_ip_entries'])
+
     def test_ip_and_subnet_entries_are_flagged_without_exposing_them(self):
         other = {'name': 'user', 'entries': ['8.8.8.8', '1.1.1.0/24'], 'excluded_entries': [], 'routes': []}
         self.first['groups'].append(other)
