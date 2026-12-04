@@ -52,7 +52,7 @@ def main():
     try:
         if len(args.series) > MAX_SERIES:
             raise ValueError('too many series')
-        payloads = [read_bounded_file(path, 65536) for path in args.series]
+        payloads = [read_bounded_file(path, 65536, require_stable=True) for path in args.series]
         if sum(map(len, payloads)) > 512 * 1024:
             raise ValueError('series files exceed total size limit')
         entries = [json.loads(payload.decode('utf-8-sig')) for payload in payloads]

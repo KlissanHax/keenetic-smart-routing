@@ -175,7 +175,7 @@ def read_connection_hint(path):
 
 
 def read_confirmation(path):
-    data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
+    data = json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
     if isinstance(data, dict) and 'review' in data:
         if (data.get('network_changes') is not False or data.get('automatically_approved') is not False
                 or 'error_type' not in data

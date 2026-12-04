@@ -89,8 +89,8 @@ def main():
     parser.add_argument('domains', nargs='+')
     args = parser.parse_args()
     try:
-        queue = json.loads(read_bounded_file(args.queue, MAX_QUEUE_BYTES).decode('utf-8-sig'))
-        confirmation = (json.loads(read_bounded_file(args.confirmation, 65536).decode('utf-8-sig'))
+        queue = json.loads(read_bounded_file(args.queue, MAX_QUEUE_BYTES, require_stable=True).decode('utf-8-sig'))
+        confirmation = (json.loads(read_bounded_file(args.confirmation, 65536, require_stable=True).decode('utf-8-sig'))
                         if args.confirmation else None)
         print(json.dumps(plan(queue, load_snapshot(args.snapshot), args.group, args.domains, args.limit,
                               confirmation_run=confirmation), ensure_ascii=False, indent=2))

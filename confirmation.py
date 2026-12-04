@@ -178,7 +178,7 @@ def main():
     try:
         if len(args.comparisons) > 20:
             raise ValueError('at most 20 saved comparisons')
-        payloads = [read_bounded_file(path, 128 * 1024) for path in args.comparisons]
+        payloads = [read_bounded_file(path, 128 * 1024, require_stable=True) for path in args.comparisons]
         if sum(map(len, payloads)) > 1024 * 1024:
             raise ValueError('comparison files exceed size limit')
         data = [json.loads(payload.decode('utf-8-sig')) for payload in payloads]
