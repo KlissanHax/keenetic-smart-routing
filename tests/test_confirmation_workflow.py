@@ -9,10 +9,37 @@ import unittest
 from unittest.mock import patch
 
 from confirmation_runner import run
-from dashboard import Dashboard
+from confirmation_history import combine
+from dashboard import Dashboard, read_confirmation
+from import_plan import plan
 
 
 class ConfirmationWorkflowTests(unittest.TestCase):
+    def test_separate_series_cannot_hide_recent_recovery_from_plan_or_panel(self):
+        now = datetime.now(timezone.utc)
+        def comparison(minutes, status):
+            return {'domain': 'example.com', 'started_at': (now - timedelta(minutes=minutes)).isoformat(),
+                    'target_address': '8.8.8.8', 'automatic_route_change': False, 'egress_distinct': True,
+                    'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': status}]},
+                                     {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
+        def series(*items):
+            return {'review': {'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False},
+                    'comparisons': list(items), 'network_changes': False, 'automatically_approved': False, 'error_type': None}
+        old = series(comparison(12, 200))
+        new = series(comparison(6, 403), comparison(1, 403))
+        history = combine([old, new], 300, 3600, now.isoformat())
+        queue = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}
+        snapshot = {'created_at': 'synthetic', 'network_changes': False,
+                    'groups': [{'name': 'vpn', 'entries': [], 'excluded_entries': [], 'routes': []}]}
+        result = plan(queue, snapshot, 'vpn', ['example.com'], 300, history, now=now.isoformat())
+        self.assertEqual(result['confirmation_review']['state'], 'inconclusive')
+        self.assertFalse(result['automatically_approved'])
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / 'history.json'
+            report.write_text(json.dumps(history), encoding='utf-8')
+            self.assertEqual(read_confirmation(report)['state'], 'inconclusive')
+        self.assertFalse(history['network_changes'])
+
     def test_synthetic_recovery_is_visible_without_route_changes(self):
         base = datetime.now(timezone.utc) - timedelta(minutes=3)
         ticks, calls = [0.0], []
