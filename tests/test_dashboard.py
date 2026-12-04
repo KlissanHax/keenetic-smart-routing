@@ -65,6 +65,9 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Повторяющееся отличие — только для ручной проверки', envelope_page)
         self.assertIn('Отдельные проверки', envelope_page)
         self.assertIn('первый — HTTP-отказ; второй — 200', envelope_page)
+        del envelope['error_type']
+        path.write_text(json.dumps(envelope), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
         envelope['error_type'] = 'OSError'
         path.write_text(json.dumps(envelope), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])

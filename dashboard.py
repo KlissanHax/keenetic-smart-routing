@@ -178,6 +178,7 @@ def read_confirmation(path):
     data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
     if isinstance(data, dict) and 'review' in data:
         if (data.get('network_changes') is not False or data.get('automatically_approved') is not False
+                or 'error_type' not in data
                 or not isinstance(data.get('comparisons'), list) or len(data['comparisons']) > 20):
             raise ValueError('invalid confirmation run')
         error = data.get('error_type')

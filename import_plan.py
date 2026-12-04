@@ -45,7 +45,7 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
         if (len(selected) != 1 or not isinstance(confirmation_run, dict)
                 or confirmation_run.get('network_changes') is not False
                 or confirmation_run.get('automatically_approved') is not False
-                or confirmation_run.get('error_type') is not None
+                or 'error_type' not in confirmation_run or confirmation_run.get('error_type') is not None
                 or not isinstance(confirmation_run.get('review'), dict)
                 or not isinstance(confirmation_run.get('comparisons'), list)
                 or not 1 <= len(confirmation_run['comparisons']) <= 20):

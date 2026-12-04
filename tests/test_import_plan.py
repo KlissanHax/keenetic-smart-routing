@@ -64,6 +64,10 @@ class ImportPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
         broken = series()
+        del broken['error_type']
+        with self.assertRaises(ValueError):
+            plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
+        broken = series()
         broken['review']['target_route_verified'] = True
         with self.assertRaises(ValueError):
             plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
