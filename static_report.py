@@ -127,8 +127,10 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         first = candidate.get('first_observed')
         if isinstance(first, str) and len(first) <= 40:
             latest_text = 'первая запись: ' + first + '; последняя: ' + latest_text
+        order_warning = ('; порядок времени не подтверждён'
+                         if candidate.get('log_time_order_uncertain') is not False else '')
         cells = [candidate.get("domain", ""), signals, comparison_text(comparison),
-                 latest_text + str(candidate.get("last_observed", ""))]
+                 latest_text + str(candidate.get("last_observed", "")) + order_warning]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
     if live:

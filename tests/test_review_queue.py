@@ -9,6 +9,14 @@ import review_queue
 
 
 class ReviewQueueTests(unittest.TestCase):
+    def test_old_or_unordered_log_is_not_assumed_chronological(self):
+        for marker in (True, None):
+            item = {'domain': 'example.com', 'last': 'time', 'counts': {'tcp_error': 2}}
+            if marker is not None:
+                item['log_time_order_uncertain'] = marker
+            queue = review_queue.make_queue({'domains': [item], 'invalid_results': 0})
+            self.assertTrue(queue['candidates'][0]['log_time_order_uncertain'])
+
     def test_onion_names_are_not_vpn_review_candidates(self):
         summary = {'domains': [{'domain': name, 'last': 'time', 'counts': {'tcp_error': 2}}
                                for name in ('hidden.onion', 'sub.HIDDEN.ONION.', 'onion.example.com')],

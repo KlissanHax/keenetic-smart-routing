@@ -42,6 +42,7 @@ class ImportPlanTests(unittest.TestCase):
         self.assertEqual(result['last_log_record_http_response'], ['new.example'])
         self.assertIsNone(result['confirmation_review'])
         self.assertFalse(result['automatically_approved'])
+        self.assertEqual(result['log_time_order_unverified'], ['new.example'])
 
     def test_confirmation_is_recomputed_and_never_approves_a_route(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')):

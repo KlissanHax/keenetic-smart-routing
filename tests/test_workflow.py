@@ -13,6 +13,18 @@ import static_report
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_out_of_order_recovery_is_visible_in_the_review(self):
+        bad = {'domain': 'example.com', 'attempts': [{'code': 'tcp_timeout'}]}
+        good = {'domain': 'example.com', 'attempts': [{'code': 'ok', 'http_status': 200}]}
+        lines = ['2026-12-02 12:00:00 result example.com ' + json.dumps(bad),
+                 '2026-12-02 12:01:00 result example.com ' + json.dumps(bad),
+                 '2026-12-02 11:59:00 result example.com ' + json.dumps(good)]
+        queue = review_queue.make_queue(report.summarize(lines))
+        self.assertTrue(queue['candidates'][0]['log_time_order_uncertain'])
+        page = static_report.render(queue)
+        self.assertIn('порядок времени не подтверждён', page)
+        self.assertEqual(export_selection.make_selection(queue, ['example.com']), ['example.com'])
+
     def test_passive_error_through_explicit_review_and_simulated_comparison(self):
         prefix = '2026-12-02 12:00:00 dns_reply '
         lines = [prefix + 'example.com {"type":"A","response":"NXDOMAIN","query_match":true}',

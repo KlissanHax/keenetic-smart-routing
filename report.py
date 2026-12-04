@@ -1,6 +1,7 @@
 """Summarize observer output locally without modifying network settings."""
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime
 import json
 import re
 from pathlib import Path
@@ -50,7 +51,8 @@ def verdict(result):
 
 
 def summarize(lines):
-    domains = defaultdict(lambda: {"counts": Counter(), "first": None, "last": None, "last_result": None})
+    domains = defaultdict(lambda: {"counts": Counter(), "first": None, "last": None, "last_result": None,
+                                   "last_parsed_time": None, "log_time_order_uncertain": False})
     passive = defaultdict(Counter)
     passive_matched = defaultdict(Counter)
     seen = {}
@@ -118,11 +120,19 @@ def summarize(lines):
         item = domains[parts[3]]
         item["counts"][group] += 1
         timestamp = (parts[0] + " " + parts[1])[:40]
+        try:
+            parsed_time = datetime.strptime(timestamp, '%Y-%m-%d %H:%M:%S')
+            if item['last_parsed_time'] is not None and parsed_time < item['last_parsed_time']:
+                item['log_time_order_uncertain'] = True
+            item['last_parsed_time'] = parsed_time
+        except ValueError:
+            item['log_time_order_uncertain'] = True
         if item['first'] is None:
             item['first'] = timestamp
         item["last"] = timestamp
         item["last_result"] = group
     return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
+                         "log_time_order_uncertain": item["log_time_order_uncertain"],
                          "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,

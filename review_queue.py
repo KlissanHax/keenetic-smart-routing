@@ -31,6 +31,7 @@ def make_queue(summary, minimum=2):
                           "signals": issues, "all_results": counts, "last_observed": item["last"],
                           "first_observed": item.get("first"),
                           "last_result": item.get("last_result"),
+                          "log_time_order_uncertain": item.get("log_time_order_uncertain") is not False,
                           "passive_dns_replies": item.get("passive_dns_replies", {}),
                           "decision": "manual_review_only"})
     queue.sort(key=lambda row: (-row["issue_count"], row["domain"]))

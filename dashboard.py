@@ -484,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                         last = item.get('last_result')
                         if isinstance(last, str) and last in SIGNAL_LABELS:
                             detail.append('последняя запись: ' + SIGNAL_LABELS[last])
+                        if item.get('log_time_order_uncertain') is not False:
+                            detail.append('порядок времени не подтверждён')
                         evidence[name] = '; '.join(detail)
                         if len(names) >= 1000:
                             break
@@ -863,6 +865,12 @@ class Handler(BaseHTTPRequestHandler):
         response_warning = (('В последней записи журнала зафиксирован HTTP-ответ для: ' + ', '.join(responded) +
                              '. Это историческая запись, а не проверка текущего доступа или маршрута; '
                              'возможно, сбой уже прошёл.') if responded else '')
+        uncertain_order = [name for name in selected if any(
+            isinstance(entry, dict) and entry.get('domain') == name and entry.get('log_time_order_uncertain') is not False
+            for entry in queue['candidates'])]
+        if uncertain_order:
+            response_warning += (' Порядок времени записей не подтверждён для: ' + ', '.join(uncertain_order) +
+                                 '; последняя строка не обязательно является самой свежей проверкой.')
         if self.server.confirmation_path is not None:
             try:
                 confirmation = read_confirmation(self.server.confirmation_path)

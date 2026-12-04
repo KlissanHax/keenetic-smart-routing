@@ -80,6 +80,14 @@ class ReportTests(unittest.TestCase):
         item = report.summarize([first, second])['domains'][0]
         self.assertEqual(item['first'], '2026-11-30 12:00:00')
         self.assertEqual(item['last'], '2026-11-30 11:00:00')
+        self.assertTrue(item['log_time_order_uncertain'])
+
+    def test_bad_timestamp_makes_log_order_uncertain(self):
+        first = line('example.com', [{'code': 'tcp_timeout'}])
+        bad = first.replace('2026-11-30', '2026-99-99', 1)
+        item = report.summarize([first, bad])['domains'][0]
+        self.assertTrue(item['log_time_order_uncertain'])
+        self.assertEqual(item['counts']['tcp_error'], 2)
 
     def test_passive_dns_reply_is_separate_from_probe_verdict(self):
         reply = '2026-11-30 12:00:00 dns_reply example.com {"type":"A","response":"NXDOMAIN"}'

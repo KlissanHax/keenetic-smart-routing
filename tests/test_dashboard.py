@@ -544,6 +544,8 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('последней записи журнала зафиксирован HTTP-ответ', page)
         self.assertIn('не проверка текущего доступа или маршрута', page)
+        self.assertIn('Порядок времени записей не подтверждён', page)
+        self.assertIn('последняя строка не обязательно является самой свежей', page)
 
     def test_selection_does_not_present_one_domains_review_as_covering_others(self):
         self.queue.write_text(json.dumps({'candidates': [
