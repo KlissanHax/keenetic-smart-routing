@@ -22,6 +22,11 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch('observer.stop', threading.Event())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_log_byte_budget_stops_without_writing_oversized_record(self):
         output, event = StringIO(), threading.Event()
         with patch('observer.stop', event), patch('observer.records', 0), patch('observer.log_bytes', 0), \
@@ -237,6 +242,28 @@ class ObserverTests(unittest.TestCase):
             thread.return_value.start.assert_called_once_with()
             events.put_nowait.assert_called_once_with('example.com')
             self.assertEqual(log.call_count, 2)
+
+    def test_limit_reached_while_logging_does_not_queue_active_probe(self):
+        event = threading.Event()
+        def reached_limit(*_args):
+            event.set()
+        with patch('observer.stop', event), patch('observer.events') as events, \
+             patch('observer.log_event', side_effect=reached_limit):
+            dispatch_observation('example.com', 123, {}, False)
+            events.put_nowait.assert_not_called()
+
+    def test_worker_does_not_start_queued_probe_after_stop(self):
+        from observer import worker
+        event = threading.Event()
+        def stop_while_waiting(**_kwargs):
+            event.set()
+            return 'example.com'
+        with patch('observer.stop', event), patch('observer.events') as events, \
+             patch('observer.diagnose') as diagnose:
+            events.get.side_effect = stop_while_waiting
+            worker()
+            diagnose.assert_not_called()
+            events.task_done.assert_called_once_with()
 
     def test_ru_is_never_queued_even_if_active_mode_is_enabled(self):
         seen = {}

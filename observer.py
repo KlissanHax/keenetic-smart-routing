@@ -85,9 +85,16 @@ def log_event(stage, domain, result=''):
         if records >= record_limit: stop.set()
 
 def worker():
-    while True:
-        domain = events.get()
+    while not stop.is_set():
         try:
+            domain = events.get(timeout=0.25)
+        except queue.Empty:
+            continue
+        try:
+            # A stop may have arrived while waiting for an item.  In-flight
+            # probes cannot be interrupted here, but queued ones must not start.
+            if stop.is_set():
+                continue
             result = diagnose(domain)
             log_event('result', domain, json.dumps(result, ensure_ascii=True, separators=(',', ':')))
         except Exception as e:
@@ -103,6 +110,8 @@ def start_worker(passive_only):
 
 def dispatch_observation(domain, now, seen, passive_only):
     log_event('seen', domain)
+    if stop.is_set():
+        return
     if passive_only or excluded_from_vpn(domain):
         seen[domain] = now
         return
@@ -328,6 +337,7 @@ def main(argv=None):
               'packet_rate_limit' if packet_rate_exceeded else 'log_write_error' if log_write_failed else
               'log_byte_limit' if log_byte_limit_reached else
               'log_limit' if stop.is_set() else 'time_limit')
+    stop.set()
     if control_fd is not None:
         os.close(control_fd)
     try:

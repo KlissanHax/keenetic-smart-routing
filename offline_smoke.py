@@ -240,6 +240,7 @@ def run():
             raise OSError('synthetic failure')
         observer.consume_stop = broken_control
         results['broken_control_requests_safe_stop'] = observer.control_state(1, 'synthetic') == 'error'
+        observer.stop.clear()
         observer.events = NoActiveQueue()
         observer.log_event = lambda *args: None
         observer.threading.Thread = no_thread
