@@ -21,6 +21,33 @@ def packet(domain="example.com"):
 
 
 class ObserverTests(unittest.TestCase):
+    def test_controlled_observer_does_not_start_without_process_identity(self):
+        output = StringIO()
+        with ExitStack() as stack:
+            for name in ('setgroups', 'setgid', 'setuid'):
+                stack.enter_context(patch('observer.os.' + name, create=True))
+            close = stack.enter_context(patch('observer.os.close'))
+            stack.enter_context(patch('observer.os.getuid', return_value=1234, create=True))
+            stack.enter_context(patch('observer.os.getresuid', create=True))
+            stack.enter_context(patch('observer.os.getresgid', create=True))
+            stack.enter_context(patch('observer.socket.AF_PACKET', 17, create=True))
+            sock = stack.enter_context(patch('observer.socket.socket')).return_value
+            stack.enter_context(patch('observer.verify_drop_ids'))
+            stack.enter_context(patch('observer.open_control_dir', return_value=10))
+            stack.enter_context(patch('observer.read_identity', return_value=None))
+            worker = stack.enter_context(patch('observer.start_worker'))
+            logger = stack.enter_context(patch('observer.log_event'))
+            stack.enter_context(patch('builtins.open', return_value=StringIO('CapEff:\t0000000000000000\n')))
+            stack.enter_context(redirect_stdout(output))
+            stack.enter_context(redirect_stderr(StringIO()))
+            with self.assertRaises(SystemExit):
+                main(['--uid', '1234', '--gid', '1234', '--control-dir', 'unused'])
+        close.assert_called_once_with(10)
+        sock.close.assert_called_once()
+        worker.assert_not_called()
+        logger.assert_not_called()
+        self.assertNotIn('observer started', output.getvalue())
+
     def test_capture_failure_exits_with_recorded_reason(self):
         output = StringIO()
         with ExitStack() as stack:
@@ -80,7 +107,7 @@ class ObserverTests(unittest.TestCase):
             stack.enter_context(patch('observer.verify_drop_ids'))
             stack.enter_context(patch('observer.open_control_dir', return_value=10))
             stack.enter_context(patch('observer.consume_stop', side_effect=ValueError('bad control')))
-            stack.enter_context(patch('observer.read_identity', return_value=None))
+            stack.enter_context(patch('observer.read_identity', return_value={'boot_id': 'a' * 36, 'start_ticks': 1}))
             stack.enter_context(patch('observer.select.select', return_value=([], [], [])))
             stack.enter_context(patch('observer.signal.signal'))
             stack.enter_context(patch('observer.log_event'))

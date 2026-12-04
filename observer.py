@@ -212,10 +212,14 @@ def main(argv=None):
         raise RuntimeError('effective capabilities were not dropped')
     control_fd = open_control_dir(args.control_dir) if args.control_dir else None
     control_token = secrets.token_hex(16) if control_fd is not None else None
+    identity = read_identity(os.getpid())
+    if control_fd is not None and identity is None:
+        os.close(control_fd)
+        sock.close()
+        parser.exit(1, 'Observer not started: process identity unavailable for stop control.\n')
     print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
     if args.uid is None:
         print('WARNING: default nobody UID/GID may be shared with other services', flush=True)
-    identity = read_identity(os.getpid())
     skipped_capacity = {'queries': 0, 'dns_replies': 0}
     traffic_counts = {'packets': 0, 'dns_queries': 0, 'dns_errors': 0, 'matched_dns_errors': 0}
     mode = 'passive' if args.passive_only else 'active'
