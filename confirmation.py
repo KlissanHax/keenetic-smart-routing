@@ -138,7 +138,12 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
     next_check = None
     if state == 'waiting_for_spacing':
         try:
-            next_check = (latest[0] + timedelta(seconds=minimum_gap_seconds)).isoformat()
+            next_time = latest[0] + timedelta(seconds=minimum_gap_seconds)
+            expiry_time = records[0][0] + timedelta(seconds=max_age_seconds)
+            if next_time > expiry_time:
+                state = 'inconclusive'
+            else:
+                next_check = next_time.isoformat()
         except OverflowError:
             state = 'inconclusive'
     last_response = next((record[0].isoformat() for record in reversed(records)

@@ -114,6 +114,13 @@ class ConfirmationTests(unittest.TestCase):
         result = evaluate([self.first, self.later], 301)
         self.assertEqual(result['state'], 'waiting_for_spacing')
         self.assertEqual(result['next_check_not_before'], '2026-12-03T10:10:01+00:00')
+
+    def test_no_retry_suggested_if_oldest_result_expires_before_it(self):
+        later = sample('2026-12-03T10:04:59+00:00')
+        result = evaluate([self.first, later], 300, now='2026-12-03T10:05:00+00:00', age=300)
+        self.assertEqual(result['state'], 'inconclusive')
+        self.assertIsNone(result['next_check_not_before'])
+        self.assertFalse(result['automatically_approved'])
         self.assertEqual(evaluate([self.first], 1)['state'], 'waiting_for_spacing')
 
     def test_unstable_or_incomplete_egress_is_inconclusive(self):
