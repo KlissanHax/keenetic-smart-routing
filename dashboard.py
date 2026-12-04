@@ -177,7 +177,8 @@ def read_connection_hint(path):
 
 def read_confirmation(path):
     data = json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
-    if isinstance(data, dict) and 'review' in data:
+    raw_series = isinstance(data, dict) and 'review' in data
+    if raw_series:
         if (data.get('network_changes') is not False or data.get('automatically_approved') is not False
                 or 'error_type' not in data
                 or not isinstance(data.get('comparisons'), list) or len(data['comparisons']) > 20):
@@ -310,7 +311,7 @@ def read_confirmation(path):
         success = next((item['started_at'] for item in reversed(evidence) if item['first_outcome'] == 'root_2xx'), None)
         if data.get('last_first_interface_root_2xx_at') != success:
             raise ValueError('last successful response contradicts evidence')
-    data['evidence_unavailable'] = evidence is None
+    data['evidence_unavailable'] = evidence is None or not raw_series
     if data['evidence_unavailable']:
         data['display_next_check'] = None
     return data

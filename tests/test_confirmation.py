@@ -95,6 +95,17 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result['state'], 'inconclusive')
         self.assertEqual(result['evidence'][0]['first_error_types'], ['SSLCertVerificationError'])
 
+    def test_mixed_transport_errors_and_http_denials_are_inconclusive(self):
+        self.first['observations'][0]['attempts'] = [{'error': 'TimeoutError'}]
+        self.later['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
+        self.first['observations'][0]['attempts'] = [{'error': 'TimeoutError'}, {'error': 'ConnectionResetError'}]
+        self.later['observations'][0]['attempts'] = [{'error': 'TimeoutError'}]
+        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
+        self.first['observations'][0]['attempts'] = [{'http_status': 403}]
+        self.later['observations'][0]['attempts'] = [{'http_status': 451}]
+        self.assertEqual(evaluate([self.first, self.later], 300)['state'], 'inconclusive')
+
     def test_recent_recovery_overrides_historical_failures(self):
         self.later['observations'][0]['attempts'] = [{'http_status': 200}]
         self.later['observations'][1]['attempts'] = [{'error': 'TimeoutError'}]

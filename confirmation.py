@@ -72,6 +72,18 @@ def _visible_errors(observation):
                    and isinstance(attempt.get('error'), str) and attempt['error'] in VISIBLE_ERRORS})
 
 
+def _failure_signature(observation, outcome):
+    """Require one exact failure type rather than collapsing unrelated symptoms."""
+    attempts = observation.get('attempts', []) if isinstance(observation, dict) else []
+    if outcome == 'http_denied':
+        values = {attempt.get('http_status') for attempt in attempts}
+    elif outcome == 'transport_error':
+        values = {attempt.get('error') for attempt in attempts}
+    else:
+        return None
+    return next(iter(values)) if len(values) == 1 else None
+
+
 def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
     """Assess historical snapshots, not current reachability or blocking cause.
 
@@ -130,6 +142,9 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
         state = 'inconclusive'
     elif (any(r[2] not in ('http_denied', 'transport_error') or not all(200 <= status < 300 for status in r[3]) for r in records)
           or len({r[2] for r in records}) != 1):
+        state = 'inconclusive'
+    elif (any(_failure_signature(r[1]['observations'][0], r[2]) is None for r in records)
+          or len({_failure_signature(r[1]['observations'][0], r[2]) for r in records}) != 1):
         state = 'inconclusive'
     elif len(records) < 2 or (latest[0] - records[0][0]).total_seconds() < minimum_gap_seconds:
         state = 'waiting_for_spacing'

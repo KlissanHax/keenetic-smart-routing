@@ -202,7 +202,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                   'inconclusive_future_timestamp': 'Время проверки позже часов устройства',
                   'stale_history': 'На момент оценки данные уже устарели'}
         label = ('Сохранённая оценка устарела или часы расходятся' if confirmation.get('display_stale') else
-                 'Подробные результаты отсутствуют — вывод не проверен' if confirmation.get('evidence_unavailable') else
+                 'Исходные сравнения отсутствуют — вывод не проверен' if confirmation.get('evidence_unavailable') else
                  labels[confirmation['state']])
         failure = {'http_denied': 'HTTP-отказ', 'transport_error': 'ошибка соединения'}.get(confirmation.get('failure_kind'))
         confirmation_section = ('<section><h2>История проверок</h2><p>' + text(confirmation['domain']) + ': ' +
@@ -219,7 +219,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                 '.</p><p>Данные из сохранённого файла, путь целевого соединения и причина ошибки не подтверждены. '
                                 'Ответ страницы не гарантирует работу всего сервиса; маршруты не менялись.</p>')
         if confirmation.get('evidence_unavailable'):
-            confirmation_section += '<p>Подробные результаты отсутствуют; проверить вывод по этому файлу невозможно.</p>'
+            confirmation_section += '<p>Исходные сравнения отсутствуют; проверить вывод по этому файлу невозможно.</p>'
         evidence = confirmation.get('evidence')
         if isinstance(evidence, list):
             outcome_labels = {'root_2xx': 'ответ 2xx', 'http_denied': 'HTTP-отказ',
