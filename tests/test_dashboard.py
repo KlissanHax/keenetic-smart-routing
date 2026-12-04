@@ -44,6 +44,24 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Dashboard(self.queue, managed_declaration_path='missing.json')
 
+    def test_managed_group_display_rejects_oversized_snapshots(self):
+        root = Path(self.temp.name)
+        declaration, first, second = root / 'declaration.json', root / 'first.json', root / 'second.json'
+        declaration.write_text(json.dumps({'version': 1, 'group': 'scanner', 'interface': 'Wireguard0',
+                                           'entries': []}), encoding='utf-8')
+        snapshot = {'created_at': '2026-01-01T10:00:00+00:00', 'network_changes': False,
+                    'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                    'groups': [{'name': 'scanner', 'entries': ['d%d.example' % n for n in range(5001)],
+                                'excluded_entries': [], 'routes': [{'interface': 'Wireguard0'}]}]}
+        first.write_text(json.dumps(snapshot), encoding='utf-8')
+        second.write_text(json.dumps(snapshot), encoding='utf-8')
+        self.server.inventory_before_path = first
+        self.server.inventory_full_path = second
+        self.server.managed_declaration_path = declaration
+        code, _, page = self.request()
+        self.assertEqual(code, 200)
+        self.assertIn('Не удалось прочитать данные; состояние не подтверждено', page)
+
     def test_panel_does_not_schedule_check_after_oldest_evidence_expires(self):
         now = datetime.now(timezone.utc)
         first = (now - timedelta(seconds=200)).isoformat()

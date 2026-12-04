@@ -696,8 +696,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.managed_declaration_path is not None:
                 try:
                     declaration = json.loads(read_bounded_file(self.server.managed_declaration_path, 65536, require_stable=True).decode('utf-8-sig'))
-                    managed_inspection = inspect_managed_group(declaration, load_snapshot(self.server.inventory_before_path),
-                                                               load_snapshot(self.server.inventory_full_path))
+                    before_snapshot = load_snapshot(self.server.inventory_before_path)
+                    after_snapshot = load_snapshot(self.server.inventory_full_path)
+                    for snapshot in (before_snapshot, after_snapshot):
+                        groups = normalize(snapshot)
+                        if sum(len(group['entries']) + len(group['excluded_entries']) for group in groups.values()) > 5000:
+                            raise ValueError('inventory exceeds dashboard display limit')
+                    managed_inspection = inspect_managed_group(declaration, before_snapshot, after_snapshot)
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
                     managed_inspection = False
             page = render(queue, live=True, recent_events=events, process_status=state, search=search,
