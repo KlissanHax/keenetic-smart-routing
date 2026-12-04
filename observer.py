@@ -15,7 +15,7 @@ from process_identity import read_identity
 from dns_reply import dns_error_from_frame
 from dns_match import QueryMatcher
 from domain_policy import excluded_from_vpn
-from stop_control import open_control_dir, consume_stop
+from stop_control import open_control_dir, consume_stop, eligible_instance
 # Load modules that the upstream probe imports lazily before dropping rights.
 # The installation directory need not be readable by the unprivileged account.
 import core.testers.isp_detector  # noqa: F401
@@ -213,10 +213,11 @@ def main(argv=None):
     control_fd = open_control_dir(args.control_dir) if args.control_dir else None
     control_token = secrets.token_hex(16) if control_fd is not None else None
     identity = read_identity(os.getpid())
-    if control_fd is not None and identity is None:
+    control_identity = {'stage': 'started', 'pid': os.getpid(), 'identity': identity, 'control_token': control_token}
+    if control_fd is not None and not eligible_instance(control_identity):
         os.close(control_fd)
         sock.close()
-        parser.exit(1, 'Observer not started: process identity unavailable for stop control.\n')
+        parser.exit(1, 'Observer not started: instance could not be verified for stop control.\n')
     print('observer started uid=%d caps=0; DNS only; auto-add disabled' % os.getuid(), flush=True)
     if args.uid is None:
         print('WARNING: default nobody UID/GID may be shared with other services', flush=True)

@@ -108,6 +108,7 @@ class ObserverTests(unittest.TestCase):
             stack.enter_context(patch('observer.open_control_dir', return_value=10))
             stack.enter_context(patch('observer.consume_stop', side_effect=ValueError('bad control')))
             stack.enter_context(patch('observer.read_identity', return_value={'boot_id': 'a' * 36, 'start_ticks': 1}))
+            stack.enter_context(patch('observer.eligible_instance', return_value=True))
             stack.enter_context(patch('observer.select.select', return_value=([], [], [])))
             stack.enter_context(patch('observer.signal.signal'))
             stack.enter_context(patch('observer.log_event'))
