@@ -45,7 +45,7 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
                 or confirmation_run.get('error_type') is not None
                 or not isinstance(confirmation_run.get('review'), dict)
                 or not isinstance(confirmation_run.get('comparisons'), list)
-                or not 1 <= len(confirmation_run['comparisons']) <= 3):
+                or not 1 <= len(confirmation_run['comparisons']) <= 20):
             raise ValueError('confirmation must be a complete series for one selected domain')
         source_review = confirmation_run['review']
         if (source_review.get('network_changes') is not False

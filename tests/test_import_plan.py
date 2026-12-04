@@ -59,6 +59,20 @@ class ImportPlanTests(unittest.TestCase):
         broken['review']['target_route_verified'] = True
         with self.assertRaises(ValueError):
             plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
+
+    def test_longer_history_keeps_previous_recovery_in_plan(self):
+        history = series()
+        earlier = json.loads(json.dumps(history['comparisons'][0]))
+        earlier['started_at'] = '2026-12-04T09:55:00+00:00'
+        earlier['observations'][0]['attempts'][0]['http_status'] = 200
+        later = json.loads(json.dumps(history['comparisons'][1]))
+        later['started_at'] = '2026-12-04T10:06:00+00:00'
+        history['comparisons'] = [earlier] + history['comparisons'] + [later]
+        result = plan(queue(), snapshot(), 'vpn', ['new.example'], 2, history,
+                      now='2026-12-04T10:07:00+00:00')
+        self.assertEqual(result['confirmation_review']['comparison_count'], 4)
+        self.assertEqual(result['confirmation_review']['state'], 'inconclusive')
+
     def test_capacity_explicitly_reports_unaccounted_exclusions(self):
         state = snapshot()
         state['groups'][0]['excluded_entries'] = ['exclude.example.com']
