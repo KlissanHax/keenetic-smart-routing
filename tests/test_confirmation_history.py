@@ -56,6 +56,14 @@ class ConfirmationHistoryTests(unittest.TestCase):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 combine(entries, 300, 3600, '2026-01-01T10:06:00+00:00')
 
+    def test_oversized_combined_history_is_rejected_without_truncating(self):
+        first = series(item('2026-01-01T10:00:00+00:00', 403))
+        second = series(item('2026-01-01T10:05:00+00:00', 403))
+        first['comparisons'][0]['extra'] = 'x' * 34000
+        second['comparisons'][0]['extra'] = 'x' * 34000
+        with self.assertRaises(ValueError):
+            combine([first, second], 300, 3600, '2026-01-01T10:06:00+00:00')
+
     def test_cli_writes_new_private_file_without_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

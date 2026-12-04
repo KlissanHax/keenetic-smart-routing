@@ -10,6 +10,7 @@ from private_file import write_private_new
 
 MAX_SERIES = 10
 MAX_COMPARISONS = 20
+MAX_REPORT_BYTES = 65536
 
 
 def combine(series, minimum_gap_seconds, max_age_seconds, now):
@@ -35,11 +36,14 @@ def combine(series, minimum_gap_seconds, max_age_seconds, now):
     if len(comparisons) > MAX_COMPARISONS:
         raise ValueError('too many comparisons')
     review = evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds)
-    return {'review': review, 'comparisons': comparisons, 'error_type': None,
-            'network_changes': False, 'automatically_approved': False,
-            'note': ('Only explicitly supplied local histories were considered; omitted observations, '
-                     'their authenticity, target route and full service health are not verified. '
-                     'No network access or route changes occurred.')}
+    result = {'review': review, 'comparisons': comparisons, 'error_type': None,
+              'network_changes': False, 'automatically_approved': False,
+              'note': ('Only explicitly supplied local histories were considered; omitted observations, '
+                       'their authenticity, target route and full service health are not verified. '
+                       'No network access or route changes occurred.')}
+    if len((json.dumps(result, ensure_ascii=False, indent=2) + '\n').encode('utf-8')) > MAX_REPORT_BYTES:
+        raise ValueError('combined history exceeds report size limit')
+    return result
 
 
 def main():
