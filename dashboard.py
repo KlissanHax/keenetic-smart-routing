@@ -29,6 +29,7 @@ from recovery_review import assess as assess_recovery
 from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name
 from passive_review import passive_choices
 from verify_import import verify as verify_import
+from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
@@ -645,6 +646,23 @@ class Handler(BaseHTTPRequestHandler):
             snapshot = read_inventory_full(self.server.inventory_full_path)
             recovery, recovery_message = None, ''
             batch, batch_message = None, ''
+            removal_message = ''
+            if self.server.inventory_before_path is not None:
+                try:
+                    before = load_snapshot(self.server.inventory_before_path)
+                    after = load_snapshot(self.server.inventory_full_path)
+                    removal = detect_saved_removal(before, after)
+                    if removal['state'] == 'single_removal_in_saved_text':
+                        is_comparable = removal['verification']['historical_match_for_manual_review']
+                        removal_message = ('<p>В двух сохранённых снимках обнаружено единственное удаление: ' +
+                                           escape(removal['domain']) + ' из группы ' + escape(removal['group']) +
+                                           ('. Источники и порядок времени указаны одинаково и последовательно.' if is_comparable else
+                                            '. Источник или порядок времени не подтверждён.') +
+                                           ' Это не проверка роутера и не выполнение удаления.</p>')
+                    else:
+                        removal_message = '<p>По сохранённым снимкам нельзя однозначно выделить одно удаление.</p>'
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    removal_message = '<p>Не удалось сопоставить снимки удаления.</p>'
             if self.server.confirmation_path is not None:
                 try:
                     raw = read_bounded_file(self.server.confirmation_path, 65536, require_stable=True)
@@ -704,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
                     'маршруты и списки не менялись. Один ответ сайта не подтверждает работу всего сервиса. '
                     'Исключения из списков здесь не показаны. Может отображаться одна заранее сохранённая серия; '
                     'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
-                    'маршрут или работоспособность всего сервиса.</p>' + recovery_message + batch_message + ''.join(groups) +
+                    'маршрут или работоспособность всего сервиса.</p>' + recovery_message + batch_message + removal_message + ''.join(groups) +
                     '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
         except (OSError, ValueError, UnicodeError, TypeError):

@@ -62,6 +62,26 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertIn('/maintenance', self.request()[2])
 
+    def test_list_maintenance_can_show_saved_ru_removal_without_writing(self):
+        root = Path(self.temp.name)
+        first, second = root / 'before.json', root / 'after.json'
+        before = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                  'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                  'groups': [{'name': 'vpn', 'entries': ['service.ru', 'example.com'],
+                              'excluded_entries': [], 'routes': []}]}
+        after = json.loads(json.dumps(before))
+        after['created_at'] = '2026-12-04T10:01:00+00:00'
+        after['groups'][0]['entries'].remove('service.ru')
+        first.write_text(json.dumps(before), encoding='utf-8')
+        second.write_text(json.dumps(after), encoding='utf-8')
+        self.server.inventory_before_path, self.server.inventory_full_path = first, second
+        initial = first.read_bytes(), second.read_bytes()
+        code, _, page = self.request(path='/maintenance')
+        self.assertEqual(code, 200)
+        self.assertIn('обнаружено единственное удаление: service.ru', page)
+        self.assertIn('не выполнение удаления', page)
+        self.assertEqual((first.read_bytes(), second.read_bytes()), initial)
+
     def test_list_maintenance_shows_saved_recovery_only_as_manual_hint(self):
         root = Path(self.temp.name)
         path, history = root / 'inventory.json', root / 'recovery.json'
