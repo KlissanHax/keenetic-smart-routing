@@ -169,6 +169,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                   'declared_interface_not_unique': 'выбранный интерфейс не является единственным в правиле',
                   'cross_group_review_limit_exceeded': 'текстовая проверка пересечений превышает допустимый объём',
                   'cross_group_textual_overlap': 'есть возможные текстовые пересечения с другими группами',
+                  'cross_group_ip_entries_not_checked': 'пересечения с IP-адресами и подсетями в других группах не проверены',
                   'declaration_ownership_not_verified': 'право управления группой не подтверждено',
                   'snapshot_authenticity_and_freshness_not_verified': 'подлинность и актуальность снимков не подтверждены',
                   'route_order_and_packet_path_not_verified': 'порядок правил и путь пакетов не проверены',

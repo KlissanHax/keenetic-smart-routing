@@ -1,5 +1,6 @@
 """Inspect an explicitly declared managed group; never change router settings."""
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -48,6 +49,15 @@ def inspect(manifest, first, second):
             blockers.append('declared_interface_not_unique')
     other_entries = [name.lower().rstrip('.') for group_name, item in current.items() if group_name != manifest['group']
                      for name in item['entries'] | item['excluded_entries']]
+    ip_entry_count = 0
+    for name in other_entries:
+        try:
+            ipaddress.ip_network(name, strict=False)
+        except ValueError:
+            continue
+        ip_entry_count += 1
+    if ip_entry_count:
+        blockers.append('cross_group_ip_entries_not_checked')
     overlap_count = None
     if len(entries) * len(other_entries) > MAX_OVERLAP_COMPARISONS:
         blockers.append('cross_group_review_limit_exceeded')
@@ -61,6 +71,7 @@ def inspect(manifest, first, second):
                      'automatic_write_not_implemented'])
     return {'declaration_entries': len(entries), 'missing_entries': missing, 'extra_entries': extra,
             'cross_group_textual_overlaps': overlap_count,
+            'cross_group_ip_entries': ip_entry_count,
             'snapshots_textually_equal': old == current, 'blockers': blockers,
             'network_changes': False, 'automatically_approved': False, 'ready_to_apply': False,
             'note': ('Read-only comparison of user-supplied files. A declaration does not prove ownership; '

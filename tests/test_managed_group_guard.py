@@ -83,6 +83,15 @@ class ManagedGroupGuardTests(unittest.TestCase):
         self.assertIsNone(result['cross_group_textual_overlaps'])
         self.assertFalse(result['ready_to_apply'])
 
+    def test_ip_and_subnet_entries_are_flagged_without_exposing_them(self):
+        other = {'name': 'user', 'entries': ['8.8.8.8', '1.1.1.0/24'], 'excluded_entries': [], 'routes': []}
+        self.first['groups'].append(other)
+        self.second['groups'].append(other)
+        result = inspect(manifest(), self.first, self.second)
+        self.assertIn('cross_group_ip_entries_not_checked', result['blockers'])
+        self.assertEqual(result['cross_group_ip_entries'], 2)
+        self.assertNotIn('8.8.8.8', str(result))
+
     def test_saved_or_bad_time_metadata_is_not_running_proof(self):
         self.second['source_commands'] = ['show sc object-group fqdn', 'show sc dns-proxy route']
         self.second['created_at'] = self.first['created_at']
