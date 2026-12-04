@@ -13,7 +13,7 @@ def run():
     from dns_reply import dns_error_from_frame
     from dns_match import QueryMatcher
     from dns_compare import question, parse_response
-    from keenetic_inventory import inventory
+    from keenetic_inventory import inventory, compare_saved_running
     from report import summarize
     from review_queue import make_queue
     from import_plan import plan
@@ -113,6 +113,10 @@ def run():
     groups = 'config, name = fqdn:\n name: test\nconfig, name = include:\n address: example.ru\n'
     routes = 'config, name = route:\n group: test\n interface: tunnel0\n'
     results['route_inventory_parser'] = inventory(groups, routes)['groups'][0]['ru_entries'] == ['example.ru']
+    compared = compare_saved_running(lambda command: groups if command.endswith('object-group fqdn') else routes)
+    results['saved_running_comparison_synthetic'] = (compared['saved_and_running_dns_match'] is True
+                                                       and compared['actual_route_verified'] is False
+                                                       and 'example.ru' not in str(compared))
     sample = '2026-01-01 00:00:00 result site.ru dns_error'
     results['review_does_not_propose_ru'] = not make_queue(summarize([sample]), minimum=1)['candidates']
     queue = {'candidates': [{'domain': 'new.example', 'decision': 'manual_review_only'}]}

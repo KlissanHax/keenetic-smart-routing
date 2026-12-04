@@ -21,7 +21,8 @@ NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
 
 def read_command(command):
     """Run one fixed read-only command; bound time and captured output."""
-    if command not in ('show sc object-group fqdn', 'show sc dns-proxy route'):
+    if command not in ('show sc object-group fqdn', 'show sc dns-proxy route',
+                       'show rc object-group fqdn', 'show rc dns-proxy route'):
         raise ValueError('unsupported command')
     proc = subprocess.Popen(['/bin/ndmc', '-c', command], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
@@ -83,7 +84,9 @@ def blocks(text):
     return result
 
 
-def inventory(groups_text, routes_text):
+def inventory(groups_text, routes_text, source='sc'):
+    if source not in ('sc', 'rc'):
+        raise ValueError('unsupported configuration source')
     # An empty reply can also mean an unsupported command or insufficient access.
     if not groups_text.strip() or not routes_text.strip():
         raise ValueError('empty router output; configuration cannot be verified')
@@ -114,30 +117,54 @@ def inventory(groups_text, routes_text):
     return {'created_at': datetime.now(timezone.utc).isoformat(),
             'groups': [{**group, 'ru_entries': [d for d in group['entries'] if excluded_from_vpn(d)]}
                        for group in groups.values()],
-            'scope': 'show sc DNS configuration only; live state and effective traffic path are not verified',
-            'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'],
+            'scope': ('show ' + source + ' DNS configuration only; effective traffic path is not verified; '
+                      'source semantics and snapshot consistency require verification'),
+            'source_commands': ['show ' + source + ' object-group fqdn', 'show ' + source + ' dns-proxy route'],
             'live_state_verified': False,
             'network_changes': False}
 
 
-def stable_inventory(read=read_command):
+def stable_inventory(read=read_command, source='sc'):
     """Require two equal parsed snapshots; this is not an atomic read."""
-    first = inventory(read('show sc object-group fqdn'), read('show sc dns-proxy route'))
-    second = inventory(read('show sc object-group fqdn'), read('show sc dns-proxy route'))
+    if source not in ('sc', 'rc'):
+        raise ValueError('unsupported configuration source')
+    groups, routes = 'show ' + source + ' object-group fqdn', 'show ' + source + ' dns-proxy route'
+    first = inventory(read(groups), read(routes), source)
+    second = inventory(read(groups), read(routes), source)
     if normalize(first) != normalize(second):
         raise ValueError('DNS list configuration changed during read; retry')
     second['stability_check'] = 'two_equal_reads_not_atomic'
     return second
 
 
+def compare_saved_running(read=read_command):
+    """Compare only parsed DNS lists and routes; never return private names."""
+    saved = stable_inventory(read, 'sc')
+    running = stable_inventory(read, 'rc')
+    return {'saved_and_running_dns_match': normalize(saved) == normalize(running),
+            'saved_group_count': len(saved['groups']), 'running_group_count': len(running['groups']),
+            'network_changes': False, 'live_state_verified': False, 'actual_route_verified': False,
+            'note': ('Each source is read twice, sequentially, not atomically. Comparison covers parsed DNS lists '
+                     'and DNS routes only; it does not verify firmware source semantics, other configuration, '
+                     'active packet routes or safety of applying changes.')}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--summary', action='store_true', help='show counts only, without private names')
     parser.add_argument('--verify-stable', action='store_true', help='require two matching reads; not an atomic snapshot')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--running', action='store_true', help='read show rc rather than show sc')
+    mode.add_argument('--compare-saved-running', action='store_true', help='compare only DNS lists and DNS routes')
     args = parser.parse_args()
     try:
-        data = (stable_inventory() if args.verify_stable else
-                inventory(read_command('show sc object-group fqdn'), read_command('show sc dns-proxy route')))
+        if args.compare_saved_running:
+            print(json.dumps(compare_saved_running(), ensure_ascii=False, indent=2))
+            return
+        source = 'rc' if args.running else 'sc'
+        data = (stable_inventory(source=source) if args.verify_stable else
+                inventory(read_command('show ' + source + ' object-group fqdn'),
+                          read_command('show ' + source + ' dns-proxy route'), source))
         if args.summary:
             data['groups'] = [{'entry_count': len(g['entries']), 'ru_count': len(g['ru_entries']),
                                'route_count': len(g['routes'])} for g in data['groups']]

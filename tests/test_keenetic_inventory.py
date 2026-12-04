@@ -1,6 +1,6 @@
 import unittest
 
-from keenetic_inventory import inventory, stable_inventory
+from keenetic_inventory import compare_saved_running, inventory, stable_inventory
 
 
 GROUPS = '''
@@ -26,6 +26,37 @@ config, name = route:
 
 
 class InventoryTests(unittest.TestCase):
+    def test_running_and_saved_comparison_returns_only_counts(self):
+        calls = []
+        def read(command):
+            calls.append(command)
+            return GROUPS if command.endswith('object-group fqdn') else ROUTES
+        result = compare_saved_running(read)
+        self.assertTrue(result['saved_and_running_dns_match'])
+        self.assertEqual(len(calls), 8)
+        self.assertEqual(sum('show rc ' in command for command in calls), 4)
+        self.assertNotIn('example.com', str(result))
+        self.assertNotIn('vpn-list', str(result))
+        self.assertFalse(result['actual_route_verified'])
+        self.assertFalse(result['network_changes'])
+
+    def test_running_difference_or_inconsistent_read_never_reports_match(self):
+        def changed(command):
+            data = GROUPS if command.endswith('object-group fqdn') else ROUTES
+            return data.replace('example.com', 'other.example') if command.startswith('show rc ') else data
+        self.assertFalse(compare_saved_running(changed)['saved_and_running_dns_match'])
+        values = iter([GROUPS, ROUTES, GROUPS, ROUTES, GROUPS, ROUTES,
+                       GROUPS.replace('example.com', 'changed.example'), ROUTES])
+        with self.assertRaises(ValueError):
+            compare_saved_running(lambda _: next(values))
+
+    def test_running_source_is_explicit_and_unknown_source_rejected(self):
+        result = inventory(GROUPS, ROUTES, 'rc')
+        self.assertEqual(result['source_commands'], ['show rc object-group fqdn', 'show rc dns-proxy route'])
+        self.assertFalse(result['live_state_verified'])
+        with self.assertRaises(ValueError):
+            stable_inventory(lambda _: '', source='other')
+
     def test_stable_inventory_requires_two_equivalent_reads(self):
         outputs = iter([GROUPS, ROUTES, GROUPS, ROUTES])
         result = stable_inventory(lambda _: next(outputs))
