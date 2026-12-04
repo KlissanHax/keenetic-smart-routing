@@ -64,6 +64,25 @@ class ManagedGroupGuardTests(unittest.TestCase):
         other['group'] = 'missing'
         self.assertIn('declared_group_not_in_snapshot', inspect(other, self.first, self.second)['blockers'])
 
+    def test_possible_overlap_with_other_groups_is_reported_without_names(self):
+        other = {'name': 'user', 'entries': ['COM.'], 'excluded_entries': ['child.example.com'], 'routes': []}
+        self.first['groups'].append(other)
+        self.second['groups'].append(other)
+        result = inspect(manifest(), self.first, self.second)
+        self.assertIn('cross_group_textual_overlap', result['blockers'])
+        self.assertEqual(result['cross_group_textual_overlaps'], 2)
+        self.assertNotIn('child.example.com', str(result))
+
+    def test_large_cross_group_review_is_bounded_and_inconclusive(self):
+        other = {'name': 'user', 'entries': ['other.example'], 'excluded_entries': [], 'routes': []}
+        self.first['groups'].append(other)
+        self.second['groups'].append(other)
+        with patch('managed_group_guard.MAX_OVERLAP_COMPARISONS', 0):
+            result = inspect(manifest(), self.first, self.second)
+        self.assertIn('cross_group_review_limit_exceeded', result['blockers'])
+        self.assertIsNone(result['cross_group_textual_overlaps'])
+        self.assertFalse(result['ready_to_apply'])
+
     def test_saved_or_bad_time_metadata_is_not_running_proof(self):
         self.second['source_commands'] = ['show sc object-group fqdn', 'show sc dns-proxy route']
         self.second['created_at'] = self.first['created_at']

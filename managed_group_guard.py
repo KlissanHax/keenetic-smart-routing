@@ -10,6 +10,7 @@ from verify_import import snapshot_source, timestamps_ordered
 
 NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
 MAX_ENTRIES = 300
+MAX_OVERLAP_COMPARISONS = 50000
 
 
 def inspect(manifest, first, second):
@@ -45,10 +46,21 @@ def inspect(manifest, first, second):
         routes = [dict(route) for route in group['routes']]
         if len(routes) != 1 or routes[0].get('interface') != manifest['interface']:
             blockers.append('declared_interface_not_unique')
+    other_entries = [name.lower().rstrip('.') for group_name, item in current.items() if group_name != manifest['group']
+                     for name in item['entries'] | item['excluded_entries']]
+    overlap_count = None
+    if len(entries) * len(other_entries) > MAX_OVERLAP_COMPARISONS:
+        blockers.append('cross_group_review_limit_exceeded')
+    else:
+        overlap_count = sum(1 for candidate in entries for name in other_entries
+                            if candidate.endswith(name) or name.endswith(candidate))
+        if overlap_count:
+            blockers.append('cross_group_textual_overlap')
     blockers.extend(['declaration_ownership_not_verified', 'snapshot_authenticity_and_freshness_not_verified',
                      'route_order_and_packet_path_not_verified', 'backup_and_rollback_not_verified',
                      'automatic_write_not_implemented'])
     return {'declaration_entries': len(entries), 'missing_entries': missing, 'extra_entries': extra,
+            'cross_group_textual_overlaps': overlap_count,
             'snapshots_textually_equal': old == current, 'blockers': blockers,
             'network_changes': False, 'automatically_approved': False, 'ready_to_apply': False,
             'note': ('Read-only comparison of user-supplied files. A declaration does not prove ownership; '
