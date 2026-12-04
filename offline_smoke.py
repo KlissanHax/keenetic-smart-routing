@@ -17,6 +17,7 @@ def run():
     from report import summarize
     from review_queue import make_queue
     from import_plan import plan
+    from managed_group_guard import inspect as inspect_managed_group
     from inventory_audit import audit
     from dashboard import passive_choices
     from passive_review import prepare
@@ -147,6 +148,16 @@ def run():
                                               and rollback['network_changes'] is False)
     results['import_verification_read_only'] = (verification['expected_dns_lists_match'] is True
                                                  and verification['actual_route_verified'] is False)
+    guard_before = {'created_at': '2026-01-01T10:00:00+00:00', 'network_changes': False,
+                    'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                    'groups': [{'name': 'managed', 'entries': [], 'excluded_entries': [],
+                                'routes': [{'interface': 'Wireguard0'}]}]}
+    guard_after = dict(guard_before, created_at='2026-01-01T10:01:00+00:00')
+    guard = inspect_managed_group({'version': 1, 'group': 'managed', 'interface': 'Wireguard0', 'entries': []},
+                                  guard_before, guard_after)
+    results['managed_group_never_authorizes_change'] = (guard['ready_to_apply'] is False
+                                                        and guard['network_changes'] is False
+                                                        and 'automatic_write_not_implemented' in guard['blockers'])
     passive = passive_choices({'passive_dns_observations': [
         {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
         {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})
