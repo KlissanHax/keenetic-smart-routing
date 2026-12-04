@@ -8,6 +8,14 @@ from export_selection import domain_name
 from inventory_diff import compare, load_snapshot, normalize
 
 
+def snapshot_source(snapshot):
+    commands = snapshot.get('source_commands') if isinstance(snapshot, dict) else None
+    for source in ('sc', 'rc'):
+        if commands == ['show ' + source + ' object-group fqdn', 'show ' + source + ' dns-proxy route']:
+            return source
+    return None
+
+
 def verify(before, after, group_name, names):
     if not isinstance(names, list) or not 1 <= len(names) <= 30:
         raise ValueError('select one to thirty domains')
@@ -26,9 +34,14 @@ def verify(before, after, group_name, names):
     ru_in_routed_groups = [{'group': name, 'entries': sorted(entry for entry in group['entries'] if excluded_from_vpn(entry))}
                            for name, group in sorted(new.items()) if group['routes']
                            and any(excluded_from_vpn(entry) for entry in group['entries'])]
+    before_source, after_source = snapshot_source(before), snapshot_source(after)
+    sources_match = before_source is not None and before_source == after_source
     return {'target_group': group_name, 'expected_additions': sorted(expected_additions),
             'already_present_exact': sorted(set(selected) - expected_additions),
             'expected_dns_lists_match': new == expected,
+            'snapshot_sources_match': sources_match,
+            'before_source': before_source, 'after_source': after_source,
+            'rollback_candidates_allowed_by_snapshots': sources_match and new == expected,
             'new_entries_seen_in_snapshot': bool(expected_additions) and expected_additions <= new[group_name]['entries'],
             'ru_entries_in_target': ru_in_target,
             'no_ru_in_target_snapshot': not ru_in_target,
@@ -38,7 +51,7 @@ def verify(before, after, group_name, names):
             'actual_route_verified': False, 'automatically_approved': False,
             'note': ('Textual comparison of saved DNS lists and associated DNS routes only; other '
                      'router configuration is not checked. The snapshots may differ from live state. '
-                     'Not a backup, proof of effective routing, '
+                     'Source labels are self-reported and do not authenticate files. Not a backup, proof of effective routing, '
                      'absence of shared-IP effects, or permission to change configuration.')}
 
 

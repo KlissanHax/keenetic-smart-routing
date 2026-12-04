@@ -685,7 +685,8 @@ class DashboardTests(unittest.TestCase):
     def test_manual_selection_can_verify_saved_before_and_after(self):
         self.queue.write_text(json.dumps({'candidates': []}), encoding='utf-8')
         before_path, after_path = Path(self.temp.name) / 'before.json', Path(self.temp.name) / 'after.json'
-        before = {'created_at': 'before', 'network_changes': False, 'groups': [
+        before = {'created_at': 'before', 'network_changes': False,
+                  'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
             {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [],
              'routes': [{'interface': 'Wireguard0'}]}]}
         after = json.loads(json.dumps(before))
@@ -707,6 +708,15 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Кандидаты на удаление при ручном откате: new.example', page)
         self.assertIn('фактический маршрут и остальные настройки роутера не проверены', page)
         self.assertIn('Снимки могут отличаться от действующего состояния', page)
+        after['source_commands'] = ['show rc object-group fqdn', 'show rc dns-proxy route']
+        after_path.write_text(json.dumps(after), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        _, _, page = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&manual_domain=new.example&target_group=vpn')
+        self.assertIn('источники снимков неизвестны или различаются', page)
+        self.assertIn('Кандидаты на удаление не предложены', page)
+        after['source_commands'] = before['source_commands']
         after['groups'][0]['entries'].append('unexpected.ru')
         after_path.write_text(json.dumps(after), encoding='utf-8')
         self.request(path='/selection')

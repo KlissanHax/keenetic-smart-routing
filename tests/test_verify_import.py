@@ -11,13 +11,24 @@ from verify_import import verify
 
 
 def snapshot():
-    return {'network_changes': False, 'groups': [
+    return {'network_changes': False, 'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [],
          'routes': [{'interface': 'Wireguard0'}]},
         {'name': 'other', 'entries': [], 'excluded_entries': [], 'routes': []}]}
 
 
 class VerifyImportTests(unittest.TestCase):
+    def test_unknown_or_mixed_sources_never_authorize_rollback_candidates(self):
+        before = snapshot()
+        after = copy.deepcopy(before)
+        after['groups'][0]['entries'].append('new.example')
+        for commands in (None, ['show rc object-group fqdn', 'show rc dns-proxy route']):
+            after['source_commands'] = commands
+            result = verify(before, after, 'vpn', ['new.example'])
+            self.assertTrue(result['expected_dns_lists_match'])
+            self.assertFalse(result['snapshot_sources_match'])
+            self.assertFalse(result['rollback_candidates_allowed_by_snapshots'])
+
     def test_exact_expected_change_including_existing_name(self):
         before = snapshot()
         after = copy.deepcopy(before)

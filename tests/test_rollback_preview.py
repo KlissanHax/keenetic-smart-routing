@@ -5,13 +5,23 @@ from rollback_preview import preview
 
 
 def snapshot():
-    return {'network_changes': False, 'groups': [
+    return {'network_changes': False, 'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [],
          'routes': [{'interface': 'Wireguard0'}]},
         {'name': 'other', 'entries': [], 'excluded_entries': [], 'routes': []}]}
 
 
 class RollbackPreviewTests(unittest.TestCase):
+    def test_differing_sources_withhold_rollback_suggestion(self):
+        before = snapshot()
+        current = copy.deepcopy(before)
+        current['groups'][0]['entries'].append('new.example')
+        current['source_commands'] = ['show rc object-group fqdn', 'show rc dns-proxy route']
+        result = preview(before, current, 'vpn', ['new.example'])
+        self.assertFalse(result['snapshot_sources_match'])
+        self.assertFalse(result['snapshot_matches_expected'])
+        self.assertEqual(result['entries_that_would_be_removed'], [])
+
     def test_only_new_entries_are_candidates_for_removal(self):
         before = snapshot()
         current = copy.deepcopy(before)

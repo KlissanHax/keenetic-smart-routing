@@ -9,16 +9,17 @@ from verify_import import verify
 
 def preview(before, current, group, names):
     check = verify(before, current, group, names)
-    matches = check['expected_dns_lists_match']
+    matches = check['rollback_candidates_allowed_by_snapshots']
     return {'target_group': group,
             'snapshot_matches_expected': matches,
+            'snapshot_sources_match': check['snapshot_sources_match'],
             'entries_that_would_be_removed': check['expected_additions'] if matches else [],
             'already_present_before': check['already_present_exact'],
             'observed_changes_for_review': [] if matches else check['observed_changes'],
             'network_changes': False, 'automatically_approved': False,
             'note': ('Preview compares only saved DNS-list snapshots, which may not represent live state. '
                      'It cannot create backups, change settings, guarantee routing or perform rollback. '
-                     'Unexpected changes require separate review.')}
+                     'Unknown or differing sources and unexpected changes require separate review.')}
 
 
 def main():

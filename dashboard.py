@@ -924,17 +924,20 @@ class Handler(BaseHTTPRequestHandler):
                 verification = verify_import(before_snapshot, after_snapshot, target_group, selected)
                 result_label = ('ожидаемые изменения совпали' if verification['expected_dns_lists_match']
                                 else 'есть отличия от ожидаемых изменений')
+                if not verification['snapshot_sources_match']:
+                    result_label += '; источники снимков неизвестны или различаются'
                 result_label += ('; ожидаемых новых записей: ' + str(len(verification['expected_additions'])) +
                                  '; уже были в исходном снимке: ' + str(len(verification['already_present_exact'])))
                 if not verification['expected_additions']:
                     result_label += '; новых записей для подтверждения нет'
                 if before_snapshot == after_snapshot:
                     result_label += '; снимки идентичны'
-                if verification['expected_dns_lists_match']:
+                if verification['rollback_candidates_allowed_by_snapshots']:
                     rollback_text = ('Кандидаты на удаление при ручном откате: ' +
                                      (', '.join(verification['expected_additions']) or 'нет новых записей'))
                 else:
-                    rollback_text = 'Кандидаты на удаление не предложены: снимки отличаются от ожидаемых.'
+                    rollback_text = ('Кандидаты на удаление не предложены: изменения отличаются от ожидаемых '
+                                     'или источники снимков неизвестны либо различаются.')
                 ru_label = ('; .ru в целевой группе: ' + ', '.join(verification['ru_entries_in_target'])
                             if verification['ru_entries_in_target'] else '; .ru в целевой группе не найдены')
                 verification_html = ('<h2>Сверка снимков DNS-списков</h2><p>' + escape(result_label + ru_label) +

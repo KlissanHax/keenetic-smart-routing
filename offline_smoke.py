@@ -125,7 +125,8 @@ def run():
     batch = chunks(batch_queue, batch_names)
     results['bounded_manual_chunks'] = ([len(part) for part in batch['parts']] == [300, 1]
                                          and batch['network_changes'] is False)
-    snapshot = {'created_at': 'test', 'network_changes': False, 'groups': [
+    snapshot = {'created_at': 'test', 'network_changes': False,
+                'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example'], 'excluded_entries': [], 'routes': []}]}
     planned = plan(queue, snapshot, 'vpn', ['new.example'], 1)
     results['import_plan_is_read_only'] = (planned['fits_assumed_limit'] is False
@@ -137,7 +138,8 @@ def run():
     results['inventory_audit_read_only'] = (len(audit_result['findings']['ru_entries']) == 1
                                             and len(audit_result['findings']['parent_child']) == 1
                                             and audit_result['network_changes'] is False)
-    after_snapshot = {'created_at': 'test', 'network_changes': False, 'groups': [
+    after_snapshot = {'created_at': 'test', 'network_changes': False,
+                      'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example', 'new.example'], 'excluded_entries': [], 'routes': []}]}
     verification = verify(snapshot, after_snapshot, 'vpn', ['new.example'])
     rollback = rollback_preview(snapshot, after_snapshot, 'vpn', ['new.example'])
