@@ -89,6 +89,13 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(item['log_time_order_uncertain'])
         self.assertEqual(item['counts']['tcp_error'], 2)
 
+    def test_clock_rollback_in_another_domain_marks_all_result_histories(self):
+        later = line('example.com', [{'code': 'tcp_timeout'}])
+        earlier = line('other.com', [{'code': 'tcp_timeout'}]).replace('12:00:00', '11:00:00', 1)
+        result = report.summarize([later, earlier])
+        self.assertEqual(len(result['domains']), 2)
+        self.assertTrue(all(item['log_time_order_uncertain'] for item in result['domains']))
+
     def test_passive_dns_reply_is_separate_from_probe_verdict(self):
         reply = '2026-11-30 12:00:00 dns_reply example.com {"type":"A","response":"NXDOMAIN"}'
         result = report.summarize([reply, line('example.com', [{'code': 'ok', 'http_status': 200}])])

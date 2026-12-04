@@ -51,8 +51,7 @@ def verdict(result):
 
 
 def summarize(lines):
-    domains = defaultdict(lambda: {"counts": Counter(), "first": None, "last": None, "last_result": None,
-                                   "last_parsed_time": None, "log_time_order_uncertain": False})
+    domains = defaultdict(lambda: {"counts": Counter(), "first": None, "last": None, "last_result": None})
     passive = defaultdict(Counter)
     passive_matched = defaultdict(Counter)
     seen = {}
@@ -60,6 +59,8 @@ def summarize(lines):
     omitted_results = 0
     invalid_passive = 0
     invalid_seen = 0
+    last_result_time = None
+    global_time_order_uncertain = False
     for line in lines:
         # date time stage domain result; other events are intentionally ignored
         parts = line.rstrip("\n").split(" ", 4)
@@ -122,17 +123,17 @@ def summarize(lines):
         timestamp = (parts[0] + " " + parts[1])[:40]
         try:
             parsed_time = datetime.strptime(timestamp, '%Y-%m-%d %H:%M:%S')
-            if item['last_parsed_time'] is not None and parsed_time < item['last_parsed_time']:
-                item['log_time_order_uncertain'] = True
-            item['last_parsed_time'] = parsed_time
+            if last_result_time is not None and parsed_time < last_result_time:
+                global_time_order_uncertain = True
+            last_result_time = parsed_time
         except ValueError:
-            item['log_time_order_uncertain'] = True
+            global_time_order_uncertain = True
         if item['first'] is None:
             item['first'] = timestamp
         item["last"] = timestamp
         item["last_result"] = group
     return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
-                         "log_time_order_uncertain": item["log_time_order_uncertain"],
+                         "log_time_order_uncertain": global_time_order_uncertain,
                          "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,
