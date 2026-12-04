@@ -8,6 +8,22 @@ from core.testers import probe as core_probe
 
 
 class DiagnoseTests(unittest.TestCase):
+    def test_large_dns_answer_is_inconclusive_and_skips_active_probe(self):
+        records = [(None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(65)]
+        with patch('diagnose.socket.getaddrinfo', return_value=records), patch('diagnose.probe_domain') as probe:
+            result = diagnose.diagnose('example.com')
+        self.assertEqual(result['attempts'][0]['code'], 'too_many_dns_addresses')
+        self.assertEqual(result['dns']['addresses'], [])
+        probe.assert_not_called()
+
+    def test_core_probe_does_not_call_large_dns_answer_a_block(self):
+        records = [(None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(65)]
+        with patch('core.testers.probe.socket.getaddrinfo', return_value=records), \
+             patch('core.testers.probe.probe_mark.create_connection') as connect:
+            result = core_probe.probe_domain('example.com')
+        self.assertEqual(result.code, 'too_many_dns_addresses')
+        connect.assert_not_called()
+
     @patch('diagnose.resolve')
     @patch('diagnose.probe_domain')
     def test_ru_and_local_names_are_rejected_before_network(self, probe, resolve):

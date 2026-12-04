@@ -91,6 +91,12 @@ class InterfaceComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             comparison.public_ipv4('example.com')
 
+    @patch('interface_compare.socket.getaddrinfo')
+    def test_dns_address_overflow_never_returns_a_truncated_target(self, resolve):
+        resolve.return_value = [(None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(65)]
+        with self.assertRaises(ValueError):
+            comparison.public_ipv4('example.com')
+
     @patch('interface_compare.socket.if_nametoindex', return_value=1)
     @patch('interface_compare.public_ipv4', return_value='8.8.8.8')
     @patch('interface_compare.request', return_value=(200, None))

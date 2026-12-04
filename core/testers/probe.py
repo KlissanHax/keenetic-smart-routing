@@ -318,15 +318,23 @@ def _ssl_context(verify_cert: bool) -> ssl.SSLContext:
     return ctx
 
 
+class AddressLimitExceeded(ValueError):
+    pass
+
+
 def _resolve(domain: str, port: int) -> list[str]:
     """Все IPv4/IPv6-адреса домена (порядок системного резолвера)."""
     infos = socket.getaddrinfo(domain, port, type=socket.SOCK_STREAM,
                                proto=socket.IPPROTO_TCP)
     ips: list[str] = []
+    seen = set()
     for _af, _st, _pr, _cn, sockaddr in infos:
         ip = str(sockaddr[0])
-        if ip not in ips:
+        if ip not in seen:
+            if len(ips) >= 64:
+                raise AddressLimitExceeded('too many DNS addresses')
             ips.append(ip)
+            seen.add(ip)
     return ips
 
 
@@ -423,6 +431,8 @@ def probe_domain(
     # ─── Stage 1: DNS ───
     try:
         ips = _resolve(domain, port)
+    except AddressLimitExceeded:
+        return _done("too_many_dns_addresses", "DNS address limit exceeded; result inconclusive")
     except socket.gaierror as e:
         return _done("dns_block", "не резолвится: %s" % str(e)[:80])
     except Exception as e:

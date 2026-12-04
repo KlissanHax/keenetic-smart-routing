@@ -15,6 +15,7 @@ SIGNAL_LABELS = {
     "response_status_unknown": "Ответ без подтверждённого HTTP-статуса",
     "http_redirect_or_probe_incomplete": "Проверка перенаправления не завершена",
     "dns_error": "Ошибка DNS",
+    "dns_address_limit": "Слишком много DNS-адресов; проверка пропущена",
     "dns_suspicious_answer": "Подозрительный ответ DNS",
     "tls_error": "Ошибка TLS или сертификата",
     "tcp_error": "Ошибка соединения TCP",

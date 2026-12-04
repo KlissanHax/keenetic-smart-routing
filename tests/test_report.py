@@ -12,6 +12,13 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_address_limit_is_not_a_block_or_dns_failure(self):
+        entry = line('example.com', [{'code': 'too_many_dns_addresses'}])
+        result = report.summarize([entry, entry])
+        self.assertEqual(result['domains'][0]['counts'], {'dns_address_limit': 2})
+        from review_queue import make_queue
+        self.assertEqual(make_queue(result)['candidates'], [])
+
     def test_domain_count_is_bounded_even_for_untrusted_logs(self):
         lines = ['2026-12-02 20:00:00 result d%d.example tcp_timeout' % n for n in range(5001)]
         result = report.summarize(lines)

@@ -32,6 +32,8 @@ def verdict(result):
         return "http_redirect_or_probe_incomplete"
     if "non_public_destination" in codes:
         return "not_public_skipped"
+    if "too_many_dns_addresses" in codes:
+        return "dns_address_limit"
     if "dns_hijack" in codes:
         return "dns_suspicious_answer"
     if codes & {"dns_error", "dns_name_unresolved", "dns_block"}:

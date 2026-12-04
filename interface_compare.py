@@ -19,7 +19,15 @@ from domain_policy import excluded_from_vpn
 
 def public_ipv4(host):
     records = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
-    addresses = list(dict.fromkeys(record[4][0] for record in records))
+    addresses = []
+    seen = set()
+    for record in records:
+        address = record[4][0]
+        if address not in seen:
+            if len(addresses) >= 64:
+                raise ValueError('DNS address limit exceeded')
+            addresses.append(address)
+            seen.add(address)
     if not addresses or any(not ipaddress.ip_address(a).is_global or ipaddress.ip_address(a).is_multicast for a in addresses):
         raise ValueError("unresolved or non-public destination")
     return addresses[0]

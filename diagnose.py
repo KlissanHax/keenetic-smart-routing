@@ -17,7 +17,12 @@ from export_selection import domain_name
 def resolve(domain):
     try:
         records = socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
-        return {"addresses": sorted({item[4][0] for item in records}), "error": None}
+        addresses = set()
+        for item in records:
+            addresses.add(item[4][0])
+            if len(addresses) > 64:
+                return {"addresses": [], "error": {"code": "address_limit", "message": "DNS address limit exceeded"}}
+        return {"addresses": sorted(addresses), "error": None}
     except socket.gaierror as exc:
         return {"addresses": [], "error": {"code": exc.errno, "message": str(exc)}}
 
@@ -72,6 +77,11 @@ def diagnose(domain, retries=2):
     domain = domain_name(domain)
     dns = resolve(domain)
     attempts = []
+    if dns['error'] and dns['error'].get('code') == 'address_limit':
+        return {"domain": domain, "dns": dns,
+                "attempts": [{"code": "too_many_dns_addresses", "detail": "DNS address limit exceeded; result inconclusive"}],
+                "http": [], "route": "system_default_unverified",
+                "note": "Result is not proof of blocking or geolocation."}
     for attempt in range(retries):
         if attempt:
             time.sleep(1)
