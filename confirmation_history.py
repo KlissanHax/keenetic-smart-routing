@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 
 from confirmation import evaluate
@@ -17,6 +18,7 @@ def combine(series, minimum_gap_seconds, max_age_seconds, now):
     if not isinstance(series, list) or not 1 <= len(series) <= MAX_SERIES:
         raise ValueError('expected one to ten explicitly supplied series')
     comparisons = []
+    contexts = []
     for entry in series:
         if (not isinstance(entry, dict) or entry.get('network_changes') is not False
                 or entry.get('automatically_approved') is not False
@@ -26,6 +28,10 @@ def combine(series, minimum_gap_seconds, max_age_seconds, now):
                 or not 1 <= len(entry['comparisons']) <= MAX_COMPARISONS):
             raise ValueError('series is incomplete or invalid')
         review = entry['review']
+        context = entry.get('context_label')
+        if context is not None and (not isinstance(context, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context)):
+            raise ValueError('invalid network context label')
+        contexts.append(context)
         if (review.get('network_changes') is not False
                 or review.get('automatically_approved') is not False
                 or review.get('blocking_confirmed') is not False
@@ -35,10 +41,13 @@ def combine(series, minimum_gap_seconds, max_age_seconds, now):
                 or review.get('first_is_direct_verified', False) is not False):
             raise ValueError('invalid series safety metadata')
         comparisons.extend(entry['comparisons'])
+    if len(series) > 1 and (any(context is None for context in contexts) or len(set(contexts)) != 1):
+        raise ValueError('multiple series require the same explicit network context label')
     if len(comparisons) > MAX_COMPARISONS:
         raise ValueError('too many comparisons')
     review = evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds)
     result = {'review': review, 'comparisons': comparisons, 'error_type': None,
+              'context_label': contexts[0],
               'network_changes': False, 'automatically_approved': False,
               'note': ('Only explicitly supplied local histories were considered; omitted observations, '
                        'their authenticity, target route and full service health are not verified. '

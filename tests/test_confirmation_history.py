@@ -21,6 +21,7 @@ def item(time, direct):
 
 def series(*comparisons):
     return {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+            'context_label': 'home',
             'review': {'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False},
             'comparisons': list(comparisons)}
 
@@ -57,6 +58,16 @@ class ConfirmationHistoryTests(unittest.TestCase):
         for entries in ([original, duplicate], [original, mismatch], [original, incomplete], [missing_state], [fabricated_network]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 combine(entries, 300, 3600, '2026-01-01T10:06:00+00:00')
+
+    def test_multiple_series_need_matching_explicit_context(self):
+        first = series(item('2026-01-01T10:00:00+00:00', 403))
+        second = series(item('2026-01-01T10:05:00+00:00', 403))
+        for value in (None, 'friend', 'bad label'):
+            second['context_label'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                combine([first, second], 300, 3600, '2026-01-01T10:06:00+00:00')
+        second['context_label'] = 'home'
+        self.assertEqual(combine([first, second], 300, 3600, '2026-01-01T10:06:00+00:00')['context_label'], 'home')
 
     def test_oversized_combined_history_is_rejected_without_truncating(self):
         first = series(item('2026-01-01T10:00:00+00:00', 403))

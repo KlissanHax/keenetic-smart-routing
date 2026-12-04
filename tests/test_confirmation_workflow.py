@@ -24,7 +24,8 @@ class ConfirmationWorkflowTests(unittest.TestCase):
                                      {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
         def series(*items):
             return {'review': {'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False},
-                    'comparisons': list(items), 'network_changes': False, 'automatically_approved': False, 'error_type': None}
+                    'comparisons': list(items), 'network_changes': False, 'automatically_approved': False, 'error_type': None,
+                    'context_label': 'home'}
         old = series(comparison(12, 200))
         new = series(comparison(6, 403), comparison(1, 403))
         history = combine([old, new], 300, 3600, now.isoformat())

@@ -202,6 +202,17 @@ class ConfirmationRunnerTests(unittest.TestCase):
                 run(domain, 'wan', 'vpn', gap, age, rounds, probe=lambda *_: calls.append(1))
         self.assertEqual(calls, [])
 
+    def test_network_context_is_validated_before_network_and_not_proof(self):
+        clock = FakeClock()
+        with patch('confirmation_runner.validate_interfaces'):
+            output = run('example.com', 'wan', 'vpn', 60, 300, probe=lambda *_: result(clock, 200),
+                         clock=clock.monotonic, sleep=clock.sleep, utcnow=clock.utcnow, context_label='home')
+            self.assertEqual(output['context_label'], 'home')
+            self.assertFalse(output['review']['same_network_verified'])
+            with self.assertRaises(ValueError):
+                run('example.com', 'wan', 'vpn', 60, 300, probe=lambda *_: self.fail('unexpected network'),
+                    context_label='home network')
+
     def test_clock_or_interface_mismatch_is_inconclusive(self):
         clock = FakeClock()
         ticks = iter([10, 9])

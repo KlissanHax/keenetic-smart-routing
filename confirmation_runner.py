@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import signal
@@ -38,8 +39,11 @@ def bounded_measure(domain, first, second, *, timeout_seconds=45):
 
 def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
         probe=bounded_measure, clock=time.monotonic, sleep=time.sleep,
-        utcnow=lambda: datetime.now(timezone.utc), progress=None):
+        utcnow=lambda: datetime.now(timezone.utc), progress=None, context_label=None):
     domain = domain_name(domain)
+    if context_label is not None and (not isinstance(context_label, str)
+                                      or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context_label)):
+        raise ValueError('context must be a short label')
     if (not isinstance(gap_seconds, int) or isinstance(gap_seconds, bool)
             or not 60 <= gap_seconds <= 3600):
         raise ValueError('gap must be from 60 to 3600 seconds')
@@ -97,6 +101,7 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
         if review['state'] != 'waiting_for_spacing':
             break
     return {'review': review, 'comparisons': history, 'error_type': error,
+            'context_label': context_label,
             'network_changes': False, 'automatically_approved': False,
             'note': ('Explicit active HTTPS checks were requested; network requests may have occurred. Results are not proof of blocking or '
                      'target routing; no automatic route change or background scheduling was performed. '
@@ -113,6 +118,7 @@ def main():
     parser.add_argument('--max-age-seconds', type=int, required=True)
     parser.add_argument('--rounds', type=int, choices=(2, 3), default=2)
     parser.add_argument('--out', type=Path, help='optional new local report, never overwritten')
+    parser.add_argument('--context', help='optional local network label, not a verified identity')
     args = parser.parse_args()
     previous_handler = signal.getsignal(signal.SIGTERM)
     def stop_on_signal(_signum, _frame):
@@ -130,7 +136,8 @@ def main():
             except OSError:
                 pass
         result = run(args.domain, args.first_interface, args.second_interface,
-                     args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress)
+                     args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress,
+                     context_label=args.context)
         output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
         if args.out is None:
             print(output, end='')

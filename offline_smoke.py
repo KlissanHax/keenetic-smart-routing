@@ -52,7 +52,8 @@ def run():
                                                      and confirmation['automatically_approved'] is False)
     def envelope(entries):
         return {'review': {'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False},
-                'comparisons': entries, 'error_type': None, 'network_changes': False, 'automatically_approved': False}
+                'comparisons': entries, 'error_type': None, 'network_changes': False, 'automatically_approved': False,
+                'context_label': 'home'}
     newer_failure = [historical('2026-01-01T00:10:00+00:00', 403),
                      historical('2026-01-01T00:15:00+00:00', 403)]
     combined = combine_history([envelope(history), envelope(newer_failure)], 300, 3600,
