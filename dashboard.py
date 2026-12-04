@@ -255,7 +255,9 @@ def read_confirmation(path):
         now = datetime.now(timezone.utc)
         latest_age = (now - timestamps[1]).total_seconds()
         oldest_age = (now - timestamps[0]).total_seconds()
-        next_check = (timestamps[1] + timedelta(seconds=data['minimum_gap_seconds'])).isoformat()
+        next_time = timestamps[1] + timedelta(seconds=data['minimum_gap_seconds'])
+        next_check = (next_time.isoformat()
+                      if next_time <= timestamps[0] + timedelta(seconds=data['max_age_seconds']) else None)
     except OverflowError as exc:
         raise ValueError('invalid timestamp range') from exc
     data['display_stale'] = (latest_age < 0 or latest_age > data['max_age_seconds'] or

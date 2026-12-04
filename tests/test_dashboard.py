@@ -11,11 +11,28 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from dashboard import Dashboard, read_recent_events, serve_bounded
+from dashboard import Dashboard, read_confirmation, read_recent_events, serve_bounded
 from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
+    def test_panel_does_not_schedule_check_after_oldest_evidence_expires(self):
+        now = datetime.now(timezone.utc)
+        first = (now - timedelta(seconds=200)).isoformat()
+        latest = (now - timedelta(seconds=1)).isoformat()
+        evidence = [{'started_at': t, 'first_outcome': 'http_denied', 'second_statuses': [200],
+                     'egress_distinct': True} for t in (first, latest)]
+        data = {'domain': 'example.com', 'state': 'waiting_for_spacing', 'failure_kind': 'http_denied',
+                'first_interface': 'wan', 'second_interface': 'vpn', 'comparison_count': 2,
+                'earliest_started_at': first, 'latest_started_at': latest, 'last_first_interface_root_2xx_at': None,
+                'minimum_gap_seconds': 300, 'max_age_seconds': 300, 'evidence': evidence,
+                'network_changes': False, 'automatically_approved': False, 'blocking_confirmed': False}
+        path = Path(self.temp.name) / 'confirmation.json'
+        path.write_text(json.dumps(data), encoding='utf-8')
+        result = read_confirmation(path)
+        self.assertFalse(result['display_stale'])
+        self.assertIsNone(result['display_next_check'])
+
     def test_saved_confirmation_is_marked_stale_and_never_approved(self):
         path = Path(self.temp.name) / 'confirmation.json'
         self.server.confirmation_path = path
