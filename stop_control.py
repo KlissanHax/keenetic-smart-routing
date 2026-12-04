@@ -68,7 +68,18 @@ def instance_ended(pid, identity, proc_root=Path('/proc')):
             return None
         return current != identity
     except FileNotFoundError:
-        return True
+        # A hidden or inaccessible /proc entry is not sufficient proof that
+        # the process exited. Signal 0 checks existence without sending a
+        # terminating signal; only ESRCH confirms the PID is absent.
+        if root != Path('/proc') or not hasattr(os, 'kill'):
+            return None
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return None
+        return None
     except (OSError, ValueError):
         return None
 

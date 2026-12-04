@@ -7,6 +7,19 @@ from unittest.mock import patch
 from stop_control import open_control_dir, request_stop, consume_stop, eligible_instance, instance_ended
 
 
+class StopConfirmationSafetyTests(unittest.TestCase):
+    def test_missing_proc_file_requires_a_separate_absence_check(self):
+        identity = {'boot_id': 'a' * 32, 'start_ticks': 42}
+        with patch.object(Path, 'is_dir', return_value=True), patch.object(Path, 'open', side_effect=FileNotFoundError):
+            for error, expected in ((None, None), (PermissionError(), None), (ProcessLookupError(), True)):
+                with self.subTest(error=error), patch('stop_control.os.kill', side_effect=error, create=True) as probe:
+                    self.assertIs(instance_ended(123, identity), expected)
+                    probe.assert_called_once_with(123, 0)
+            with patch('stop_control.os.kill', create=True) as probe:
+                self.assertIsNone(instance_ended(123, identity, Path('/synthetic-proc')))
+                probe.assert_not_called()
+
+
 @unittest.skipUnless(os.name == 'posix', 'secure POSIX control directory required')
 class StopControlTests(unittest.TestCase):
     def test_request_targets_only_matching_random_instance(self):
