@@ -97,6 +97,17 @@ def run():
             results['manual_diagnosis_excludes_ru'] = True
     finally:
         diagnosis.resolve, diagnosis.probe_domain = original_resolve, original_probe
+    original_getaddrinfo = diagnosis.socket.getaddrinfo
+    original_probe = diagnosis.probe_domain
+    try:
+        diagnosis.socket.getaddrinfo = lambda *_args, **_kwargs: [
+            (None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(65)]
+        diagnosis.probe_domain = reject_network
+        overflow = diagnosis.diagnose('example.com')
+        results['large_dns_result_is_inconclusive'] = (overflow['attempts'][0]['code'] == 'too_many_dns_addresses'
+                                                       and overflow['dns']['addresses'] == [])
+    finally:
+        diagnosis.socket.getaddrinfo, diagnosis.probe_domain = original_getaddrinfo, original_probe
     q = question('example.com', 1)
     dns = struct.pack('!HHHHHH', 10, 0x8183, 1, 0, 0, 0) + q
     results['dns_response_parser'] = parse_response(dns, 'example.com', 1, 10)['rcode'] == 3
