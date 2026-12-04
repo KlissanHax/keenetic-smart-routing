@@ -35,7 +35,7 @@ class DiagnoseTests(unittest.TestCase):
     @patch('diagnose.resolve')
     @patch('diagnose.probe_domain')
     def test_ru_and_local_names_are_rejected_before_network(self, probe, resolve):
-        for name in ('example.ru', 'router.local', '192.168.1.1'):
+        for name in ('example.ru', 'router.local', '192.168.1.1', 'hidden.ONION.'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 diagnose.diagnose(name)
         resolve.assert_not_called()
