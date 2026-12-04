@@ -24,8 +24,34 @@ class TrialPreflightTests(unittest.TestCase):
             self.assertTrue(result['gid_active'])
             self.assertTrue(result['uid_in_account_files'])
             self.assertTrue(result['gid_in_group_files'])
+            self.assertTrue(result['gid_in_passwd_primary'])
             self.assertTrue(result['process_check_complete'])
             self.assertTrue(result['account_check_complete'])
+
+    def test_primary_gid_and_malformed_account_records_are_not_overlooked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / 'proc'
+            proc.mkdir()
+            passwd = root / 'passwd'
+            passwd.write_text('user:x:10000:19002::/home/user:/bin/sh\ninvalid-record\n', encoding='utf-8')
+            group = root / 'group'
+            group.write_text('other:x:30000:\n', encoding='utf-8')
+            result = id_conflicts(19001, 19002, proc, (passwd,), (group,))
+            self.assertTrue(result['gid_in_passwd_primary'])
+            self.assertFalse(result['gid_in_group_files'])
+            self.assertFalse(result['account_check_complete'])
+
+    def test_malformed_group_records_are_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / 'proc'
+            proc.mkdir()
+            passwd = root / 'passwd'
+            passwd.write_text('user:x:10000:10000::/home/user:/bin/sh\n', encoding='utf-8')
+            group = root / 'group'
+            group.write_text('broken:x:not-a-gid:\n', encoding='utf-8')
+            self.assertFalse(id_conflicts(19001, 19002, proc, (passwd,), (group,))['account_check_complete'])
 
     def test_missing_data_is_not_claimed_complete(self):
         with tempfile.TemporaryDirectory() as directory:

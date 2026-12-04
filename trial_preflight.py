@@ -45,6 +45,7 @@ def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd')
         except (OSError, UnicodeError):
             process_check_complete = False
     configured_uid = False
+    primary_gid_in_passwd = False
     passwd_check_complete = True
     passwd_found = False
     for path in passwd_paths:
@@ -52,9 +53,16 @@ def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd')
             with path.open(encoding='utf-8', errors='strict') as source:
                 passwd_found = True
                 for line in source:
+                    if not line.strip() or line.lstrip().startswith('#'):
+                        continue
                     fields = line.rstrip('\n').split(':')
-                    if len(fields) >= 4 and fields[2].isdigit() and int(fields[2]) == uid:
+                    if len(fields) < 7 or not fields[2].isdigit() or not fields[3].isdigit():
+                        passwd_check_complete = False
+                        continue
+                    if int(fields[2]) == uid:
                         configured_uid = True
+                    if int(fields[3]) == gid:
+                        primary_gid_in_passwd = True
         except FileNotFoundError:
             continue
         except (OSError, UnicodeError):
@@ -66,8 +74,13 @@ def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd')
             with path.open(encoding='utf-8', errors='strict') as source:
                 group_found = True
                 for line in source:
+                    if not line.strip() or line.lstrip().startswith('#'):
+                        continue
                     fields = line.rstrip('\n').split(':')
-                    if len(fields) >= 3 and fields[2].isdigit() and int(fields[2]) == gid:
+                    if len(fields) < 4 or not fields[2].isdigit():
+                        passwd_check_complete = False
+                        continue
+                    if int(fields[2]) == gid:
                         configured_gid = True
         except FileNotFoundError:
             continue
@@ -75,7 +88,7 @@ def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd')
             passwd_check_complete = False
     return {'uid_active': active_uid, 'gid_active': active_gid, 'process_check_complete': process_check_complete,
             'uid_in_account_files': configured_uid, 'account_check_complete': passwd_check_complete and passwd_found and group_found,
-            'gid_in_group_files': configured_gid,
+            'gid_in_group_files': configured_gid, 'gid_in_passwd_primary': primary_gid_in_passwd,
             'scope': 'snapshot only; another process may start later and other account databases may exist'}
 
 
