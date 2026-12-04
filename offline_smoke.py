@@ -18,6 +18,7 @@ def run():
     from review_queue import make_queue
     from import_plan import plan
     from managed_group_guard import inspect as inspect_managed_group
+    from mutation_audit import audit as audit_mutation
     from inventory_audit import audit
     from dashboard import passive_choices
     from passive_review import prepare
@@ -155,6 +156,10 @@ def run():
                       'source_commands': ['show sc object-group fqdn', 'show sc dns-proxy route'], 'groups': [
         {'name': 'vpn', 'entries': ['existing.example', 'new.example'], 'excluded_entries': [], 'routes': []}]}
     verification = verify(snapshot, after_snapshot, 'vpn', ['new.example'])
+    ambiguous = audit_mutation(snapshot, after_snapshot, 'vpn', 'new.example', 'error')
+    results['operation_error_does_not_authorize_retry'] = (
+        ambiguous['state'] == 'expected_text_change_observed_after_error'
+        and ambiguous['retry_allowed'] is False and ambiguous['automatic_rollback_allowed'] is False)
     rollback = rollback_preview(snapshot, after_snapshot, 'vpn', ['new.example'])
     results['rollback_preview_read_only'] = (rollback['entries_that_would_be_removed'] == ['new.example']
                                               and rollback['network_changes'] is False)
