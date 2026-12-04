@@ -50,7 +50,9 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
         source_review = confirmation_run['review']
         if (source_review.get('network_changes') is not False
                 or source_review.get('automatically_approved') is not False
-                or source_review.get('blocking_confirmed') is not False):
+                or source_review.get('blocking_confirmed') is not False
+                or source_review.get('target_route_verified', False) is not False
+                or source_review.get('service_content_verified', False) is not False):
             raise ValueError('invalid confirmation safety metadata')
         current_time = now if now is not None else datetime.now(timezone.utc).isoformat()
         confirmation = evaluate(confirmation_run['comparisons'], source_review.get('minimum_gap_seconds'),

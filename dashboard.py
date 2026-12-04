@@ -798,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
             selected = make_selection(queue, all_names)
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
-        confirmation_warning = ''
+        confirmation_warning = 'Серия повторных проверок не подключена; текущий доступ выбранных доменов не проверен.'
         if self.server.confirmation_path is not None:
             try:
                 confirmation = read_confirmation(self.server.confirmation_path)
@@ -814,6 +814,18 @@ class Handler(BaseHTTPRequestHandler):
                                   'Последняя сохранённая проверка выбранного домена получила HTTP 2xx ')
                         confirmation_warning = (prefix + 'на первом интерфейсе. Возможно, сбой прошёл; проверь доступ заново. '
                                                 'Маршрут и работа всего сервиса не подтверждены.')
+                    elif confirmation['evidence_unavailable']:
+                        confirmation_warning = 'У сохранённой оценки нет подробных проверок; вывод не подтверждён.'
+                    elif confirmation['state'] == 'repeated_difference_manual_review':
+                        confirmation_warning = ('В сохранённых проверках найдено повторяющееся отличие. '
+                                                'Это повод для ручной проверки, не доказательство блокировки или маршрута.')
+                    else:
+                        confirmation_warning = ('Повторные проверки не дали определённого результата. '
+                                                'Блокировка и фактический маршрут не подтверждены.')
+                    if len(selected) > 1:
+                        confirmation_warning += ' Оценка относится только к ' + confirmation['domain'] + '; остальные домены отдельно не проверены.'
+                else:
+                    confirmation_warning = 'Подключённая серия относится к другому домену; выбранные домены по ней не проверены.'
             except (OSError, UnicodeError, ValueError, TypeError):
                 confirmation_warning = 'Сохранённая оценка недоступна: актуальное состояние не проверено.'
         overlap_html = '<p>Снимок роутера не подключён; пересечения не проверялись.</p>'

@@ -3,7 +3,9 @@ import json
 import subprocess
 import signal
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest.mock import Mock, patch
@@ -34,6 +36,24 @@ def result(clock, direct, vpn=200, target='8.8.8.8'):
 
 
 class ConfirmationRunnerTests(unittest.TestCase):
+    def test_cli_writes_new_private_series_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'series.json'
+            args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn', '--gap-seconds', '60',
+                    '--max-age-seconds', '300', '--out', str(path)]
+            result = {'review': {'state': 'inconclusive'}, 'error_type': None}
+            with patch.object(sys, 'argv', args), patch('confirmation_runner.signal.signal'), \
+                 patch('confirmation_runner.run', return_value=result) as runner, \
+                 redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+                self.assertEqual(main(), 0)
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), result)
+                if sys.platform != 'win32':
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                with self.assertRaises(SystemExit):
+                    main()
+                self.assertEqual(runner.call_count, 1)
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), result)
+
     def test_cli_returns_nonzero_if_series_has_no_review(self):
         args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn', '--gap-seconds', '60', '--max-age-seconds', '300']
         with patch.object(sys, 'argv', args), patch('confirmation_runner.signal.signal'), \

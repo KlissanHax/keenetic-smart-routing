@@ -422,8 +422,39 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('example.com</textarea>', page)
         self.assertIn('Настройки не изменены', page)
+        self.assertIn('Серия повторных проверок не подключена', page)
         self.assertEqual(json.loads(self.queue.read_text(encoding='utf-8')), data)
         self.assertEqual(self.request('POST', '/selection', headers=headers, body=body)[0], 403)
+
+    def test_selection_warns_when_confirmation_covers_another_domain(self):
+        self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}), encoding='utf-8')
+        self.server.confirmation_path = Path(self.temp.name) / 'confirmation.json'
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        with patch('dashboard.read_confirmation', return_value={'domain': 'other.example'}):
+            code, _, page = self.request('POST', '/selection', headers=headers, body='token=' + token + '&domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('серия относится к другому домену', page)
+
+    def test_selection_does_not_present_one_domains_review_as_covering_others(self):
+        self.queue.write_text(json.dumps({'candidates': [
+            {'domain': 'example.com', 'decision': 'manual_review_only'},
+            {'domain': 'other.example', 'decision': 'manual_review_only'}]}), encoding='utf-8')
+        self.server.confirmation_path = Path(self.temp.name) / 'confirmation.json'
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        review = {'domain': 'example.com', 'state': 'repeated_difference_manual_review',
+                  'display_stale': False, 'evidence_unavailable': False}
+        with patch('dashboard.read_confirmation', return_value=review):
+            code, _, page = self.request('POST', '/selection', headers=headers,
+                                         body='token=' + token + '&domain=example.com&domain=other.example')
+        self.assertEqual(code, 200)
+        self.assertIn('не доказательство блокировки или маршрута', page)
+        self.assertIn('остальные домены отдельно не проверены', page)
 
     def test_selection_rechecks_current_queue_and_rejects_ru(self):
         data = {'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only'}]}

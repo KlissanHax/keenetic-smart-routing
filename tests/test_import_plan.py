@@ -55,6 +55,10 @@ class ImportPlanTests(unittest.TestCase):
         broken['error_type'] = 'TimeoutExpired'
         with self.assertRaises(ValueError):
             plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
+        broken = series()
+        broken['review']['target_route_verified'] = True
+        with self.assertRaises(ValueError):
+            plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
     def test_capacity_explicitly_reports_unaccounted_exclusions(self):
         state = snapshot()
         state['groups'][0]['excluded_entries'] = ['exclude.example.com']

@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import signal
@@ -11,6 +12,7 @@ import time
 from compare_selected import validate_interfaces
 from confirmation import _time, evaluate
 from export_selection import domain_name
+from private_file import write_private_new
 
 
 def bounded_measure(domain, first, second, *, timeout_seconds=45):
@@ -110,12 +112,15 @@ def main():
     parser.add_argument('--gap-seconds', type=int, required=True)
     parser.add_argument('--max-age-seconds', type=int, required=True)
     parser.add_argument('--rounds', type=int, choices=(2, 3), default=2)
+    parser.add_argument('--out', type=Path, help='optional new local report, never overwritten')
     args = parser.parse_args()
     previous_handler = signal.getsignal(signal.SIGTERM)
     def stop_on_signal(_signum, _frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop_on_signal)
     try:
+        if args.out is not None and os.path.lexists(args.out):
+            raise FileExistsError('output already exists')
         print('Active HTTPS checks requested. Press Ctrl+C to stop; no routes will be changed.',
               file=sys.stderr, flush=True)
         def progress(stage, index, total):
@@ -126,7 +131,12 @@ def main():
                 pass
         result = run(args.domain, args.first_interface, args.second_interface,
                      args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
+        if args.out is None:
+            print(output, end='')
+        else:
+            write_private_new(args.out, output)
+            print('Local series saved; no routing settings changed.')
         return 0 if result['error_type'] is None and result['review'] is not None else 2
     except KeyboardInterrupt:
         print('Confirmation stopped; no route settings changed.', file=sys.stderr, flush=True)
