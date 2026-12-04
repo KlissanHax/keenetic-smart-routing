@@ -192,7 +192,7 @@ def run():
     original_events, original_log, original_thread = observer.events, observer.log_event, observer.threading.Thread
     original_consume = observer.consume_stop
     original_budget = (observer.stop, observer.records, observer.log_bytes, observer.log_byte_limit,
-                       observer.log_byte_limit_reached)
+                       observer.log_byte_limit_reached, observer.log_write_failed)
     class NoActiveQueue:
         def put_nowait(self, value):
             raise RuntimeError('passive mode queued an active probe')
@@ -204,11 +204,22 @@ def run():
         observer.stop = observer.threading.Event()
         observer.records, observer.log_bytes, observer.log_byte_limit = 0, 0, 100
         observer.log_byte_limit_reached = False
+        observer.log_write_failed = False
         with redirect_stdout(StringIO()) as output:
             observer.log_event('result', 'example.com', 'x' * 200)
         results['log_byte_budget_stops_without_record'] = (observer.stop.is_set()
                                                             and observer.log_byte_limit_reached
                                                             and not output.getvalue())
+        class FailedLog:
+            def write(self, _value):
+                raise OSError('synthetic write failure')
+            def flush(self):
+                pass
+        observer.stop.clear()
+        observer.log_byte_limit = 1024
+        with redirect_stdout(FailedLog()):
+            observer.log_event('seen', 'example.com')
+        results['log_write_failure_requests_stop'] = observer.stop.is_set() and observer.log_write_failed
         def broken_control(*_args):
             raise OSError('synthetic failure')
         observer.consume_stop = broken_control
@@ -226,7 +237,7 @@ def run():
         observer.events, observer.log_event, observer.threading.Thread = original_events, original_log, original_thread
         observer.consume_stop = original_consume
         (observer.stop, observer.records, observer.log_bytes, observer.log_byte_limit,
-         observer.log_byte_limit_reached) = original_budget
+         observer.log_byte_limit_reached, observer.log_write_failed) = original_budget
     return results
 
 

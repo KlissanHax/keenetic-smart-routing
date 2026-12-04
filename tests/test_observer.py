@@ -35,6 +35,17 @@ class ObserverTests(unittest.TestCase):
             import observer
             self.assertTrue(observer.log_byte_limit_reached)
 
+    def test_log_write_error_requests_stop_without_retrying(self):
+        event = threading.Event()
+        with patch('observer.stop', event), patch('observer.records', 0), patch('observer.log_bytes', 0), \
+             patch('observer.log_write_failed', False), patch('builtins.print', side_effect=OSError('disk full')) as output:
+            log_event('seen', 'example.com')
+            import observer
+            self.assertTrue(observer.log_write_failed)
+            self.assertTrue(event.is_set())
+            self.assertEqual(observer.records, 0)
+            output.assert_called_once()
+
     def test_controlled_observer_does_not_start_without_process_identity(self):
         output = StringIO()
         with ExitStack() as stack:

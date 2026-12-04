@@ -71,7 +71,7 @@ def latest_lifecycle(lines):
             if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
                 token = None
             reason = data.get('reason')
-            if reason not in ('control', 'control_error', 'capture_error', 'signal', 'log_limit', 'log_byte_limit', 'time_limit', 'packet_rate_limit'):
+            if reason not in ('control', 'control_error', 'capture_error', 'signal', 'log_limit', 'log_byte_limit', 'log_write_error', 'time_limit', 'packet_rate_limit'):
                 reason = None
             mode = data.get('mode')
             if mode not in ('active', 'passive'):
