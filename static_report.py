@@ -172,6 +172,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                   'cross_group_ip_entries_not_checked': 'пересечения с IP-адресами и подсетями в других группах не проверены',
                   'declaration_ownership_not_verified': 'право управления группой не подтверждено',
                   'snapshot_authenticity_and_freshness_not_verified': 'подлинность и актуальность снимков не подтверждены',
+                  'snapshot_device_identity_not_verified': 'не подтверждено, что оба снимка сняты с одного роутера',
                   'route_order_and_packet_path_not_verified': 'порядок правил и путь пакетов не проверены',
                   'backup_and_rollback_not_verified': 'резервная копия и откат не проверены',
                   'automatic_write_not_implemented': 'автоматическая запись ещё не реализована'}
@@ -180,7 +181,11 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         managed_section = ('<section><h2>Проверка отдельной группы</h2><p>По сохранённым файлам: заявлено записей '
                            + str(managed_inspection['declaration_entries']) + ', отсутствует '
                            + str(managed_inspection['missing_entries']) + ', лишних '
-                           + str(managed_inspection['extra_entries']) + '. Запись настроек недоступна.</p><ul>'
+                           + str(managed_inspection['extra_entries']) + '. '
+                           + ('Два снимка совпадают в проверенных текстовых полях. '
+                              if managed_inspection['snapshots_textually_equal'] else
+                              'Снимки различаются в проверенных текстовых полях. ')
+                           + 'Запись настроек недоступна.</p><ul>'
                            + blockers + '</ul><p>Это не подтверждение права управления или состояния роутера.</p></section>')
     connection_section = ''
     confirmation_section = ''

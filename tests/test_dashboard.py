@@ -34,6 +34,7 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request()
         self.assertEqual(code, 200)
         self.assertIn('Проверка отдельной группы', page)
+        self.assertIn('Два снимка совпадают в проверенных текстовых полях', page)
         self.assertIn('Запись настроек недоступна', page)
         self.assertIn('автоматическая запись ещё не реализована', page)
         declaration.write_text('{bad json', encoding='utf-8')
