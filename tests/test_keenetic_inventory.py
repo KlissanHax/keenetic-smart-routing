@@ -1,6 +1,13 @@
 import unittest
+import json
+import sys
+import tempfile
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
-from keenetic_inventory import compare_saved_running, inventory, stable_inventory
+from keenetic_inventory import compare_saved_running, inventory, main, stable_inventory
 
 
 GROUPS = '''
@@ -26,6 +33,22 @@ config, name = route:
 
 
 class InventoryTests(unittest.TestCase):
+    def test_cli_writes_new_private_snapshot_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'snapshot.json'
+            args = ['keenetic_inventory.py', '--running', '--out', str(path)]
+            def read(command):
+                return GROUPS if command.endswith('object-group fqdn') else ROUTES
+            with patch.object(sys, 'argv', args), patch('keenetic_inventory.read_command', side_effect=read) as command, \
+                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                main()
+                data = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(data['source_commands'][0], 'show rc object-group fqdn')
+                with self.assertRaises(SystemExit):
+                    main()
+                self.assertEqual(command.call_count, 2)
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)
+
     def test_running_and_saved_comparison_returns_only_counts(self):
         calls = []
         def read(command):

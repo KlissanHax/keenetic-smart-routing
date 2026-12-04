@@ -6,12 +6,15 @@ actual route of a connection: policies, DNS, IPv6 and shared IPs also matter.
 import argparse
 from datetime import datetime, timezone
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import threading
 
 from domain_policy import excluded_from_vpn
 from inventory_diff import normalize
+from private_file import write_private_new
 
 MAX_OUTPUT = 2 * 1024 * 1024
 BLOCK = re.compile(r'^config, name = ([a-z-]+)(?:, final = yes)?:\s*$')
@@ -158,21 +161,29 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--running', action='store_true', help='read show rc rather than show sc')
     mode.add_argument('--compare-saved-running', action='store_true', help='compare only DNS lists and DNS routes')
+    parser.add_argument('--out', type=Path, help='optional new local report, never overwritten')
     args = parser.parse_args()
     try:
+        if args.out is not None and os.path.lexists(args.out):
+            raise FileExistsError('output already exists')
         if args.compare_saved_running:
-            print(json.dumps(compare_saved_running(), ensure_ascii=False, indent=2))
-            return
-        source = 'rc' if args.running else 'sc'
-        data = (stable_inventory(source=source) if args.verify_stable else
-                inventory(read_command('show ' + source + ' object-group fqdn'),
-                          read_command('show ' + source + ' dns-proxy route'), source))
-        if args.summary:
-            data['groups'] = [{'entry_count': len(g['entries']), 'ru_count': len(g['ru_entries']),
-                               'route_count': len(g['routes'])} for g in data['groups']]
-        print(json.dumps(data, ensure_ascii=False, indent=2))
+            data = compare_saved_running()
+        else:
+            source = 'rc' if args.running else 'sc'
+            data = (stable_inventory(source=source) if args.verify_stable else
+                    inventory(read_command('show ' + source + ' object-group fqdn'),
+                              read_command('show ' + source + ' dns-proxy route'), source))
+            if args.summary:
+                data['groups'] = [{'entry_count': len(g['entries']), 'ru_count': len(g['ru_entries']),
+                                   'route_count': len(g['routes'])} for g in data['groups']]
+        output = json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+        if args.out is None:
+            print(output, end='')
+        else:
+            write_private_new(args.out, output)
+            print('Local inventory saved; no router settings changed.')
     except (OSError, UnicodeError, ValueError) as exc:
-        parser.exit(1, 'Inventory failed: %s\n' % exc)
+        parser.exit(1, 'Inventory failed: ' + type(exc).__name__ + '\n')
 
 
 if __name__ == '__main__':
