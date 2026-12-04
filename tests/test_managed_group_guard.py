@@ -31,6 +31,7 @@ class ManagedGroupGuardTests(unittest.TestCase):
         self.assertTrue(result['snapshots_textually_equal'])
         self.assertEqual(result['extra_entries'], 0)
         self.assertIn('declaration_ownership_not_verified', result['blockers'])
+        self.assertIn('snapshot_device_identity_not_verified', result['blockers'])
         self.assertIn('automatic_write_not_implemented', result['blockers'])
         self.assertFalse(result['ready_to_apply'])
         self.assertFalse(result['network_changes'])

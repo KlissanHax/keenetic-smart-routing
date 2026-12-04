@@ -67,6 +67,7 @@ def inspect(manifest, first, second):
         if overlap_count:
             blockers.append('cross_group_textual_overlap')
     blockers.extend(['declaration_ownership_not_verified', 'snapshot_authenticity_and_freshness_not_verified',
+                     'snapshot_device_identity_not_verified',
                      'route_order_and_packet_path_not_verified', 'backup_and_rollback_not_verified',
                      'automatic_write_not_implemented'])
     return {'declaration_entries': len(entries), 'missing_entries': missing, 'extra_entries': extra,
