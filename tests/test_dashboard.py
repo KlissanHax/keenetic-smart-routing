@@ -91,7 +91,7 @@ class DashboardTests(unittest.TestCase):
         envelope_page = self.request()[2]
         self.assertIn('Повторяющееся отличие — только для ручной проверки', envelope_page)
         self.assertIn('Отдельные проверки', envelope_page)
-        self.assertIn('первый — HTTP-отказ; второй — 200', envelope_page)
+        self.assertIn('первый — HTTP-отказ (403); второй — 200', envelope_page)
         del envelope['error_type']
         path.write_text(json.dumps(envelope), encoding='utf-8')
         self.assertIn('Не удалось прочитать оценку', self.request()[2])
@@ -173,6 +173,9 @@ class DashboardTests(unittest.TestCase):
         page = self.request()[2]
         self.assertIn('Исходные сравнения отсутствуют — вывод не проверен', page)
         self.assertNotIn('Повторяющееся отличие — только для ручной проверки', page)
+        data['evidence'][0]['first_statuses'] = [200]
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Не удалось прочитать оценку', self.request()[2])
 
     def test_incomplete_confirmation_explains_safe_reason_without_approval(self):
         path = Path(self.temp.name) / 'confirmation.json'

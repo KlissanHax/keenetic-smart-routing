@@ -77,8 +77,8 @@ class ConfirmationWorkflowTests(unittest.TestCase):
                     page = response.read().decode('utf-8')
                     self.assertEqual(response.status, 200)
                     self.assertIn('Последний запрос через первый интерфейс получил ответ 2xx', page)
-                    self.assertIn('первый — HTTP-отказ; второй — 200', page)
-                    self.assertIn('первый — ответ 2xx; второй — 200', page)
+                    self.assertIn('первый — HTTP-отказ (403); второй — 200', page)
+                    self.assertIn('первый — ответ 2xx (200); второй — 200', page)
                     self.assertIn('Общий адрес назначения: 8.8.8.8', page)
                 finally:
                     client.close()

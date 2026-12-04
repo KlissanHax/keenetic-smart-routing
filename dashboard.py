@@ -273,7 +273,7 @@ def read_confirmation(path):
         observed_times = []
         for item in evidence:
             if (not isinstance(item, dict) or not {'started_at', 'first_outcome', 'second_statuses', 'egress_distinct'} <= set(item)
-                    or not set(item) <= {'started_at', 'first_outcome', 'first_error_types', 'second_statuses', 'egress_distinct'}
+                    or not set(item) <= {'started_at', 'first_outcome', 'first_error_types', 'first_statuses', 'second_statuses', 'egress_distinct'}
                     or item['first_outcome'] not in ('root_2xx', 'http_denied', 'transport_error', 'unknown')
                     or item['egress_distinct'] is not None and type(item['egress_distinct']) is not bool):
                 raise ValueError('invalid confirmation evidence')
@@ -286,6 +286,15 @@ def read_confirmation(path):
             if (statuses is not None and (not isinstance(statuses, list) or not 1 <= len(statuses) <= 3
                     or any(not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599 for status in statuses))):
                 raise ValueError('invalid confirmation status')
+            first_statuses = item.get('first_statuses')
+            if (first_statuses is not None and (not isinstance(first_statuses, list) or not 1 <= len(first_statuses) <= 3
+                    or any(not isinstance(status, int) or isinstance(status, bool) or not 100 <= status <= 599 for status in first_statuses))):
+                raise ValueError('invalid first-interface status')
+            if first_statuses is not None and (
+                    item['first_outcome'] == 'transport_error'
+                    or item['first_outcome'] == 'root_2xx' and any(not 200 <= status < 300 for status in first_statuses)
+                    or item['first_outcome'] == 'http_denied' and any(status not in (403, 451) for status in first_statuses)):
+                raise ValueError('first-interface status contradicts outcome')
             value = item['started_at']
             if not isinstance(value, str) or not 1 <= len(value) <= 40:
                 raise ValueError('invalid evidence timestamp')

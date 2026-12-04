@@ -164,6 +164,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
     last_response = next((record[0].isoformat() for record in reversed(records)
                           if record[2] == 'root_2xx'), None)
     evidence = [{'started_at': record[0].isoformat(), 'first_outcome': record[2] or 'unknown',
+                 'first_statuses': _statuses(record[1]['observations'][0]),
                  'second_statuses': record[3],
                  'first_error_types': _visible_errors(record[1]['observations'][0]),
                  'egress_distinct': record[1].get('egress_distinct') if type(record[1].get('egress_distinct')) is bool else None}
