@@ -97,6 +97,12 @@ class InterfaceComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             comparison.public_ipv4('example.com')
 
+    @patch('interface_compare.socket.getaddrinfo')
+    def test_dns_address_limit_allows_64_distinct_and_duplicates(self, resolve):
+        records = [(None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(1, 65)]
+        resolve.return_value = records + [records[0]] * 100
+        self.assertEqual(comparison.public_ipv4('example.com'), '8.8.8.1')
+
     @patch('interface_compare.socket.if_nametoindex', return_value=1)
     @patch('interface_compare.public_ipv4', return_value='8.8.8.8')
     @patch('interface_compare.request', return_value=(200, None))

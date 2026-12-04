@@ -16,6 +16,14 @@ class DiagnoseTests(unittest.TestCase):
         self.assertEqual(result['dns']['addresses'], [])
         probe.assert_not_called()
 
+    def test_dns_limit_counts_distinct_addresses_not_duplicate_records(self):
+        records = [(None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(64)]
+        records.extend([records[0]] * 100)
+        with patch('diagnose.socket.getaddrinfo', return_value=records):
+            result = diagnose.resolve('example.com')
+        self.assertIsNone(result['error'])
+        self.assertEqual(len(result['addresses']), 64)
+
     def test_core_probe_does_not_call_large_dns_answer_a_block(self):
         records = [(None, None, None, None, ('8.8.8.%d' % n, 443)) for n in range(65)]
         with patch('core.testers.probe.socket.getaddrinfo', return_value=records), \
