@@ -116,6 +116,18 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertTrue(all(item['state'] == 'incomplete' for item in result['results']))
         self.assertFalse(result['automatic_removal_allowed'])
 
+    def test_interruption_during_pause_does_not_start_another_probe(self):
+        ticks, calls, base, probe = self.fixture()
+        plan = prepare(snapshot(['a.example.com', 'b.example.com']), 'vpn')
+        def stop_sleep(_seconds):
+            raise KeyboardInterrupt()
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=probe, clock=lambda: ticks[0], sleep=stop_sleep,
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(result['reason'], 'interrupted')
+        self.assertEqual([name for name, _, _ in calls], ['a.example.com'])
+        self.assertTrue(all(item['state'] == 'incomplete' for item in result['results']))
+
     def test_changed_destination_never_becomes_a_recovery_hint(self):
         ticks, calls, base, probe = self.fixture()
         def changed(*args, **kwargs):
