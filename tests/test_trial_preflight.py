@@ -53,6 +53,19 @@ class TrialPreflightTests(unittest.TestCase):
             group.write_text('broken:x:not-a-gid:\n', encoding='utf-8')
             self.assertFalse(id_conflicts(19001, 19002, proc, (passwd,), (group,))['account_check_complete'])
 
+    def test_oversized_account_files_are_not_silently_truncated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / 'proc'
+            proc.mkdir()
+            passwd = root / 'passwd'
+            passwd.write_text('user:x:10000:10000::/home/user:/bin/sh\n', encoding='utf-8')
+            group = root / 'group'
+            group.write_text('other:x:30000:\n', encoding='utf-8')
+            with patch('trial_preflight.MAX_ACCOUNT_CHARS', 10):
+                result = id_conflicts(19001, 19002, proc, (passwd,), (group,))
+            self.assertFalse(result['account_check_complete'])
+
     def test_missing_data_is_not_claimed_complete(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

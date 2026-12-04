@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+MAX_ACCOUNT_CHARS = 1024 * 1024
 
 def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd'), Path('/opt/etc/passwd')),
                  group_paths=(Path('/etc/group'), Path('/opt/etc/group'))):
@@ -52,7 +53,11 @@ def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd')
         try:
             with path.open(encoding='utf-8', errors='strict') as source:
                 passwd_found = True
-                for line in source:
+                data = source.read(MAX_ACCOUNT_CHARS + 1)
+                if len(data) > MAX_ACCOUNT_CHARS:
+                    passwd_check_complete = False
+                    continue
+                for line in data.splitlines():
                     if not line.strip() or line.lstrip().startswith('#'):
                         continue
                     fields = line.rstrip('\n').split(':')
@@ -73,7 +78,11 @@ def id_conflicts(uid, gid, proc=Path('/proc'), passwd_paths=(Path('/etc/passwd')
         try:
             with path.open(encoding='utf-8', errors='strict') as source:
                 group_found = True
-                for line in source:
+                data = source.read(MAX_ACCOUNT_CHARS + 1)
+                if len(data) > MAX_ACCOUNT_CHARS:
+                    passwd_check_complete = False
+                    continue
+                for line in data.splitlines():
                     if not line.strip() or line.lstrip().startswith('#'):
                         continue
                     fields = line.rstrip('\n').split(':')
