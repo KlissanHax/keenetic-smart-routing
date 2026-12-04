@@ -101,7 +101,7 @@ def read_maintenance_report(path, now):
             raise ValueError('invalid next batch offset')
     elif next_offset is not None:
         raise ValueError('next batch offset without a window')
-    states = {}
+    states, details = {}, {}
     all_samples_recorded = data['reason'] == 'completed'
     for row in data['results']:
         if (not isinstance(row, dict) or 'error_type' not in row or 'comparisons' not in row
@@ -128,9 +128,12 @@ def read_maintenance_report(path, now):
         if review['domain'] != row['domain']:
             raise ValueError('maintenance evidence domain changed')
         states[row['domain']] = review['state']
+        details[row['domain']] = {'sample_count': review['sample_count'],
+                                  'first_started_at': review['first_started_at'],
+                                  'last_started_at': review['last_started_at']}
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
             'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid'],
-            'next_offset': next_offset if all_samples_recorded else None}
+            'next_offset': next_offset if all_samples_recorded else None, 'details': details}
 
 
 def read_dns_comparison(path):
@@ -727,7 +730,10 @@ class Handler(BaseHTTPRequestHandler):
                             notes.append('сохранённой серии недостаточно для вывода о восстановлении')
                     if batch and batch['source_group'] == name and entry in batch['states']:
                         if batch['states'][entry] == 'repeated_root_responses_review_manually':
-                            notes.append('в отчёте ревизии разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
+                            info = batch['details'][entry]
+                            notes.append('в отчёте ревизии разнесённые ответы 2xx — ручная проверка; '
+                                         'удаление не подтверждено; проверок: ' + str(info['sample_count']) +
+                                         ', от ' + info['first_started_at'] + ' до ' + info['last_started_at'])
                         else:
                             notes.append('отчёт ревизии не подтверждает восстановление')
                     rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')

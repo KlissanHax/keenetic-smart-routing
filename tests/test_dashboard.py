@@ -119,6 +119,7 @@ class DashboardTests(unittest.TestCase):
         self.server.maintenance_report_path = batch
         page = self.request(path='/maintenance')[2]
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
+        self.assertIn('проверок: 3', page)
         self.assertIn('следующая порция', page.lower())
         batch_data['reason'] = 'time_limit'
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
