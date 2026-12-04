@@ -145,6 +145,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                     if live and control_enabled else '')
     selection_link = ('<p><a href="/selection">Выбрать домены для предварительного просмотра</a></p>'
                       if live and queue.get('demo') is not True else '')
+    if live and queue.get('demo') is not True:
+        selection_link += '<p><a href="/manual">Ввести домен вручную</a> — пока только предварительный просмотр.</p>'
     if live and inventory_full:
         selection_link += ('<p><a href="/maintenance">Подготовить ревизию списков</a> '
                            '— только просмотр сохранённого снимка, без сетевых проверок.</p>')

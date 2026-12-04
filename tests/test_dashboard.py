@@ -16,6 +16,33 @@ from private_file import write_private_new
 
 
 class DashboardTests(unittest.TestCase):
+    def test_manual_domain_has_separate_preview_and_refuses_ru(self):
+        self.assertIn('/manual', self.request()[2])
+        code, _, page = self.request(path='/manual')
+        self.assertEqual(code, 200)
+        self.assertIn('добавление в роутер этой формой не выполняются', page)
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        token = self.server.pending_selection
+        before = self.queue.read_bytes()
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + token + '&manual_domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('example.com', page)
+        self.assertEqual(self.queue.read_bytes(), before)
+        self.request(path='/manual')
+        token = self.server.pending_selection
+        code, _, _ = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&manual_domain=example.ru')
+        self.assertEqual(code, 400)
+        self.assertEqual(self.queue.read_bytes(), before)
+        self.request(path='/manual')
+        token = self.server.pending_selection
+        code, _, _ = self.request('POST', '/selection', headers=headers,
+                                  body='token=' + token + '&manual_domain=hidden.onion')
+        self.assertEqual(code, 400)
+        self.assertEqual(self.queue.read_bytes(), before)
+
     def test_list_maintenance_is_only_an_unchecked_saved_snapshot(self):
         path = Path(self.temp.name) / 'inventory.json'
         snapshot = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,

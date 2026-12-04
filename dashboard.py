@@ -573,6 +573,29 @@ class Handler(BaseHTTPRequestHandler):
                           '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
                           referrer_policy='same-origin')
 
+    def manual_page(self):
+        """Offer a single manual candidate using the existing preview flow."""
+        self.server.pending_selection = None
+        try:
+            queue = self.selection_queue()
+            if not isinstance(queue, dict) or not isinstance(queue.get('candidates'), list) or len(queue['candidates']) > 5000:
+                raise ValueError('invalid queue')
+            if queue.get('demo') is True:
+                return self.reply(403, CONTROL_STYLE + '<h1>Демонстрационные данные</h1><a href="/">К панели</a>')
+        except (OSError, ValueError, UnicodeError, TypeError):
+            return self.reply(503, CONTROL_STYLE + '<h1>Очередь недоступна</h1><a href="/">К панели</a>')
+        nonce = secrets.token_urlsafe(32)
+        self.server.pending_selection = nonce
+        return self.reply(200, CONTROL_STYLE + '<h1>Ввести домен вручную</h1>'
+                          '<p>Пока доступен только предварительный просмотр. Проверка по сети и добавление '
+                          'в роутер этой формой не выполняются. .ru и .onion исключены.</p>'
+                          '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">'
+                          '<p><label>Домен: <input name="manual_domain" maxlength="253" autocomplete="off" required></label></p>'
+                          '<p><label>Предполагаемый лимит списка (необязательно): '
+                          '<input type="number" name="limit" min="1" max="10000"></label></p>'
+                          '<p><button type="submit">Проверить формат и пересечения</button></p></form><a href="/">Назад</a>',
+                          referrer_policy='same-origin')
+
     def stop_status_page(self):
         watched = self.server.stop_watched
         path = self.server.log_path or (self.server.queue_path if self.server.queue_from_log else None)
@@ -704,6 +727,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.stop_status_page()
         if parsed.path == '/selection' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.selection_page()
+        if parsed.path == '/manual' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
+            return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
@@ -954,7 +979,7 @@ class Handler(BaseHTTPRequestHandler):
             limit = int(limit_text) if limit_text else None
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, CONTROL_STYLE + '<h1>Не удалось обработать выбор</h1>'
-                              '<p>Выбери от 1 до 30 доменов, проверь формат и лимит. .ru и локальные адреса исключены.</p>'
+                              '<p>Выбери от 1 до 30 доменов, проверь формат и лимит. .ru, .onion и локальные адреса исключены.</p>'
                               '<a href="/selection">Назад</a>')
         nonce = self.server.pending_selection
         self.server.pending_selection = None
