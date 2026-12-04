@@ -35,6 +35,14 @@ def series(latest_status=403):
 
 
 class ImportPlanTests(unittest.TestCase):
+    def test_last_log_response_is_flagged_as_history_not_approval(self):
+        data = queue()
+        data['candidates'][2]['last_result'] = 'responded'
+        result = plan(data, snapshot(), 'vpn', ['new.example'], 2)
+        self.assertEqual(result['last_log_record_http_response'], ['new.example'])
+        self.assertIsNone(result['confirmation_review'])
+        self.assertFalse(result['automatically_approved'])
+
     def test_confirmation_is_recomputed_and_never_approves_a_route(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')):
             result = plan(queue(), snapshot(), 'vpn', ['new.example'], 2, series(200),

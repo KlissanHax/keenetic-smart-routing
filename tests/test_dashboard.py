@@ -438,6 +438,18 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('серия относится к другому домену', page)
 
+    def test_selection_warns_about_last_recorded_response_without_claiming_recovery(self):
+        self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only',
+                                                        'last_result': 'responded'}]}), encoding='utf-8')
+        self.request(path='/selection')
+        token = self.server.pending_selection
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers, body='token=' + token + '&domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('последней записи журнала зафиксирован HTTP-ответ', page)
+        self.assertIn('не проверка текущего доступа или маршрута', page)
+
     def test_selection_does_not_present_one_domains_review_as_covering_others(self):
         self.queue.write_text(json.dumps({'candidates': [
             {'domain': 'example.com', 'decision': 'manual_review_only'},

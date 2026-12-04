@@ -799,6 +799,12 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, UnicodeError, ValueError, TypeError):
             return self.reply(409, CONTROL_STYLE + '<h1>Выбор устарел или недопустим</h1><a href="/selection">Проверить заново</a>')
         confirmation_warning = 'Серия повторных проверок не подключена; текущий доступ выбранных доменов не проверен.'
+        responded = [name for name in selected if any(
+            isinstance(entry, dict) and entry.get('domain') == name and entry.get('last_result') == 'responded'
+            for entry in queue['candidates'])]
+        response_warning = (('В последней записи журнала зафиксирован HTTP-ответ для: ' + ', '.join(responded) +
+                             '. Это историческая запись, а не проверка текущего доступа или маршрута; '
+                             'возможно, сбой уже прошёл.') if responded else '')
         if self.server.confirmation_path is not None:
             try:
                 confirmation = read_confirmation(self.server.confirmation_path)
@@ -945,6 +951,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           + ('<p>' + escape(confirmation_warning) + '</p>' if confirmation_warning else '')
+                          + ('<p>' + escape(response_warning) + '</p>' if response_warning else '')
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +

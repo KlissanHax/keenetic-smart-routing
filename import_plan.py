@@ -37,6 +37,9 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
     if group_name not in groups:
         raise ValueError('target group not found in snapshot')
     group = groups[group_name]
+    last_responses = [name for name in selected if any(
+        isinstance(entry, dict) and entry.get('domain') == name and entry.get('last_result') == 'responded'
+        for entry in queue['candidates'])]
     confirmation = None
     if confirmation_run is not None:
         if (len(selected) != 1 or not isinstance(confirmation_run, dict)
@@ -67,6 +70,7 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
             'gaming_platform_warnings': [{'domain': name, **warning} for name in selected
                                          if (warning := gaming_platform_scope(name))],
             'overlaps': review_groups(groups, selected)['candidates'],
+            'last_log_record_http_response': last_responses,
             'confirmation_review': confirmation,
             'network_changes': False, 'automatically_approved': False,
             'note': ('Manual estimate from a saved snapshot and user-supplied limit only. '
