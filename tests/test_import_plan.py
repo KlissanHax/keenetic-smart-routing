@@ -20,7 +20,41 @@ def snapshot():
                         'routes': [{'interface': 'Wireguard0'}]}]}
 
 
+def series(latest_status=403):
+    def item(when, status):
+        return {'domain': 'new.example', 'target_address': '8.8.8.8', 'started_at': when,
+                'automatic_route_change': False, 'egress_distinct': True,
+                'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': status}]},
+                                 {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
+    return {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+            'review': {'state': 'repeated_difference_manual_review', 'network_changes': False,
+                       'automatically_approved': False, 'blocking_confirmed': False,
+                       'minimum_gap_seconds': 300, 'max_age_seconds': 3600},
+            'comparisons': [item('2026-12-04T10:00:00+00:00', 403),
+                            item('2026-12-04T10:05:00+00:00', latest_status)]}
+
+
 class ImportPlanTests(unittest.TestCase):
+    def test_confirmation_is_recomputed_and_never_approves_a_route(self):
+        with patch('socket.socket', side_effect=AssertionError('unexpected network')):
+            result = plan(queue(), snapshot(), 'vpn', ['new.example'], 2, series(200),
+                          now='2026-12-04T10:06:00+00:00')
+        review = result['confirmation_review']
+        self.assertEqual(review['state'], 'first_interface_root_responded_latest')
+        self.assertFalse(review['blocking_confirmed'])
+        self.assertFalse(result['automatically_approved'])
+        self.assertFalse(result['network_changes'])
+
+    def test_confirmation_expires_and_must_match_selected_domain(self):
+        result = plan(queue(), snapshot(), 'vpn', ['new.example'], 2, series(),
+                      now='2026-12-04T12:06:00+00:00')
+        self.assertEqual(result['confirmation_review']['state'], 'stale_history')
+        with self.assertRaises(ValueError):
+            plan(queue(), snapshot(), 'vpn', ['example.com'], 2, series(), now='2026-12-04T10:06:00+00:00')
+        broken = series()
+        broken['error_type'] = 'TimeoutExpired'
+        with self.assertRaises(ValueError):
+            plan(queue(), snapshot(), 'vpn', ['new.example'], 2, broken, now='2026-12-04T10:06:00+00:00')
     def test_capacity_explicitly_reports_unaccounted_exclusions(self):
         state = snapshot()
         state['groups'][0]['excluded_entries'] = ['exclude.example.com']
@@ -60,6 +94,21 @@ class ImportPlanTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
             self.assertEqual(json.loads(result.stdout)['projected_entries'], 2)
             self.assertEqual(sorted(p.name for p in base.iterdir()), ['queue.json', 'snapshot.json'])
+
+    def test_cli_loads_series_but_does_not_trust_saved_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / 'queue.json').write_text(json.dumps(queue()), encoding='utf-8')
+            (base / 'snapshot.json').write_text(json.dumps(snapshot()), encoding='utf-8')
+            (base / 'series.json').write_text(json.dumps(series(200)), encoding='utf-8')
+            result = subprocess.run([sys.executable, 'import_plan.py', str(base / 'queue.json'),
+                                     str(base / 'snapshot.json'), '--group', 'vpn', '--limit', '2',
+                                     '--confirmation', str(base / 'series.json'), 'new.example'], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            review = json.loads(result.stdout)['confirmation_review']
+            self.assertNotEqual(review['state'], 'repeated_difference_manual_review')
+            self.assertFalse(review['blocking_confirmed'])
+            self.assertEqual(sorted(p.name for p in base.iterdir()), ['queue.json', 'series.json', 'snapshot.json'])
 
     def test_shared_platform_warnings_distinguish_root_and_subdomain(self):
         data = {'candidates': [{'domain': name, 'decision': 'manual_review_only'}
