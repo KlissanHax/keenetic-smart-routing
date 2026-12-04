@@ -20,6 +20,8 @@ from recovery_review import assess
 MAX_DOMAINS = 30
 MIN_SPACING = 300
 MAX_SECONDS = 1800
+MAX_COMPARISON_BYTES = 16 * 1024
+MAX_REPORT_BYTES = 2 * 1024 * 1024
 
 
 def prepare(snapshot, group, names=None):
@@ -100,6 +102,8 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
             starts[name] = current
             try:
                 item = probe(name, first, second, timeout_seconds=min(45, deadline - current))
+                if len(json.dumps(item, ensure_ascii=False).encode('utf-8')) > MAX_COMPARISON_BYTES:
+                    raise ValueError('comparison exceeds local limit')
                 review = evaluate([item], spacing, utcnow().isoformat(), 86400)
                 if (review['domain'] != name or review['first_interface'] != first
                         or review['second_interface'] != second):
@@ -165,7 +169,10 @@ def main():
         if not args.out or not args.first_interface or not args.second_interface or os.path.lexists(args.out):
             raise ValueError('execution requires two interfaces and a new output file')
         result = run(plan, args.first_interface, args.second_interface, seconds=args.seconds)
-        write_private_new(args.out, json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+        output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
+        if len(output.encode('utf-8')) > MAX_REPORT_BYTES:
+            raise ValueError('maintenance report exceeds local limit')
+        write_private_new(args.out, output)
         print('Local report saved; no router settings changed.')
         return 0 if result['reason'] == 'completed' and not any(
             item['error_type'] or item['state'] == 'incomparable' for item in result['results']) else 2

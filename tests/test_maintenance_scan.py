@@ -122,3 +122,18 @@ class MaintenanceScanTests(unittest.TestCase):
                          utcnow=lambda: base + timedelta(seconds=ticks[0]))
         self.assertEqual(sum(name == 'a.example.com' for name, _, _ in calls), 1)
         self.assertEqual(result['results'][0]['state'], 'probe_failed')
+
+    def test_oversized_comparison_is_not_saved_or_retried(self):
+        ticks, calls, base, probe = self.fixture()
+        def oversized(*args, **kwargs):
+            item = probe(*args, **kwargs)
+            item['padding'] = 'x' * 20000
+            return item
+        plan = prepare(snapshot(['a.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=oversized, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result['results'][0]['state'], 'probe_failed')
+        self.assertEqual(result['results'][0]['comparisons'], [])
