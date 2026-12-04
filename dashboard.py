@@ -74,6 +74,49 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed}
 
 
+def read_maintenance_report(path, now):
+    """Re-evaluate saved comparisons; labels in the report do not prove recovery."""
+    data = json.loads(read_bounded_file(path, 2 * 1024 * 1024, require_stable=True).decode('utf-8-sig'))
+    if (not isinstance(data, dict) or data.get('network_changes') is not False
+            or data.get('automatically_approved') is not False
+            or data.get('automatic_removal_allowed') is not False
+            or data.get('actual_route_verified') is not False
+            or data.get('snapshot_freshness_verified') is not False
+            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed')
+            or not isinstance(data.get('source_group'), str) or not 1 <= len(data['source_group']) <= 253
+            or not isinstance(data.get('results'), list) or not 1 <= len(data['results']) <= 30):
+        raise ValueError('invalid maintenance report')
+    if (any(not isinstance(data.get(key), int) or isinstance(data[key], bool) or not 0 <= data[key] <= 30000
+            for key in ('eligible_total', 'not_selected', 'skipped_special_or_invalid'))
+            or data['eligible_total'] != len(data['results']) + data['not_selected']):
+        raise ValueError('invalid maintenance counts')
+    states = {}
+    for row in data['results']:
+        if (not isinstance(row, dict) or 'error_type' not in row or 'comparisons' not in row
+                or domain_name(row.get('domain')) != row['domain'] or row['domain'] in states):
+            raise ValueError('invalid maintenance entry')
+        error = row.get('error_type')
+        comparisons = row.get('comparisons')
+        if (error is not None and (not isinstance(error, str) or not 1 <= len(error) <= 80)) or not isinstance(comparisons, list) or len(comparisons) > 3:
+            raise ValueError('invalid maintenance evidence')
+        if error is not None or not comparisons or data['reason'] != 'completed':
+            states[row['domain']] = 'incomplete'
+            continue
+        series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+                  'review': {'network_changes': False, 'automatically_approved': False,
+                             'blocking_confirmed': False}, 'comparisons': comparisons}
+        try:
+            review = assess_recovery(series, now)
+        except (ValueError, TypeError, OverflowError):
+            states[row['domain']] = 'incomparable'
+            continue
+        if review['domain'] != row['domain']:
+            raise ValueError('maintenance evidence domain changed')
+        states[row['domain']] = review['state']
+    return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
+            'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid']}
+
+
 def read_dns_comparison(path):
     raw = read_bounded_file(path, 65536)
     data = json.loads(raw.decode('utf-8-sig'))
@@ -352,7 +395,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -363,6 +406,7 @@ class Dashboard(HTTPServer):
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
         self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
         self.confirmation_path = Path(confirmation_path) if confirmation_path is not None else None
+        self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.pending_stop = None
@@ -577,6 +621,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             snapshot = read_inventory_full(self.server.inventory_full_path)
             recovery, recovery_message = None, ''
+            batch, batch_message = None, ''
             if self.server.confirmation_path is not None:
                 try:
                     raw = read_bounded_file(self.server.confirmation_path, 65536, require_stable=True)
@@ -584,11 +629,23 @@ class Handler(BaseHTTPRequestHandler):
                                                datetime.now(timezone.utc).isoformat())
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
                     recovery_message = '<p>Сохранённую серию для ревизии прочитать или проверить не удалось.</p>'
+            if self.server.maintenance_report_path is not None:
+                try:
+                    batch = read_maintenance_report(self.server.maintenance_report_path,
+                                                    datetime.now(timezone.utc).isoformat())
+                    batch_message = ('<p>В сохранённом отчёте: выбранных имён ' + str(len(batch['states'])) +
+                                     ', остальных подходящих в том снимке ' + str(batch['not_selected']) +
+                                     ', особых или неподходящих ' + str(batch['skipped_special_or_invalid']) +
+                                     '. Числа могут не совпадать с текущим состоянием роутера.</p>')
+                    if batch['source_group'] not in snapshot['groups']:
+                        batch_message += '<p>Группа из отчёта отсутствует в сохранённом снимке; результаты не сопоставлены.</p>'
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    batch_message = '<p>Сохранённый отчёт ревизии недоступен или недействителен.</p>'
             groups = []
             for name, group in sorted(snapshot['groups'].items()):
                 rows = []
                 for entry in sorted(group['entries']):
-                    notes = ['не проверен']
+                    notes = ['проверка на этой странице не запускалась']
                     if excluded_from_vpn(entry):
                         notes.append('.ru — проверить как исключение для VPN')
                     elif onion_name(entry):
@@ -609,6 +666,11 @@ class Handler(BaseHTTPRequestHandler):
                             notes.append('в истории есть разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
                         else:
                             notes.append('сохранённой серии недостаточно для вывода о восстановлении')
+                    if batch and batch['source_group'] == name and entry in batch['states']:
+                        if batch['states'][entry] == 'repeated_root_responses_review_manually':
+                            notes.append('в отчёте ревизии разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
+                        else:
+                            notes.append('отчёт ревизии не подтверждает восстановление')
                     rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')
                 groups.append('<h2>' + escape(name) + '</h2><p>Записей: ' + str(len(rows)) +
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
@@ -618,7 +680,8 @@ class Handler(BaseHTTPRequestHandler):
                     '<p>При открытии этой страницы сетевые проверки доменов не выполнялись, '
                     'маршруты и списки не менялись. Один ответ сайта не подтверждает работу всего сервиса. '
                     'Исключения из списков здесь не показаны. Может отображаться одна заранее сохранённая серия; '
-                    'её адреса, путь, часы и полнота не подтверждены.</p>' + recovery_message + ''.join(groups) +
+                    'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
+                    'маршрут или работоспособность всего сервиса.</p>' + recovery_message + batch_message + ''.join(groups) +
                     '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
         except (OSError, ValueError, UnicodeError, TypeError):
@@ -1135,6 +1198,7 @@ def main():
     parser.add_argument("--connection-hint", type=Path, help="optional saved, unverified conntrack summary")
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
+    parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -1152,7 +1216,7 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

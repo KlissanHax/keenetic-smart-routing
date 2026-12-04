@@ -1,0 +1,124 @@
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from maintenance_scan import prepare, run
+
+
+def snapshot(entries):
+    return {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+            'groups': [{'name': 'vpn', 'entries': entries, 'excluded_entries': [], 'routes': []}]}
+
+
+class MaintenanceScanTests(unittest.TestCase):
+    def test_cli_without_execute_only_prepares_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'snapshot.json'
+            path.write_text(json.dumps(snapshot(['example.com', 'service.ru'])), encoding='utf-8')
+            completed = subprocess.run([sys.executable, 'maintenance_scan.py', str(path), '--group', 'vpn'],
+                                       capture_output=True, text=True, encoding='utf-8', check=True)
+            result = json.loads(completed.stdout)
+            self.assertEqual(result['selected'], ['example.com'])
+            self.assertFalse(result['network_changes'])
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+            refused = subprocess.run([sys.executable, 'maintenance_scan.py', str(path), '--group', 'vpn', '--execute'],
+                                     capture_output=True)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+
+    def test_plan_bounds_batch_and_excludes_ru_and_onion(self):
+        names = ['site%02d.example.com' % n for n in range(35)]
+        result = prepare(snapshot(names + ['example.ru', 'hidden.onion']), 'vpn')
+        self.assertEqual(len(result['selected']), 30)
+        self.assertEqual(result['not_selected'], 5)
+        self.assertEqual(result['skipped_special_or_invalid'], 2)
+        self.assertFalse(result['snapshot_freshness_verified'])
+        for selected in (['example.ru'], ['hidden.onion'], ['site00.example.com'] * 2):
+            with self.subTest(selected=selected), self.assertRaises(ValueError):
+                prepare(snapshot(names + ['example.ru', 'hidden.onion']), 'vpn', selected)
+
+    def fixture(self):
+        ticks = [0.0]
+        calls = []
+        base = datetime(2026, 12, 4, 10, 0, tzinfo=timezone.utc)
+        def probe(name, first, second, *, timeout_seconds):
+            calls.append((name, ticks[0], timeout_seconds))
+            return {'domain': name, 'started_at': (base + timedelta(seconds=ticks[0])).isoformat(),
+                    'target_address': '8.8.8.8', 'automatic_route_change': False, 'egress_distinct': True,
+                    'observations': [{'interface': first, 'egress_stable': True, 'attempts': [{'http_status': 200}]},
+                                     {'interface': second, 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
+        return ticks, calls, base, probe
+
+    def test_probes_are_sequential_spaced_and_never_approve_removal(self):
+        ticks, calls, base, probe = self.fixture()
+        plan = prepare(snapshot(['a.example.com', 'b.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=probe, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual([name for name, _, _ in calls], ['a.example.com', 'b.example.com'] * 3)
+        self.assertGreaterEqual(calls[1][1] - calls[0][1], 2)
+        self.assertGreaterEqual(calls[2][1] - calls[0][1], 300)
+        self.assertEqual(result['reason'], 'completed')
+        self.assertTrue(all(item['state'] == 'repeated_root_responses_review_manually' for item in result['results']))
+        self.assertFalse(result['automatic_removal_allowed'])
+        self.assertFalse(result['actual_route_verified'])
+
+    def test_deadline_keeps_only_incomplete_results(self):
+        ticks, calls, base, probe = self.fixture()
+        plan = prepare(snapshot(['a.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', seconds=60, probe=probe, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(result['reason'], 'time_limit')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result['results'][0]['state'], 'more_spaced_checks_needed')
+
+    def test_pause_starts_after_previous_probe_finishes(self):
+        ticks, calls, base, probe = self.fixture()
+        def slow(*args, **kwargs):
+            item = probe(*args, **kwargs)
+            ticks[0] += 10
+            return item
+        plan = prepare(snapshot(['a.example.com', 'b.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            run(plan, 'wan', 'vpn', probe=slow, clock=lambda: ticks[0],
+                sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertGreaterEqual(calls[1][1] - (calls[0][1] + 10), 2)
+
+    def test_changed_destination_never_becomes_a_recovery_hint(self):
+        ticks, calls, base, probe = self.fixture()
+        def changed(*args, **kwargs):
+            item = probe(*args, **kwargs)
+            if len(calls) == 3:
+                item['target_address'] = '1.1.1.1'
+            return item
+        plan = prepare(snapshot(['a.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=changed, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(result['results'][0]['state'], 'incomparable')
+        self.assertFalse(result['automatic_removal_allowed'])
+
+    def test_failure_does_not_repeat_that_domain(self):
+        ticks, calls, base, probe = self.fixture()
+        def failing(name, *args, **kwargs):
+            if name == 'a.example.com':
+                calls.append((name, ticks[0], 0))
+                raise OSError('synthetic')
+            return probe(name, *args, **kwargs)
+        plan = prepare(snapshot(['a.example.com', 'b.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=failing, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(sum(name == 'a.example.com' for name, _, _ in calls), 1)
+        self.assertEqual(result['results'][0]['state'], 'probe_failed')

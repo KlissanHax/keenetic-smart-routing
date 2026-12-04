@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from dashboard import Dashboard, read_confirmation, read_recent_events, serve_bounded
+from dashboard import Dashboard, read_confirmation, read_recent_events, read_maintenance_report, serve_bounded
 from private_file import write_private_new
 
 
@@ -59,6 +59,23 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('разнесённые ответы 2xx', page)
         self.assertIn('удаление не подтверждено', page)
         self.assertEqual((path.read_bytes(), history.read_bytes()), before)
+        batch = root / 'batch.json'
+        batch_data = {'source_group': 'vpn', 'reason': 'completed', 'network_changes': False,
+                      'automatically_approved': False, 'automatic_removal_allowed': False,
+                      'actual_route_verified': False, 'snapshot_freshness_verified': False,
+                      'eligible_total': 1, 'not_selected': 0, 'skipped_special_or_invalid': 0,
+                      'results': [{'domain': 'example.com', 'state': 'forged', 'error_type': None,
+                                   'comparisons': comparisons}]}
+        batch.write_text(json.dumps(batch_data), encoding='utf-8')
+        self.server.confirmation_path = None
+        self.server.maintenance_report_path = batch
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
+        batch_data['reason'] = 'time_limit'
+        batch.write_text(json.dumps(batch_data), encoding='utf-8')
+        result = read_maintenance_report(batch, now.isoformat())
+        self.assertEqual(result['states']['example.com'], 'incomplete')
+        self.assertNotIn('в отчёте ревизии разнесённые ответы 2xx', self.request(path='/maintenance')[2])
 
     def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
         root = Path(self.temp.name)
