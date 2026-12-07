@@ -738,13 +738,13 @@ class DashboardTests(unittest.TestCase):
         self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only',
                                                         'last_result': 'http_mixed_results',
                                                         'last_attempt_http_status': 200}]}), encoding='utf-8')
-        self.assertIn('последняя попытка: заголовок HTTP 200', self.request(path='/selection')[2])
+        self.assertIn('последняя основная попытка: заголовок HTTP 200', self.request(path='/selection')[2])
         headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
                    'Content-Type': 'application/x-www-form-urlencoded'}
         body = 'token=' + self.server.pending_selection + '&domain=example.com'
         code, _, page = self.request('POST', '/selection', headers=headers, body=body)
         self.assertEqual(code, 200)
-        self.assertIn('последняя попытка получила заголовок 2xx', page)
+        self.assertIn('последняя основная попытка получила заголовок 2xx', page)
         self.assertIn('Это не подтверждает текущий доступ', page)
 
     def test_selection_does_not_present_one_domains_review_as_covering_others(self):

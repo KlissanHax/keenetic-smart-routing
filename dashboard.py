@@ -568,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
                             detail.append('последняя запись: ' + SIGNAL_LABELS[last])
                         last_status = item.get('last_attempt_http_status')
                         if type(last_status) is int and 100 <= last_status <= 599:
-                            detail.append('последняя попытка: заголовок HTTP ' + str(last_status))
+                            detail.append('последняя основная попытка: заголовок HTTP ' + str(last_status))
                         if item.get('log_time_order_uncertain') is not False:
                             detail.append('порядок времени не подтверждён')
                         evidence[name] = '; '.join(detail)
@@ -1094,7 +1094,7 @@ class Handler(BaseHTTPRequestHandler):
             and type(entry.get('last_attempt_http_status')) is int and 200 <= entry['last_attempt_http_status'] < 300
             for entry in queue['candidates'])]
         if mixed_last_2xx:
-            response_warning += (' В последней записи были разные ответы, а последняя попытка получила заголовок 2xx: ' +
+            response_warning += (' В последней записи были разные ответы, а последняя основная попытка получила заголовок 2xx: ' +
                                  ', '.join(mixed_last_2xx) + '. Это не подтверждает текущий доступ; проверьте снова.')
         uncertain_order = [name for name in selected if any(
             isinstance(entry, dict) and entry.get('domain') == name and entry.get('log_time_order_uncertain') is not False

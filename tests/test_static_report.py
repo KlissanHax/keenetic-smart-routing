@@ -14,7 +14,7 @@ class StaticReportTests(unittest.TestCase):
                                  'last_attempt_http_status': 200}]}
         page = static_report.render(queue)
         self.assertIn('Разные ответы HTTP в одной проверке', page)
-        self.assertIn('последняя попытка в записи: HTTP 200', page)
+        self.assertIn('последняя основная попытка в записи: HTTP 200', page)
 
     def test_rate_limit_explains_why_second_interface_was_skipped(self):
         comparison = {'observations': [{'interface': 'wan', 'attempts': [{'http_status': 429}]},

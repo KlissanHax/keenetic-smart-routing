@@ -132,7 +132,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         latest_text = (SIGNAL_LABELS.get(str(latest), str(latest)) + "; " if latest else "")
         last_status = candidate.get('last_attempt_http_status')
         if isinstance(last_status, int) and not isinstance(last_status, bool) and 100 <= last_status <= 599:
-            latest_text += 'последняя попытка в записи: HTTP ' + str(last_status) + ' (только заголовок); '
+            latest_text += 'последняя основная попытка в записи: HTTP ' + str(last_status) + ' (только заголовок); '
         first = candidate.get('first_observed')
         if isinstance(first, str) and len(first) <= 40:
             latest_text = 'первая запись: ' + first + '; последняя: ' + latest_text

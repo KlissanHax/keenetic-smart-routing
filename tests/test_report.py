@@ -28,7 +28,7 @@ class ReportTests(unittest.TestCase):
         from static_report import render
         page = render(make_queue(summary, minimum=1))
         self.assertIn('Разные ответы HTTP в одной проверке', page)
-        self.assertIn('последняя попытка в записи: HTTP 200 (только заголовок)', page)
+        self.assertIn('последняя основная попытка в записи: HTTP 200 (только заголовок)', page)
         failed = report.summarize([line('example.com', [{'code': 'ok', 'http_status': 200},
                                                          {'code': 'tcp_timeout'}])])['domains'][0]
         self.assertIsNone(failed['last_attempt_http_status'])
