@@ -106,7 +106,8 @@ def diagnose(domain, retries=2):
                 break
         except Exception as exc:
             attempts.append({"code": "probe_error", "detail": type(exc).__name__})
-    redirects = fetch_redirects(domain) if any(a.get("http_status") in (301, 302, 303, 307, 308, 403, 451) for a in attempts) else []
+    redirects = (fetch_redirects(domain) if not any(a.get('http_status') == 429 for a in attempts)
+                 and any(a.get('http_status') in (301, 302, 303, 307, 308, 403, 451) for a in attempts) else [])
     return {"domain": domain, "dns": dns, "attempts": attempts, "http": redirects,
             "route": "system_default_unverified", "note": "Result is not proof of blocking or geolocation."}
 

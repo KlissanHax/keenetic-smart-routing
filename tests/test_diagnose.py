@@ -155,6 +155,18 @@ class DiagnoseTests(unittest.TestCase):
         probe.assert_called_once()
         sleep.assert_not_called()
 
+    @patch('diagnose.fetch_redirects')
+    @patch('diagnose.time.sleep')
+    @patch('diagnose.resolve', return_value={'addresses': ['1.1.1.1'], 'error': None})
+    @patch('diagnose.probe_domain')
+    def test_rate_limit_after_denial_does_not_fetch_redirects(self, probe, _resolve, _sleep, redirects):
+        probe.side_effect = [SimpleNamespace(code='ok', detail='HTTP/1.1 403 Forbidden', connected_ip='1.1.1.1', ok=True),
+                             SimpleNamespace(code='ok', detail='HTTP/1.1 429 Too Many Requests', connected_ip='1.1.1.1', ok=True)]
+        result = diagnose.diagnose('example.com')
+        self.assertEqual([item['http_status'] for item in result['attempts']], [403, 429])
+        self.assertEqual(result['http'], [])
+        redirects.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
