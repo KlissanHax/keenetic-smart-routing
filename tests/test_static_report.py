@@ -9,6 +9,13 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_rate_limit_explains_why_second_interface_was_skipped(self):
+        comparison = {'observations': [{'interface': 'wan', 'attempts': [{'http_status': 429}]},
+                                       {'interface': 'vpn', 'error': 'RateLimited'}]}
+        self.assertIn('vpn: пропущен после ответа 429', static_report.comparison_text(comparison))
+        comparison['observations'][0]['attempts'][0]['http_status'] = 200
+        self.assertNotIn('пропущен после ответа 429', static_report.comparison_text(comparison))
+
     def test_confirmation_evidence_display_is_bounded(self):
         evidence = [{'started_at': '2026-12-03T10:00:00+00:00', 'first_outcome': 'http_denied',
                      'second_statuses': [200], 'egress_distinct': None} for _ in range(25)]

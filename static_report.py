@@ -60,6 +60,9 @@ def comparison_text(comparison):
     observations = comparison.get("observations", [])
     if not isinstance(observations, list):
         return lines[0]
+    has_rate_limit = any(isinstance(obs, dict) and isinstance(obs.get('attempts'), list)
+                         and any(isinstance(a, dict) and a.get('http_status') == 429
+                                 for a in obs['attempts'][:3]) for obs in observations[:2])
     for item in observations[:2]:
         if not isinstance(item, dict):
             continue
@@ -77,6 +80,8 @@ def comparison_text(comparison):
             values.append(value)
         if values:
             lines.append(str(item.get("interface", "интерфейс")) + ": " + ", ".join(values))
+        elif item.get('error') == 'RateLimited' and has_rate_limit:
+            lines.append(str(item.get('interface', 'интерфейс')) + ': пропущен после ответа 429')
     return "; ".join(lines)
 
 
