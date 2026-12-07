@@ -6,7 +6,9 @@ from pathlib import Path
 import re
 
 from export_selection import domain_name
+from domain_policy import gaming_platform_scope, shared_platform_scope
 from inventory_diff import load_snapshot, normalize, read_bounded_file
+from rule_review import review_groups
 from verify_import import snapshot_source, timestamps_ordered
 
 NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
@@ -81,15 +83,54 @@ def inspect(manifest, first, second):
                      'matching snapshots do not establish live state, route scope, backup or authorization.')}
 
 
+def inspect_candidate(manifest, first, second, candidate):
+    """Examine one proposed addition; never authorize or execute it."""
+    name = domain_name(candidate)
+    if name != candidate:
+        raise ValueError('candidate must be canonical')
+    base = inspect(manifest, first, second)
+    groups = normalize(second)
+    target = groups.get(manifest['group'])
+    blockers = list(base['blockers'])
+    if target is not None:
+        if name in target['entries']:
+            blockers.append('candidate_already_present')
+        if len(target['entries']) >= MAX_ENTRIES:
+            blockers.append('assumed_group_capacity_reached')
+    total = sum(len(item['entries']) + len(item['excluded_entries']) for item in groups.values())
+    overlap_groups = None
+    if total > MAX_OTHER_ENTRIES:
+        blockers.append('candidate_overlap_review_limit_exceeded')
+    else:
+        overlaps = review_groups(groups, [name])['candidates'][0]['overlaps']
+        overlap_groups = len(overlaps)
+        if overlaps:
+            blockers.append('candidate_textual_overlap_requires_review')
+        if any(group['related_exclusions'] or group['possible_raw_suffix_exclusions'] for group in overlaps):
+            blockers.append('candidate_exclusion_requires_review')
+    if shared_platform_scope(name):
+        blockers.append('candidate_shared_platform_requires_review')
+    if gaming_platform_scope(name):
+        blockers.append('candidate_game_scope_requires_review')
+    blockers.append('candidate_shared_ip_effects_not_verified')
+    return {'candidate_overlap_groups': overlap_groups, 'blockers': blockers,
+            'network_changes': False, 'automatically_approved': False, 'ready_to_apply': False,
+            'note': ('Offline text review of supplied snapshots only. Capacity, device identity, '
+                     'actual DNS matching, route and shared IPs are not verified; no operation is authorized.')}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('declaration', type=Path)
     parser.add_argument('first_snapshot', type=Path)
     parser.add_argument('second_snapshot', type=Path)
+    parser.add_argument('--candidate', help='optional canonical domain for offline candidate review')
     args = parser.parse_args()
     try:
         declaration = json.loads(read_bounded_file(args.declaration, 65536, require_stable=True).decode('utf-8-sig'))
-        result = inspect(declaration, load_snapshot(args.first_snapshot), load_snapshot(args.second_snapshot))
+        first, second = load_snapshot(args.first_snapshot), load_snapshot(args.second_snapshot)
+        result = (inspect_candidate(declaration, first, second, args.candidate)
+                  if args.candidate is not None else inspect(declaration, first, second))
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, UnicodeError, ValueError, TypeError, OverflowError) as exc:
         parser.exit(1, 'Managed group inspection failed: ' + type(exc).__name__ + '\n')

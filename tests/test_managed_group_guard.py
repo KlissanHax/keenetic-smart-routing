@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from managed_group_guard import inspect
+from managed_group_guard import inspect, inspect_candidate
 
 
 def manifest():
@@ -24,6 +24,38 @@ class ManagedGroupGuardTests(unittest.TestCase):
     def setUp(self):
         self.first = snapshot('2026-01-01T10:00:00+00:00')
         self.second = snapshot('2026-01-01T10:01:00+00:00')
+
+    def test_candidate_checks_overlap_without_approving_or_exposing_name(self):
+        other = {'name': 'user', 'entries': ['x.com'], 'excluded_entries': ['blocked.example.com'], 'routes': []}
+        self.first['groups'].append(other)
+        self.second['groups'].append(other)
+        with patch('socket.socket', side_effect=AssertionError('unexpected network')):
+            result = inspect_candidate(manifest(), self.first, self.second, 'yandex.com')
+        self.assertIn('candidate_textual_overlap_requires_review', result['blockers'])
+        self.assertIn('candidate_shared_ip_effects_not_verified', result['blockers'])
+        self.assertFalse(result['ready_to_apply'])
+        self.assertNotIn('yandex.com', str(result))
+        exclusion = inspect_candidate(manifest(), self.first, self.second, 'blocked.example.com')
+        self.assertIn('candidate_exclusion_requires_review', exclusion['blockers'])
+
+    def test_candidate_rejects_ru_and_marks_existing_or_broad_scope(self):
+        for name in ('example.ru', 'hidden.onion', 'UPPER.example.com'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                inspect_candidate(manifest(), self.first, self.second, name)
+        result = inspect_candidate(manifest(), self.first, self.second, 'example.com')
+        self.assertIn('candidate_already_present', result['blockers'])
+        self.assertIn('candidate_textual_overlap_requires_review', result['blockers'])
+        cloud = inspect_candidate(manifest(), self.first, self.second, 'cloudfront.net')
+        self.assertIn('candidate_shared_platform_requires_review', cloud['blockers'])
+        gaming = inspect_candidate(manifest(), self.first, self.second, 'bungie.net')
+        self.assertIn('candidate_game_scope_requires_review', gaming['blockers'])
+
+    def test_candidate_overlap_check_has_a_separate_bound(self):
+        with patch('managed_group_guard.MAX_OTHER_ENTRIES', 0):
+            result = inspect_candidate(manifest(), self.first, self.second, 'candidate.com')
+        self.assertIn('candidate_overlap_review_limit_exceeded', result['blockers'])
+        self.assertIsNone(result['candidate_overlap_groups'])
+        self.assertFalse(result['ready_to_apply'])
 
     def test_equal_snapshots_never_allow_mutation_or_claim_ownership(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')):

@@ -24,6 +24,7 @@ from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity
 from managed_group_guard import inspect as inspect_managed_group
+from managed_group_guard import inspect_candidate as inspect_managed_candidate
 from mutation_audit import audit as audit_mutation
 from recovery_review import assess as assess_recovery
 from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name
@@ -1190,6 +1191,34 @@ class Handler(BaseHTTPRequestHandler):
                                escape(json.dumps(comparison_queue, ensure_ascii=False, indent=2)) + '</textarea></details>')
         else:
             comparison_html = '<p>Для подготовки ручного сравнения выбери не более трёх доменов.</p>'
+        candidate_guard_html = ''
+        if self.server.managed_declaration_path is not None and len(selected) == 1:
+            try:
+                declaration = json.loads(read_bounded_file(self.server.managed_declaration_path, 65536,
+                                                          require_stable=True).decode('utf-8-sig'))
+                candidate_check = inspect_managed_candidate(declaration, load_snapshot(self.server.inventory_before_path),
+                                                            load_snapshot(self.server.inventory_full_path), selected[0])
+                labels = {'candidate_already_present': 'точная запись уже присутствует',
+                          'assumed_group_capacity_reached': 'достигнут предполагаемый лимит группы',
+                          'candidate_overlap_review_limit_exceeded': 'проверка пересечений превысила лимит',
+                          'candidate_textual_overlap_requires_review': 'найдено возможное текстовое пересечение',
+                          'candidate_exclusion_requires_review': 'найдено связанное исключение',
+                          'candidate_shared_platform_requires_review': 'возможна общая инфраструктура',
+                          'candidate_game_scope_requires_review': 'игровые функции могут использовать общий домен',
+                          'candidate_shared_ip_effects_not_verified': 'общие IP не проверены'}
+                findings = [labels[code] for code in candidate_check['blockers'] if code in labels]
+                base_findings = set(candidate_check['blockers']) - set(labels) - {
+                    'declaration_ownership_not_verified', 'snapshot_authenticity_and_freshness_not_verified',
+                    'snapshot_device_identity_not_verified', 'route_order_and_packet_path_not_verified',
+                    'backup_and_rollback_not_verified', 'automatic_write_not_implemented'}
+                if base_findings:
+                    findings.append('обнаружены дополнительные ограничения группы; нужна ручная проверка снимков и правил')
+                candidate_guard_html = ('<h2>Проверка выбранного домена для предполагаемой группы</h2><p>' +
+                                        escape('; '.join(findings)) + '. Данные из сохранённых снимков; '
+                                        'актуальность, устройство и право управления группой не подтверждены. '
+                                        'Запись не выполняется и не разрешена.</p>')
+            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+                candidate_guard_html = '<p>Не удалось проверить домен для предполагаемой группы; запись не разрешена.</p>'
         verification_html = ''
         if target_group:
             try:
@@ -1253,7 +1282,7 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + verification_html +
+                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + verification_html +
                           '<p><a href="/selection">Назад</a></p>')
 
 
