@@ -129,8 +129,13 @@ def measure(domain, first, second, repeats=2, target_address=None):
     check_ip = public_ipv4(check_host)
     target_ip = target_address if target_address is not None else public_ipv4(domain)
     observations = []
+    rate_limited = False
     for interface in (first, second):
         observation = {"interface": interface}
+        if rate_limited:
+            observation.update({"error": "RateLimited", "_egress": None})
+            observations.append(observation)
+            continue
         try:
             before = egress(interface, check_host, check_ip)
             attempts = []
@@ -145,6 +150,9 @@ def measure(domain, first, second, repeats=2, target_address=None):
                     attempt = {"error": type(exc).__name__}
                 attempt['elapsed_ms'] = round((time.monotonic() - started) * 1000)
                 attempts.append(attempt)
+                if attempt.get('http_status') == 429:
+                    rate_limited = True
+                    break
             observation["attempts"] = attempts
             after = egress(interface, check_host, check_ip)
             observation["egress_stable"] = before == after

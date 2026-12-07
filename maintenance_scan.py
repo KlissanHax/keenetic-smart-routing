@@ -120,6 +120,10 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                             or review['second_interface'] != second):
                         raise ValueError('comparison target changed')
                     histories[name].append(item)
+                    if any(attempt.get('http_status') == 429
+                           for observation in item['observations']
+                           for attempt in observation.get('attempts', []) if isinstance(attempt, dict)):
+                        errors[name] = 'RateLimited'
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__
                 finished = clock()

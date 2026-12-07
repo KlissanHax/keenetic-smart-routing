@@ -5,6 +5,17 @@ import interface_compare as comparison
 
 
 class InterfaceComparisonTests(unittest.TestCase):
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4', return_value='1.1.1.1')
+    @patch('interface_compare.request', return_value=(429, None))
+    @patch('interface_compare.egress', side_effect=['8.8.8.8', '8.8.8.8'])
+    def test_rate_limit_stops_further_target_requests(self, _egress, request, _resolve, _index):
+        result = comparison.measure('example.com', 'wan', 'vpn', repeats=3)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(result['observations'][0]['attempts'][0]['http_status'], 429)
+        self.assertEqual(result['observations'][1]['error'], 'RateLimited')
+        self.assertNotEqual(result['review_hint'], 'repeated_difference_review_manually')
+
     @patch.object(comparison.socket, "SO_BINDTODEVICE", 25, create=True)
     @patch("interface_compare.http.client.HTTPResponse")
     @patch("interface_compare.ssl.create_default_context")

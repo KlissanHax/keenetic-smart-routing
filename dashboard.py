@@ -119,7 +119,12 @@ def read_maintenance_report(path, now):
         if error is not None or not comparisons or data['reason'] != 'completed':
             all_samples_recorded = False
             needs_repeat += 1
-            states[row['domain']] = 'incomplete'
+            limited = (error == 'RateLimited' and any(
+                isinstance(item, dict) and isinstance(item.get('observations'), list) and any(
+                    isinstance(obs, dict) and isinstance(obs.get('attempts'), list) and any(
+                        isinstance(attempt, dict) and attempt.get('http_status') == 429
+                        for attempt in obs['attempts']) for obs in item['observations']) for item in comparisons))
+            states[row['domain']] = 'rate_limited' if limited else 'incomplete'
             continue
         if len(comparisons) != 3:
             all_samples_recorded = False
@@ -760,6 +765,8 @@ class Handler(BaseHTTPRequestHandler):
                                          ', от ' + info['first_started_at'] + ' до ' + info['last_started_at'])
                         elif batch['states'][entry] == 'repeated_difference_review_manually':
                             notes.append('повторяющийся сбой на первом пути — ручная проверка; причина не установлена')
+                        elif batch['states'][entry] == 'rate_limited':
+                            notes.append('сервер ответил 429: дальнейшие пробы этого домена прекращены; нужна ручная проверка')
                         else:
                             notes.append('отчёт ревизии не подтверждает восстановление')
                     rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')

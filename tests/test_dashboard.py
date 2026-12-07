@@ -167,6 +167,16 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(denied_review['next_offset'], 1)
         self.assertEqual(denied_review['states']['example.com'], 'repeated_difference_review_manually')
         self.assertIn('повторяющийся сбой на первом пути', self.request(path='/maintenance')[2])
+        limited = json.loads(json.dumps(batch_data))
+        limited['results'][0]['error_type'] = 'RateLimited'
+        limited['results'][0]['comparisons'] = limited['results'][0]['comparisons'][:1]
+        limited['results'][0]['comparisons'][0]['observations'][0]['attempts'][0]['http_status'] = 429
+        batch.write_text(json.dumps(limited), encoding='utf-8')
+        self.assertIsNone(read_maintenance_report(batch, now.isoformat())['next_offset'])
+        self.assertIn('сервер ответил 429', self.request(path='/maintenance')[2])
+        limited['results'][0]['comparisons'][0]['observations'][0]['attempts'][0]['http_status'] = 200
+        batch.write_text(json.dumps(limited), encoding='utf-8')
+        self.assertNotIn('сервер ответил 429', self.request(path='/maintenance')[2])
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
         altered = json.loads(path.read_text(encoding='utf-8'))
         altered['groups'][0]['entries'].append('other.example.com')

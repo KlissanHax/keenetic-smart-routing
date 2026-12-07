@@ -177,6 +177,24 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(sum(name == 'a.example.com' for name, _, _ in calls), 1)
         self.assertEqual(result['results'][0]['state'], 'probe_failed')
 
+    def test_rate_limit_stops_that_domain_and_keeps_other_checks(self):
+        ticks, calls, base, probe = self.fixture()
+        def limited(name, *args, **kwargs):
+            item = probe(name, *args, **kwargs)
+            if name == 'a.example.com':
+                item['observations'][0]['attempts'][0]['http_status'] = 429
+            return item
+        plan = prepare(snapshot(['a.example.com', 'b.example.com']), 'vpn')
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(plan, 'wan', 'vpn', probe=limited, clock=lambda: ticks[0],
+                         sleep=lambda value: ticks.__setitem__(0, ticks[0] + value),
+                         utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(sum(name == 'a.example.com' for name, _, _ in calls), 1)
+        self.assertEqual(sum(name == 'b.example.com' for name, _, _ in calls), 3)
+        self.assertEqual(result['results'][0]['error_type'], 'RateLimited')
+        self.assertEqual(result['results'][0]['comparisons'][0]['observations'][0]['attempts'][0]['http_status'], 429)
+        self.assertFalse(result['automatic_removal_allowed'])
+
     def test_oversized_comparison_is_not_saved_or_retried(self):
         ticks, calls, base, probe = self.fixture()
         def oversized(*args, **kwargs):
