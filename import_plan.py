@@ -40,6 +40,10 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
     last_responses = [name for name in selected if any(
         isinstance(entry, dict) and entry.get('domain') == name and entry.get('last_result') == 'responded'
         for entry in queue['candidates'])]
+    mixed_last_2xx = [name for name in selected if any(
+        isinstance(entry, dict) and entry.get('domain') == name and entry.get('last_result') == 'http_mixed_results'
+        and type(entry.get('last_attempt_http_status')) is int and 200 <= entry['last_attempt_http_status'] < 300
+        for entry in queue['candidates'])]
     uncertain_order = [name for name in selected if any(
         isinstance(entry, dict) and entry.get('domain') == name and entry.get('log_time_order_uncertain') is not False
         for entry in queue['candidates'])]
@@ -76,6 +80,7 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
                                          if (warning := gaming_platform_scope(name))],
             'overlaps': review_groups(groups, selected)['candidates'],
             'last_log_record_http_response': last_responses,
+            'mixed_last_attempt_2xx': mixed_last_2xx,
             'log_time_order_unverified': uncertain_order,
             'confirmation_review': confirmation,
             'network_changes': False, 'automatically_approved': False,

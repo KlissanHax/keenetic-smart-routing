@@ -1086,6 +1086,13 @@ class Handler(BaseHTTPRequestHandler):
         response_warning = (('В последней записи журнала зафиксирован HTTP-ответ для: ' + ', '.join(responded) +
                              '. Это историческая запись, а не проверка текущего доступа или маршрута; '
                              'возможно, сбой уже прошёл.') if responded else '')
+        mixed_last_2xx = [name for name in selected if any(
+            isinstance(entry, dict) and entry.get('domain') == name and entry.get('last_result') == 'http_mixed_results'
+            and type(entry.get('last_attempt_http_status')) is int and 200 <= entry['last_attempt_http_status'] < 300
+            for entry in queue['candidates'])]
+        if mixed_last_2xx:
+            response_warning += (' В последней записи были разные ответы, а последняя попытка получила заголовок 2xx: ' +
+                                 ', '.join(mixed_last_2xx) + '. Это не подтверждает текущий доступ; проверьте снова.')
         uncertain_order = [name for name in selected if any(
             isinstance(entry, dict) and entry.get('domain') == name and entry.get('log_time_order_uncertain') is not False
             for entry in queue['candidates'])]

@@ -734,6 +734,19 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Порядок времени записей не подтверждён', page)
         self.assertIn('последняя строка не обязательно является самой свежей', page)
 
+    def test_selection_warns_when_last_mixed_attempt_received_2xx(self):
+        self.queue.write_text(json.dumps({'candidates': [{'domain': 'example.com', 'decision': 'manual_review_only',
+                                                        'last_result': 'http_mixed_results',
+                                                        'last_attempt_http_status': 200}]}), encoding='utf-8')
+        self.request(path='/selection')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        body = 'token=' + self.server.pending_selection + '&domain=example.com'
+        code, _, page = self.request('POST', '/selection', headers=headers, body=body)
+        self.assertEqual(code, 200)
+        self.assertIn('последняя попытка получила заголовок 2xx', page)
+        self.assertIn('Это не подтверждает текущий доступ', page)
+
     def test_selection_does_not_present_one_domains_review_as_covering_others(self):
         self.queue.write_text(json.dumps({'candidates': [
             {'domain': 'example.com', 'decision': 'manual_review_only'},

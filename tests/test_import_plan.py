@@ -35,6 +35,14 @@ def series(latest_status=403):
 
 
 class ImportPlanTests(unittest.TestCase):
+    def test_mixed_result_with_last_2xx_is_visible_but_never_approved(self):
+        data = queue()
+        data['candidates'][2].update(last_result='http_mixed_results', last_attempt_http_status=200)
+        result = plan(data, snapshot(), 'vpn', ['new.example'], 2)
+        self.assertEqual(result['mixed_last_attempt_2xx'], ['new.example'])
+        self.assertFalse(result['automatically_approved'])
+        data['candidates'][2]['last_attempt_http_status'] = True
+        self.assertEqual(plan(data, snapshot(), 'vpn', ['new.example'], 2)['mixed_last_attempt_2xx'], [])
     def test_last_log_response_is_flagged_as_history_not_approval(self):
         data = queue()
         data['candidates'][2]['last_result'] = 'responded'
