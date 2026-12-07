@@ -127,6 +127,24 @@ class ConfirmationRunnerTests(unittest.TestCase):
         self.assertFalse(output['automatically_approved'])
         self.assertFalse(output['network_changes'])
 
+    def test_rate_limit_never_causes_another_comparison(self):
+        for limited_side in ('wan', 'vpn'):
+            clock, calls = FakeClock(), []
+            def probe(*_args):
+                calls.append(1)
+                item = result(clock, 429 if limited_side == 'wan' else 200,
+                              vpn=429 if limited_side == 'vpn' else 200)
+                if limited_side == 'wan':
+                    item['observations'][1] = {'interface': 'vpn', 'error': 'RateLimited'}
+                    item['egress_distinct'] = None
+                return item
+            with self.subTest(limited_side=limited_side):
+                output = self.call(probe, clock, rounds=3)
+                self.assertEqual(len(calls), 1)
+                self.assertNotEqual(output['review']['state'], 'repeated_difference_manual_review')
+                self.assertFalse(output['review']['blocking_confirmed'])
+                self.assertFalse(output['automatically_approved'])
+
     def test_progress_reports_wait_without_private_addresses(self):
         clock, events = FakeClock(), []
         with patch('confirmation_runner.validate_interfaces'):
