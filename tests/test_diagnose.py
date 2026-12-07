@@ -142,6 +142,19 @@ class DiagnoseTests(unittest.TestCase):
         self.assertEqual(result["attempts"][0]["http_status"], 503)
         self.assertIn("not proof", result["note"])
 
+    @patch("diagnose.time.sleep")
+    @patch("diagnose.resolve", return_value={"addresses": ["1.1.1.1"], "error": None})
+    @patch("diagnose.probe_domain")
+    def test_rate_limit_stops_retries_without_concluding_block(self, probe, _resolve, sleep):
+        probe.return_value = SimpleNamespace(code="ok", detail="HTTP/1.1 429 Too Many Requests", connected_ip="1.1.1.1", ok=True)
+        result = diagnose.diagnose("example.com")
+        self.assertEqual(len(result["attempts"]), 1)
+        self.assertEqual(result["attempts"][0]["code"], "http_error_status")
+        self.assertEqual(result["attempts"][0]["http_status"], 429)
+        self.assertIn("not proof", result["note"])
+        probe.assert_called_once()
+        sleep.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

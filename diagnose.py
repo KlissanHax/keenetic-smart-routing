@@ -100,6 +100,8 @@ def diagnose(domain, retries=2):
                 code = "http_error_status"
             attempts.append({"code": code, "http_status": http_status,
                              "connected_ip": result.connected_ip, "detail": detail})
+            if http_status == 429:
+                break
             if result.ok and http_status is not None and http_status < 400:
                 break
         except Exception as exc:
