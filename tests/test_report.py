@@ -19,10 +19,16 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(report.verdict(result), 'http_mixed_results')
 
     def test_latest_attempt_status_does_not_skip_a_later_failure(self):
-        recovered = report.summarize([line('example.com', [{'code': 'http_error_status', 'http_status': 403},
-                                                            {'code': 'ok', 'http_status': 200}])])['domains'][0]
+        summary = report.summarize([line('example.com', [{'code': 'http_error_status', 'http_status': 403},
+                                                          {'code': 'ok', 'http_status': 200}])])
+        recovered = summary['domains'][0]
         self.assertEqual(recovered['last_result'], 'http_mixed_results')
         self.assertEqual(recovered['last_attempt_http_status'], 200)
+        from review_queue import make_queue
+        from static_report import render
+        page = render(make_queue(summary, minimum=1))
+        self.assertIn('Разные ответы HTTP в одной проверке', page)
+        self.assertIn('последняя попытка в записи: HTTP 200 (только заголовок)', page)
         failed = report.summarize([line('example.com', [{'code': 'ok', 'http_status': 200},
                                                          {'code': 'tcp_timeout'}])])['domains'][0]
         self.assertIsNone(failed['last_attempt_http_status'])
