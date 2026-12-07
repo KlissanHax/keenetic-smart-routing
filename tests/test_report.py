@@ -12,6 +12,11 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_inconsistent_http_attempts_are_not_reported_as_stable_denial(self):
+        for statuses in ((403, 200), (503, 204), (200, 403)):
+            with self.subTest(statuses=statuses):
+                result = {'attempts': [{'code': 'ok', 'http_status': status} for status in statuses]}
+                self.assertEqual(report.verdict(result), 'http_mixed_results')
     def test_address_limit_is_not_a_block_or_dns_failure(self):
         entry = line('example.com', [{'code': 'too_many_dns_addresses'}])
         result = report.summarize([entry, entry])

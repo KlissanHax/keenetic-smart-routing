@@ -9,6 +9,10 @@ import static_report
 
 
 class StaticReportTests(unittest.TestCase):
+    def test_inconsistent_http_results_are_labeled_for_review(self):
+        queue = {'candidates': [{'domain': 'example.com', 'all_results': {'http_mixed_results': 1}}]}
+        self.assertIn('Разные ответы HTTP в одной проверке', static_report.render(queue))
+
     def test_rate_limit_explains_why_second_interface_was_skipped(self):
         comparison = {'observations': [{'interface': 'wan', 'attempts': [{'http_status': 429}]},
                                        {'interface': 'vpn', 'error': 'RateLimited'}]}

@@ -18,6 +18,10 @@ def load_log(path):
 def verdict(result):
     """Group observations, never assert a cause from one measurement."""
     attempts = result.get("attempts", [])
+    attempt_statuses = {a.get('http_status') for a in attempts}
+    if (any(isinstance(s, int) and not isinstance(s, bool) and 200 <= s < 300 for s in attempt_statuses)
+            and any(isinstance(s, int) and not isinstance(s, bool) and 400 <= s < 600 for s in attempt_statuses)):
+        return 'http_mixed_results'
     statuses = {hop.get("status") for hop in result.get("http", [])}
     statuses.update(a.get("http_status") for a in attempts)
     codes = {a.get("code") for a in attempts}

@@ -11,7 +11,7 @@ from inventory_diff import read_bounded_file
 from domain_policy import excluded_from_vpn, onion_name
 
 
-ISSUES = frozenset({"http_access_denied", "http_server_or_rate_error", "http_client_error", "http_redirect_or_probe_incomplete",
+ISSUES = frozenset({"http_access_denied", "http_server_or_rate_error", "http_client_error", "http_redirect_or_probe_incomplete", "http_mixed_results",
                     "dns_error", "dns_suspicious_answer", "tls_error", "tcp_error",
                     "http_issue_needs_review", "needs_review"})
 
