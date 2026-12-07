@@ -17,6 +17,15 @@ class ReportTests(unittest.TestCase):
             with self.subTest(statuses=statuses):
                 result = {'attempts': [{'code': 'ok', 'http_status': status} for status in statuses]}
                 self.assertEqual(report.verdict(result), 'http_mixed_results')
+
+    def test_latest_attempt_status_does_not_skip_a_later_failure(self):
+        recovered = report.summarize([line('example.com', [{'code': 'http_error_status', 'http_status': 403},
+                                                            {'code': 'ok', 'http_status': 200}])])['domains'][0]
+        self.assertEqual(recovered['last_result'], 'http_mixed_results')
+        self.assertEqual(recovered['last_attempt_http_status'], 200)
+        failed = report.summarize([line('example.com', [{'code': 'ok', 'http_status': 200},
+                                                         {'code': 'tcp_timeout'}])])['domains'][0]
+        self.assertIsNone(failed['last_attempt_http_status'])
     def test_address_limit_is_not_a_block_or_dns_failure(self):
         entry = line('example.com', [{'code': 'too_many_dns_addresses'}])
         result = report.summarize([entry, entry])

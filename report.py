@@ -136,7 +136,12 @@ def summarize(lines):
             item['first'] = timestamp
         item["last"] = timestamp
         item["last_result"] = group
+        attempts = result.get('attempts', [])
+        last_status = attempts[-1].get('http_status') if attempts and isinstance(attempts[-1], dict) else None
+        item['last_attempt_http_status'] = (last_status if isinstance(last_status, int) and not isinstance(last_status, bool)
+                                            and 100 <= last_status <= 599 else None)
     return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
+                         "last_attempt_http_status": item.get('last_attempt_http_status'),
                          "log_time_order_uncertain": global_time_order_uncertain,
                          "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
