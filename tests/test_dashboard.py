@@ -650,7 +650,11 @@ class DashboardTests(unittest.TestCase):
             stopped = dict(event, reason='control')
             self.log.write_text('2026-11-30 12:00:01 stopped - ' + json.dumps(stopped), encoding='utf-8')
             with patch('dashboard.instance_ended', return_value=False):
-                self.assertIn('Ожидание подтверждения', self.request(path='/stop-status')[2])
+                page = self.request(path='/stop-status')[2]
+                self.assertIn('Ожидание подтверждения', page)
+                self.assertIn('Запись об остановке найдена, но завершение процесса ещё не подтверждено', page)
+            with patch('dashboard.instance_ended', return_value=None):
+                self.assertIn('завершение процесса ещё не подтверждено', self.request(path='/stop-status')[2])
             with patch('dashboard.instance_ended', return_value=True):
                 self.assertIn('Остановка подтверждена', self.request(path='/stop-status')[2])
             self.assertEqual(self.request('POST', '/stop', headers=headers, body=body)[0], 403)

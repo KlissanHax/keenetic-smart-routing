@@ -636,8 +636,10 @@ class Handler(BaseHTTPRequestHandler):
             event = latest_lifecycle(read_recent_events(path, limit=2000))
         except (OSError, ValueError):
             event = None
-        if (event and (event['pid'], event['identity'], event['control_token']) == watched
-                and event['stage'] == 'stopped' and instance_ended(event['pid'], event['identity']) is True):
+        matching_stop = bool(event and (event['pid'], event['identity'], event['control_token']) == watched
+                             and event['stage'] == 'stopped')
+        ended = instance_ended(event['pid'], event['identity']) if matching_stop else None
+        if matching_stop and ended is True:
             reason = {'control': 'по запросу из панели', 'signal': 'по сигналу',
                       'log_limit': 'по лимиту записей', 'log_byte_limit': 'по лимиту размера журнала',
                       'log_write_error': 'из-за ошибки записи журнала', 'time_limit': 'по лимиту времени',
@@ -647,8 +649,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, CONTROL_STYLE + '<h1>Остановка подтверждена</h1>'
                               '<p>Наблюдатель завершился ' + reason + '. '
                               'VPN, DNS и маршруты не изменены.</p><a href="/">К панели</a>')
+        detail = ('Запись об остановке найдена, но завершение процесса ещё не подтверждено.'
+                  if matching_stop else 'Подходящая запись об остановке пока не найдена или журнал недоступен.')
         return self.reply(200, CONTROL_STYLE + '<meta http-equiv="refresh" content="3">'
-                          '<h1>Ожидание подтверждения</h1><p>Запрос отправлен, но запись об остановке не найдена. '
+                          '<h1>Ожидание подтверждения</h1><p>Запрос отправлен. ' + detail + ' '
                           'Если это сообщение не исчезает, проверьте журнал и состояние процесса вручную.</p>'
                           '<a href="/stop-status">Обновить</a>')
     def control_page(self):
