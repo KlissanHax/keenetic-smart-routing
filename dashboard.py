@@ -120,7 +120,8 @@ def read_maintenance_report(path, now):
             all_samples_recorded = False
             needs_repeat += 1
             limited = (error == 'RateLimited' and any(
-                isinstance(item, dict) and isinstance(item.get('observations'), list) and any(
+                isinstance(item, dict) and item.get('domain') == row['domain']
+                and isinstance(item.get('observations'), list) and any(
                     isinstance(obs, dict) and isinstance(obs.get('attempts'), list) and any(
                         isinstance(attempt, dict) and attempt.get('http_status') == 429
                         for attempt in obs['attempts']) for obs in item['observations']) for item in comparisons))

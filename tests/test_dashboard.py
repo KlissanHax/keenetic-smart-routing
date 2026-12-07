@@ -174,6 +174,10 @@ class DashboardTests(unittest.TestCase):
         batch.write_text(json.dumps(limited), encoding='utf-8')
         self.assertIsNone(read_maintenance_report(batch, now.isoformat())['next_offset'])
         self.assertIn('сервер ответил 429', self.request(path='/maintenance')[2])
+        limited['results'][0]['comparisons'][0]['domain'] = 'another.example.com'
+        batch.write_text(json.dumps(limited), encoding='utf-8')
+        self.assertNotIn('сервер ответил 429', self.request(path='/maintenance')[2])
+        limited['results'][0]['comparisons'][0]['domain'] = 'example.com'
         limited['results'][0]['comparisons'][0]['observations'][0]['attempts'][0]['http_status'] = 200
         batch.write_text(json.dumps(limited), encoding='utf-8')
         self.assertNotIn('сервер ответил 429', self.request(path='/maintenance')[2])
