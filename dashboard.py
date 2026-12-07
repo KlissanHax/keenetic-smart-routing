@@ -106,6 +106,7 @@ def read_maintenance_report(path, now):
         raise ValueError('next batch offset without a window')
     states, details = {}, {}
     all_samples_recorded = data['reason'] == 'completed'
+    needs_repeat = 0
     for row in data['results']:
         if (not isinstance(row, dict) or 'error_type' not in row or 'comparisons' not in row
                 or domain_name(row.get('domain')) != row['domain'] or row['domain'] in states):
@@ -116,6 +117,7 @@ def read_maintenance_report(path, now):
             raise ValueError('invalid maintenance evidence')
         if error is not None or not comparisons or data['reason'] != 'completed':
             all_samples_recorded = False
+            needs_repeat += 1
             states[row['domain']] = 'incomplete'
             continue
         if len(comparisons) != 3:
@@ -127,17 +129,22 @@ def read_maintenance_report(path, now):
             review = assess_recovery(series, now)
         except (ValueError, TypeError, OverflowError):
             states[row['domain']] = 'incomparable'
+            all_samples_recorded = False
+            needs_repeat += 1
             continue
         if review['domain'] != row['domain']:
             raise ValueError('maintenance evidence domain changed')
         states[row['domain']] = review['state']
+        if review['series_reviewable'] is not True:
+            all_samples_recorded = False
+            needs_repeat += 1
         details[row['domain']] = {'sample_count': review['sample_count'],
                                   'first_started_at': review['first_started_at'],
                                   'last_started_at': review['last_started_at']}
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
             'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid'],
             'next_offset': next_offset if all_samples_recorded else None, 'details': details,
-            'snapshot_fingerprint': fingerprint}
+            'snapshot_fingerprint': fingerprint, 'needs_repeat': needs_repeat}
 
 
 def read_dns_comparison(path):
@@ -703,6 +710,9 @@ class Handler(BaseHTTPRequestHandler):
                                      '. Числа могут не совпадать с текущим состоянием роутера.</p>')
                     if not same_snapshot:
                         batch_message += '<p>Снимок в отчёте не совпал или не указан; результаты к списку не привязаны.</p>'
+                    if batch['needs_repeat']:
+                        batch_message += ('<p>Для ' + str(batch['needs_repeat']) +
+                                          ' имён серия неполная или неоднозначная; перед следующей порцией нужна проверка этих результатов.</p>')
                     if same_snapshot and batch['next_offset'] is not None:
                         batch_message += ('<p>Следующая порция того же неизменённого снимка начинается с позиции ' +
                                           str(batch['next_offset']) + '. Это не подтверждает, что другие записи проверены.</p>')

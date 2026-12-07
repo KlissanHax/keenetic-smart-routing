@@ -27,6 +27,14 @@ class RecoveryReviewTests(unittest.TestCase):
         self.assertFalse(result['automatic_removal_allowed'])
         self.assertFalse(result['actual_route_verified'])
         self.assertFalse(result['service_content_verified'])
+        self.assertTrue(result['series_reviewable'])
+
+    def test_consistent_denial_is_reviewable_but_not_recovery(self):
+        data = series([sample(0, first=403), sample(5, first=403), sample(10, first=403)])
+        result = assess(data, '2026-12-04T10:11:00+00:00')
+        self.assertEqual(result['state'], 'inconclusive')
+        self.assertTrue(result['series_reviewable'])
+        self.assertFalse(result['automatic_removal_allowed'])
 
     def test_one_success_or_short_spacing_is_not_sufficient(self):
         for records in ([sample(0)], [sample(0), sample(5)], [sample(0), sample(1), sample(10)]):
@@ -47,7 +55,9 @@ class RecoveryReviewTests(unittest.TestCase):
             else:
                 records[1]['egress_distinct'] = False
             with self.subTest(change=change):
-                self.assertEqual(assess(series(records), '2026-12-04T10:11:00+00:00')['state'], 'inconclusive')
+                result = assess(series(records), '2026-12-04T10:11:00+00:00')
+                self.assertEqual(result['state'], 'inconclusive')
+                self.assertFalse(result['series_reviewable'])
 
     def test_stale_future_or_different_targets_do_not_qualify(self):
         records = [sample(0), sample(5), sample(10)]

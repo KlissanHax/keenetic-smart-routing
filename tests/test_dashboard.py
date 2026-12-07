@@ -123,6 +123,22 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
         self.assertIn('проверок: 3', page)
         self.assertIn('следующая порция', page.lower())
+        invalid = json.loads(json.dumps(batch_data))
+        invalid['results'][0]['comparisons'][1]['egress_distinct'] = False
+        batch.write_text(json.dumps(invalid), encoding='utf-8')
+        uncertain = read_maintenance_report(batch, now.isoformat())
+        self.assertIsNone(uncertain['next_offset'])
+        self.assertEqual(uncertain['needs_repeat'], 1)
+        invalid = json.loads(json.dumps(batch_data))
+        invalid['results'][0]['comparisons'][1]['target_address'] = '1.1.1.1'
+        batch.write_text(json.dumps(invalid), encoding='utf-8')
+        self.assertIsNone(read_maintenance_report(batch, now.isoformat())['next_offset'])
+        denied = json.loads(json.dumps(batch_data))
+        for comparison in denied['results'][0]['comparisons']:
+            comparison['observations'][0]['attempts'][0]['http_status'] = 403
+        batch.write_text(json.dumps(denied), encoding='utf-8')
+        self.assertEqual(read_maintenance_report(batch, now.isoformat())['next_offset'], 1)
+        batch.write_text(json.dumps(batch_data), encoding='utf-8')
         altered = json.loads(path.read_text(encoding='utf-8'))
         altered['groups'][0]['entries'].append('other.example.com')
         path.write_text(json.dumps(altered), encoding='utf-8')

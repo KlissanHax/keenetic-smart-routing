@@ -36,7 +36,13 @@ def assess(series, now, spacing_seconds=300, max_age_seconds=86400):
         state = 'more_spaced_checks_needed'
     else:
         state = 'repeated_root_responses_review_manually'
+    # This only indicates that the saved records form a coherent series.
+    # A consistent refusal also counts as checked, not as recovered.
+    series_reviewable = (fresh and spaced and len(entries) >= 3 and
+                         (state == 'repeated_root_responses_review_manually' or
+                          combined['review']['state'] == 'repeated_difference_manual_review'))
     return {'domain': combined['review']['domain'], 'state': state,
+            'series_reviewable': series_reviewable,
             'sample_count': len(entries), 'first_started_at': times[0].isoformat(),
             'last_started_at': times[-1].isoformat(), 'spacing_seconds': spacing_seconds,
             'max_age_seconds': max_age_seconds,
