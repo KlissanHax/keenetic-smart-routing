@@ -17,6 +17,11 @@ class DnsCompareTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dns_compare.parse_response(bad, 'example.com', 1, 10)
 
+    def test_receive_buffer_sized_reply_is_not_reported_as_complete(self):
+        packet = struct.pack('!HHHHHH', 10, 0x8180, 1, 0, 0, 0) + dns_compare.question('example.com', 1)
+        with self.assertRaises(ValueError):
+            dns_compare.parse_response(packet + b'\x00' * (4096 - len(packet)), 'example.com', 1, 10)
+
     @patch('dns_compare.measure_one')
     @patch('dns_compare.socket.if_nametoindex', return_value=1)
     def test_explicit_interfaces_and_failures_are_reported(self, _, measure):

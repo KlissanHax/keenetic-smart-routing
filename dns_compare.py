@@ -23,8 +23,10 @@ def query_packet(name, qtype, ident):
 
 
 def parse_response(data, name, qtype, ident):
-    if len(data) < 12:
-        raise ValueError('short DNS response')
+    # recv(4096) cannot distinguish an exact-size datagram from one cut off
+    # by the receive buffer, even if the DNS TC bit was not set by the sender.
+    if len(data) < 12 or len(data) >= 4096:
+        raise ValueError('short or possibly truncated DNS response')
     response_id, flags, qd, an, _, _ = struct.unpack('!HHHHHH', data[:12])
     expected = question(name, qtype)
     if response_id != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or data[12:12 + len(expected)].lower() != expected:
