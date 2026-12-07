@@ -137,7 +137,10 @@ class DashboardTests(unittest.TestCase):
         for comparison in denied['results'][0]['comparisons']:
             comparison['observations'][0]['attempts'][0]['http_status'] = 403
         batch.write_text(json.dumps(denied), encoding='utf-8')
-        self.assertEqual(read_maintenance_report(batch, now.isoformat())['next_offset'], 1)
+        denied_review = read_maintenance_report(batch, now.isoformat())
+        self.assertEqual(denied_review['next_offset'], 1)
+        self.assertEqual(denied_review['states']['example.com'], 'repeated_difference_review_manually')
+        self.assertIn('повторяющийся сбой на первом пути', self.request(path='/maintenance')[2])
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
         altered = json.loads(path.read_text(encoding='utf-8'))
         altered['groups'][0]['entries'].append('other.example.com')

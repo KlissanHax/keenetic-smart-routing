@@ -743,6 +743,8 @@ class Handler(BaseHTTPRequestHandler):
                     if recovery and recovery['domain'] == entry:
                         if recovery['state'] == 'repeated_root_responses_review_manually':
                             notes.append('в истории есть разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
+                        elif recovery['state'] == 'repeated_difference_review_manually':
+                            notes.append('повторяющийся сбой на первом пути — ручная проверка; причина не установлена')
                         else:
                             notes.append('сохранённой серии недостаточно для вывода о восстановлении')
                     if batch and same_snapshot and batch['source_group'] == name and entry in batch['states']:
@@ -751,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
                             notes.append('в отчёте ревизии разнесённые ответы 2xx — ручная проверка; '
                                          'удаление не подтверждено; проверок: ' + str(info['sample_count']) +
                                          ', от ' + info['first_started_at'] + ' до ' + info['last_started_at'])
+                        elif batch['states'][entry] == 'repeated_difference_review_manually':
+                            notes.append('повторяющийся сбой на первом пути — ручная проверка; причина не установлена')
                         else:
                             notes.append('отчёт ревизии не подтверждает восстановление')
                     rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')

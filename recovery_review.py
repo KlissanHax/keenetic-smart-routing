@@ -30,6 +30,9 @@ def assess(series, now, spacing_seconds=300, max_age_seconds=86400):
                          and all(200 <= status < 300 for status in first + second))
     if not fresh:
         state = 'stale_or_future'
+    elif (spaced and len(entries) >= 3 and
+          combined['review']['state'] == 'repeated_difference_manual_review'):
+        state = 'repeated_difference_review_manually'
     elif not all(responses):
         state = 'inconclusive'
     elif len(entries) < 3 or not spaced:
@@ -39,8 +42,8 @@ def assess(series, now, spacing_seconds=300, max_age_seconds=86400):
     # This only indicates that the saved records form a coherent series.
     # A consistent refusal also counts as checked, not as recovered.
     series_reviewable = (fresh and spaced and len(entries) >= 3 and
-                         (state == 'repeated_root_responses_review_manually' or
-                          combined['review']['state'] == 'repeated_difference_manual_review'))
+                         state in ('repeated_root_responses_review_manually',
+                                   'repeated_difference_review_manually'))
     return {'domain': combined['review']['domain'], 'state': state,
             'series_reviewable': series_reviewable,
             'sample_count': len(entries), 'first_started_at': times[0].isoformat(),

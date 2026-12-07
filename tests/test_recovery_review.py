@@ -32,7 +32,7 @@ class RecoveryReviewTests(unittest.TestCase):
     def test_consistent_denial_is_reviewable_but_not_recovery(self):
         data = series([sample(0, first=403), sample(5, first=403), sample(10, first=403)])
         result = assess(data, '2026-12-04T10:11:00+00:00')
-        self.assertEqual(result['state'], 'inconclusive')
+        self.assertEqual(result['state'], 'repeated_difference_review_manually')
         self.assertTrue(result['series_reviewable'])
         self.assertFalse(result['automatic_removal_allowed'])
 
