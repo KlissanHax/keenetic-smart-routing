@@ -5,6 +5,8 @@ from pathlib import Path
 import stat
 import zipfile
 
+from inventory_diff import read_bounded_file
+
 BUNDLE_FILES = (
     "README.md", "ROADMAP.md", "STATUS.md", "KEENETIC_ROUTING.md", "HOW_IT_WORKS_RU.md", "examples/demo-queue.json",
     "backup_evidence.py", "build_bundle.py", "chunk_selection.py", "compare.py", "compare_selected.py", "comparison_store.py", "confirmation.py", "confirmation_history.py", "confirmation_runner.py", "conntrack_hint.py", "dashboard.py", "diagnose.py", "dns_answers.py", "dns_compare.py", "dns_reply.py", "dns_match.py", "domain_policy.py", "emergency_stop.py", "export_selection.py",
@@ -29,13 +31,8 @@ def read_sources(source):
                 raise ValueError("bundle source cannot contain symlinks")
         if not path.is_file() or not path.resolve(strict=True).is_relative_to(root):
             raise ValueError("missing or invalid bundle source")
-        size = path.stat().st_size
-        total += size
-        if total > MAX_TOTAL_BYTES:
-            raise ValueError("bundle sources exceed size limit")
-        data = path.read_bytes()
-        if len(data) != size:
-            raise ValueError("bundle source changed during reading")
+        data = read_bounded_file(path, MAX_TOTAL_BYTES - total, require_stable=True)
+        total += len(data)
         contents.append((relative, data))
     return contents
 

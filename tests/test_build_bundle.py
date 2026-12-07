@@ -63,6 +63,18 @@ class BuildBundleTests(unittest.TestCase):
                     build_bundle.build(source, output)
             self.assertFalse(output.exists())
 
+    def test_unstable_source_aborts_before_creating_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'module.py').write_text('pass\n', encoding='utf-8')
+            output = root / 'source.zip'
+            with patch.object(build_bundle, 'BUNDLE_FILES', ('module.py',)), \
+                 patch('build_bundle.read_bounded_file', side_effect=ValueError('input changed')) as read:
+                with self.assertRaises(ValueError):
+                    build_bundle.build(root, output)
+            self.assertTrue(read.call_args.kwargs['require_stable'])
+            self.assertFalse(output.exists())
+
     @unittest.skipUnless(os.name == "posix", "symlink creation may require elevated privileges on Windows")
     def test_symlink_source_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
