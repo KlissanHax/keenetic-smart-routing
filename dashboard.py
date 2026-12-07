@@ -566,6 +566,9 @@ class Handler(BaseHTTPRequestHandler):
                         last = item.get('last_result')
                         if isinstance(last, str) and last in SIGNAL_LABELS:
                             detail.append('последняя запись: ' + SIGNAL_LABELS[last])
+                        last_status = item.get('last_attempt_http_status')
+                        if type(last_status) is int and 100 <= last_status <= 599:
+                            detail.append('последняя попытка: заголовок HTTP ' + str(last_status))
                         if item.get('log_time_order_uncertain') is not False:
                             detail.append('порядок времени не подтверждён')
                         evidence[name] = '; '.join(detail)
