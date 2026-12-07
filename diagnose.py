@@ -88,6 +88,7 @@ def diagnose(domain, retries=2):
         try:
             result = probe_domain(domain, timeout=4)
             status = re.search(r"HTTP/\S+\s+(\d{3})", result.detail or "")
+            http_status = int(status.group(1)) if status else None
             code = result.code
             detail = result.detail
             if code == "dns_block":
@@ -95,9 +96,11 @@ def diagnose(domain, retries=2):
             if code == "tls_mitm":
                 code = "tls_certificate_error"
                 detail = "certificate verification failed; cause not established"
-            attempts.append({"code": code, "http_status": int(status.group(1)) if status else None,
+            if code == "ok" and http_status is not None and http_status >= 400:
+                code = "http_error_status"
+            attempts.append({"code": code, "http_status": http_status,
                              "connected_ip": result.connected_ip, "detail": detail})
-            if result.ok and (not status or int(status.group(1)) not in (403, 451)):
+            if result.ok and http_status is not None and http_status < 400:
                 break
         except Exception as exc:
             attempts.append({"code": "probe_error", "detail": type(exc).__name__})

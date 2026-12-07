@@ -128,8 +128,19 @@ class DiagnoseTests(unittest.TestCase):
         result = diagnose.diagnose("example.com")
         self.assertEqual(len(result["attempts"]), 2)
         self.assertEqual(result["attempts"][0]["http_status"], 403)
+        self.assertEqual(result["attempts"][0]["code"], "http_error_status")
         self.assertEqual(result["http"][0]["status"], 403)
         redirects.assert_called_once()
+
+    @patch("diagnose.time.sleep")
+    @patch("diagnose.resolve", return_value={"addresses": ["1.1.1.1"], "error": None})
+    @patch("diagnose.probe_domain")
+    def test_server_error_is_not_a_success_or_blocking_proof(self, probe, _resolve, _sleep):
+        probe.return_value = SimpleNamespace(code="ok", detail="HTTP/1.1 503 Service Unavailable", connected_ip="1.1.1.1", ok=True)
+        result = diagnose.diagnose("example.com")
+        self.assertEqual([x["code"] for x in result["attempts"]], ["http_error_status"] * 2)
+        self.assertEqual(result["attempts"][0]["http_status"], 503)
+        self.assertIn("not proof", result["note"])
 
 
 if __name__ == "__main__":
