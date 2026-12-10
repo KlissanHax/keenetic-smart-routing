@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from maintenance_scan import prepare, run
+from maintenance_scan import prepare, resume_plan, run
 
 
 def snapshot(entries):
@@ -105,6 +105,57 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(result['reason'], 'time_limit')
         self.assertEqual(len(calls), 1)
         self.assertEqual(result['results'][0]['state'], 'incomplete')
+
+    def test_resume_only_missing_samples_in_original_window(self):
+        ticks, calls, base, probe = self.fixture()
+        snap = snapshot(['a.example.com', 'b.example.com', 'c.example.com'])
+        plan = prepare(snap, 'vpn')
+        def partial(name, *args, **kwargs):
+            if name == 'c.example.com' and sum(n == name for n, _, _ in calls) == 2:
+                raise KeyboardInterrupt
+            item = probe(name, *args, **kwargs)
+            if name == 'b.example.com':
+                item['observations'][0]['attempts'][0]['http_status'] = 429
+            return item
+        timing = dict(clock=lambda: ticks[0], sleep=lambda dt: ticks.__setitem__(0, ticks[0] + dt),
+                      utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        # A is complete, B rate-limited, C interrupted before its last comparison.
+        with patch('maintenance_scan.validate_interfaces'):
+            report = run(plan, 'wan', 'vpn', probe=partial, **timing)
+            plan2, prior = resume_plan(snap, 'vpn', report, timing['utcnow']())
+            output = run(plan2, 'wan', 'vpn', probe=probe, resumed=prior, **timing)
+        self.assertEqual(report['reason'], 'interrupted')
+        self.assertEqual([len(r['comparisons']) for r in report['results']], [3, 1, 2])
+        self.assertEqual([n for n, _, _ in calls], ['a.example.com','b.example.com','c.example.com',
+                         'a.example.com','c.example.com','a.example.com','c.example.com'])
+        self.assertEqual(output['results'][0], dict(report['results'][0], state='repeated_root_responses_review_manually'))
+        self.assertEqual(output['results'][1]['error_type'], 'RateLimited')
+        self.assertEqual(output['results'][2]['state'], 'repeated_root_responses_review_manually')
+        self.assertEqual(output['snapshot_fingerprint'], plan['snapshot_fingerprint'])
+
+    def test_resume_after_timeout_preserves_wait_and_rejects_changed_inputs(self):
+        ticks, calls, base, probe = self.fixture()
+        snap = snapshot(['a.example.com'])
+        timing = dict(clock=lambda: ticks[0], sleep=lambda dt: ticks.__setitem__(0, ticks[0] + dt),
+                      utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        with patch('maintenance_scan.validate_interfaces'):
+            prior = run(prepare(snap, 'vpn'), 'wan', 'vpn', seconds=60, probe=probe, **timing)
+            # Existing partial reports can identify interfaces through actual measurements.
+            del prior['interfaces'], prior['spacing_seconds']
+            plan, resume = resume_plan(snap, 'vpn', prior, timing['utcnow']())
+            with self.assertRaises(ValueError):
+                run(plan, 'vpn', 'wan', probe=probe, resumed=resume, **timing)
+            self.assertEqual(len(calls), 1)
+            output = run(plan, 'wan', 'vpn', probe=probe, resumed=resume, **timing)
+        self.assertEqual([t for _, t, _ in calls], [0, 300, 600])
+        self.assertEqual(output['results'][0]['state'], 'repeated_root_responses_review_manually')
+        for data, device, now in ((prior, snapshot(['other.example.com']), timing['utcnow']()),
+                                  (prior, snap, base + timedelta(days=2)),
+                                  (dict(prior, reason='clock_changed'), snap, timing['utcnow']()),
+                                  (dict(prior, results=prior['results'] * 2), snap, timing['utcnow']()),
+                                  (dict(prior, interfaces=['vpn', 'wan']), snap, timing['utcnow']())):
+            with self.assertRaises(ValueError):
+                resume_plan(device, 'vpn', data, now)
 
     def test_pause_starts_after_previous_probe_finishes(self):
         ticks, calls, base, probe = self.fixture()
