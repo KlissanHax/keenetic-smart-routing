@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from conntrack_delta import compare
+from conntrack_delta import compare, sample_live
 
 
 def flow(port, amount, translated='100.64.8.15'):
@@ -16,6 +17,7 @@ class ConntrackDeltaTests(unittest.TestCase):
         result = compare(before, after, '192.168.1.75', {'wan': '100.64.8.15'}, 10)
         self.assertEqual(result['matched_reply_bytes']['wan'], 1000)
         self.assertEqual(result['matched_reply_bits_per_second']['wan'], 800)
+        self.assertEqual(result['matched_flows']['wan'], 1)
         self.assertEqual((result['new_flows'], result['ended_flows'], result['counter_decreases']), (1, 1, 1))
         self.assertNotIn('192.168.1.75', str(result))
 
@@ -23,10 +25,22 @@ class ConntrackDeltaTests(unittest.TestCase):
         line = flow(1234, 100)
         result = compare([line, line], [flow(1234, 1000)], '192.168.1.75', {'wan': '100.64.8.15'}, 10)
         self.assertEqual(result['matched_reply_bytes']['wan'], 0)
+        self.assertEqual(result['matched_flows']['wan'], 0)
         self.assertGreater(result['malformed_lines'][0], 0)
         for seconds in (0, -1, float('nan'), 601):
             with self.subTest(seconds=seconds), self.assertRaises(ValueError):
                 compare([], [], '192.168.1.75', {'wan': '100.64.8.15'}, seconds)
+
+    def test_live_sample_uses_elapsed_clock_and_keeps_raw_data_out_of_result(self):
+        now = [0.0]
+        with patch('conntrack_delta.read_bounded_file', side_effect=[flow(1234, 100).encode(), flow(1234, 1100).encode()]):
+            result = sample_live('192.168.1.75', {'wan': '100.64.8.15'}, 10,
+                                 clock=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+        self.assertEqual(result['interval_source'], 'monotonic_clock_between_reads')
+        self.assertEqual(result['matched_reply_bits_per_second']['wan'], 800)
+        self.assertNotIn('192.168.1.75', str(result))
+        with self.assertRaises(ValueError):
+            sample_live('192.168.1.75', {'wan': '100.64.8.15'}, 0)
 
 
 if __name__ == '__main__':

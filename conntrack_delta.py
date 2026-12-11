@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import re
+import time
 
 from conntrack_hint import ipv4, LABEL
 from inventory_diff import read_bounded_file
@@ -76,6 +77,7 @@ def compare(first, second, client, interface_addresses, seconds):
     before, first_bad = collect(first, client, interface_addresses)
     after, second_bad = collect(second, client, interface_addresses)
     totals = {label: 0 for label in interface_addresses}
+    matched_flows = {label: 0 for label in interface_addresses}
     decreases, unclassified = 0, 0
     for key in before.keys() & after.keys():
         label, old = before[key]
@@ -86,8 +88,10 @@ def compare(first, second, client, interface_addresses, seconds):
             unclassified += 1
         else:
             totals[label] += new - old
+            matched_flows[label] += 1
     return {'interval_seconds_supplied': seconds,
             'matched_reply_bytes': totals,
+            'matched_flows': matched_flows,
             'matched_reply_bits_per_second': {label: round(value * 8 / seconds) for label, value in totals.items()},
             'new_flows': len(after.keys() - before.keys()), 'ended_flows': len(before.keys() - after.keys()),
             'counter_decreases': decreases, 'unclassified_matched_flows': unclassified,
@@ -97,21 +101,47 @@ def compare(first, second, client, interface_addresses, seconds):
                      'can make the rate incomplete. No addresses or packet payloads are returned.')}
 
 
+def sample_live(client, interface_addresses, seconds, *, path=Path('/proc/net/nf_conntrack'),
+                clock=time.monotonic, sleep=time.sleep):
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or not 1 <= seconds <= 60:
+        raise ValueError('live interval must be between 1 and 60 seconds')
+    # Validate labels before reading any connection data.
+    collect([], client, interface_addresses)
+    first = read_bounded_file(path, MAX_BYTES).decode('utf-8').splitlines()
+    started = clock()
+    sleep(seconds)
+    second = read_bounded_file(path, MAX_BYTES).decode('utf-8').splitlines()
+    elapsed = clock() - started
+    result = compare(first, second, client, interface_addresses, elapsed)
+    result['interval_source'] = 'monotonic_clock_between_reads'
+    result['note'] += ' The two snapshots were read sequentially in memory; read duration and offload affect the estimate.'
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('first', type=Path)
-    parser.add_argument('second', type=Path)
+    parser.add_argument('first', type=Path, nargs='?')
+    parser.add_argument('second', type=Path, nargs='?')
     parser.add_argument('--client', required=True)
     parser.add_argument('--interface-ip', action='append', required=True, metavar='LABEL=IP')
     parser.add_argument('--seconds', required=True, type=float)
+    parser.add_argument('--live', action='store_true', help='read two live snapshots into memory, without saving them')
     args = parser.parse_args()
     try:
         pairs = [value.split('=', 1) for value in args.interface_ip]
         if any(len(pair) != 2 for pair in pairs) or len(dict(pairs)) != len(pairs):
             raise ValueError('invalid interface labels')
-        snapshots = [read_bounded_file(path, MAX_BYTES, require_stable=True).decode('utf-8').splitlines()
-                     for path in (args.first, args.second)]
-        print(json.dumps(compare(*snapshots, args.client, dict(pairs), args.seconds), indent=2))
+        if args.live:
+            if args.first is not None or args.second is not None:
+                raise ValueError('live sampling cannot use saved snapshots')
+            result = sample_live(args.client, dict(pairs), args.seconds)
+        else:
+            if args.first is None or args.second is None:
+                raise ValueError('two saved snapshots are required')
+            snapshots = [read_bounded_file(path, MAX_BYTES, require_stable=True).decode('utf-8').splitlines()
+                         for path in (args.first, args.second)]
+            result = compare(*snapshots, args.client, dict(pairs), args.seconds)
+        print(json.dumps(result, indent=2))
     except (OSError, UnicodeError, ValueError, TypeError, OverflowError) as exc:
         parser.exit(1, 'Conntrack comparison failed: ' + type(exc).__name__ + '\n')
 

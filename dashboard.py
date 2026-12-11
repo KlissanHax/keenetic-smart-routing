@@ -277,7 +277,9 @@ def read_connection_delta(path):
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or not 0 < seconds <= 600:
         raise ValueError('invalid interval')
     values, rates = data.get('matched_reply_bytes'), data.get('matched_reply_bits_per_second')
-    if not isinstance(values, dict) or not isinstance(rates, dict) or not 1 <= len(values) <= 8 or values.keys() != rates.keys():
+    matched = data.get('matched_flows')
+    if (not isinstance(values, dict) or not isinstance(rates, dict) or not isinstance(matched, dict)
+            or not 1 <= len(values) <= 8 or values.keys() != rates.keys() or values.keys() != matched.keys()):
         raise ValueError('invalid rates')
     for label, amount in values.items():
         if not isinstance(label, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', label):
@@ -289,8 +291,10 @@ def read_connection_delta(path):
         else:
             raise ValueError('IP address cannot be a label')
         rate = rates[label]
+        count = matched[label]
         if (type(amount) is not int or not 0 <= amount <= 2**80 or type(rate) is not int
-                or rate != round(amount * 8 / seconds)):
+                or type(count) is not int or not 0 <= count <= 100000
+                or (count == 0 and amount != 0) or rate != round(amount * 8 / seconds)):
             raise ValueError('inconsistent rate')
     for key in ('new_flows', 'ended_flows', 'counter_decreases', 'unclassified_matched_flows'):
         if type(data.get(key)) is not int or not 0 <= data[key] <= 100000:

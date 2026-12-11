@@ -675,7 +675,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_connection_delta_displays_bounded_partial_rate(self):
         path = Path(self.temp.name) / 'delta.json'
-        data = {'interval_seconds_supplied': 10, 'matched_reply_bytes': {'wan': 1000},
+        data = {'interval_seconds_supplied': 10, 'matched_reply_bytes': {'wan': 1000}, 'matched_flows': {'wan': 1},
                 'matched_reply_bits_per_second': {'wan': 800}, 'new_flows': 1, 'ended_flows': 2,
                 'counter_decreases': 0, 'unclassified_matched_flows': 0, 'malformed_lines': [0, 0],
                 'network_changes': False}
