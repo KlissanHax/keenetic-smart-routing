@@ -199,6 +199,36 @@ class DashboardTests(unittest.TestCase):
         batch.write_text(json.dumps(batch_data), encoding='utf-8')
         self.assertEqual(read_maintenance_report(batch, now.isoformat())['states']['example.com'], 'incomplete')
 
+    def test_maintenance_resume_preview_validates_saved_history(self):
+        root = Path(self.temp.name)
+        inventory, report = root / 'inventory.json', root / 'batch.json'
+        snap = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                'groups': [{'name': 'vpn', 'entries': ['example.com'], 'excluded_entries': [], 'routes': []}]}
+        inventory.write_text(json.dumps(snap), encoding='utf-8')
+        now = datetime.now(timezone.utc)
+        comparison = {'domain': 'example.com', 'started_at': (now - timedelta(minutes=1)).isoformat(),
+                      'target_address': '8.8.8.8', 'automatic_route_change': False, 'egress_distinct': True,
+                      'observations': [{'interface': 'wan', 'egress_stable': True, 'attempts': [{'http_status': 200}]},
+                                       {'interface': 'vpn', 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
+        data = {'source_group': 'vpn', 'created_at': now.isoformat(), 'reason': 'time_limit',
+                'interfaces': ['wan', 'vpn'], 'spacing_seconds': 300, 'network_changes': False,
+                'automatically_approved': False, 'automatic_removal_allowed': False,
+                'actual_route_verified': False, 'snapshot_freshness_verified': False,
+                'eligible_total': 1, 'not_selected': 0, 'skipped_special_or_invalid': 0,
+                'window_offset': 0, 'next_offset': None, 'snapshot_fingerprint': snapshot_fingerprint(snap),
+                'results': [{'domain': 'example.com', 'error_type': None, 'comparisons': [comparison]}]}
+        report.write_text(json.dumps(data), encoding='utf-8')
+        self.server.inventory_full_path, self.server.maintenance_report_path = inventory, report
+        before = (inventory.read_bytes(), report.read_bytes())
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('осталось сравнений: 2', page)
+        self.assertEqual((inventory.read_bytes(), report.read_bytes()), before)
+        data['results'][0]['comparisons'].append(comparison)
+        report.write_text(json.dumps(data), encoding='utf-8')
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('не прошло проверку сохранённых данных', page)
+        self.assertNotIn('осталось сравнений:', page)
+
     def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
         root = Path(self.temp.name)
         declaration, first, second = root / 'declaration.json', root / 'first.json', root / 'second.json'

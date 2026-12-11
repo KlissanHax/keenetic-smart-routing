@@ -32,6 +32,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
+from maintenance_scan import resume_plan
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -76,9 +77,10 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed, 'fingerprint': snapshot_fingerprint(snapshot)}
 
 
-def read_maintenance_report(path, now):
+def read_maintenance_report(path, now, data=None):
     """Re-evaluate saved comparisons; labels in the report do not prove recovery."""
-    data = json.loads(read_bounded_file(path, 2 * 1024 * 1024, require_stable=True).decode('utf-8-sig'))
+    if data is None:
+        data = json.loads(read_bounded_file(path, 2 * 1024 * 1024, require_stable=True).decode('utf-8-sig'))
     if (not isinstance(data, dict) or data.get('network_changes') is not False
             or data.get('automatically_approved') is not False
             or data.get('automatic_removal_allowed') is not False
@@ -715,8 +717,10 @@ class Handler(BaseHTTPRequestHandler):
                     recovery_message = '<p>Сохранённую серию для ревизии прочитать или проверить не удалось.</p>'
             if self.server.maintenance_report_path is not None:
                 try:
-                    batch = read_maintenance_report(self.server.maintenance_report_path,
-                                                    datetime.now(timezone.utc).isoformat())
+                    raw = read_bounded_file(self.server.maintenance_report_path, 2 * 1024 * 1024, require_stable=True)
+                    report_data = json.loads(raw.decode('utf-8-sig'))
+                    now = datetime.now(timezone.utc)
+                    batch = read_maintenance_report(self.server.maintenance_report_path, now.isoformat(), report_data)
                     same_snapshot = batch['snapshot_fingerprint'] is not None and batch['snapshot_fingerprint'] == snapshot['fingerprint']
                     batch_message = ('<p>В сохранённом отчёте: выбранных имён ' + str(len(batch['states'])) +
                                      ', остальных подходящих в том снимке ' + str(batch['not_selected']) +
@@ -724,6 +728,20 @@ class Handler(BaseHTTPRequestHandler):
                                      '. Числа могут не совпадать с текущим состоянием роутера.</p>')
                     if not same_snapshot:
                         batch_message += '<p>Снимок в отчёте не совпал или не указан; результаты к списку не привязаны.</p>'
+                    if same_snapshot and batch['reason'] in ('interrupted', 'time_limit'):
+                        try:
+                            saved_snapshot = load_snapshot(self.server.inventory_full_path)
+                            if snapshot_fingerprint(saved_snapshot) != snapshot['fingerprint']:
+                                raise ValueError('snapshot changed during display')
+                            _, resume = resume_plan(saved_snapshot, batch['source_group'], report_data, now)
+                            remaining = sum(3 - len(items) for name, items in resume['histories'].items()
+                                            if name not in resume['errors'])
+                            batch_message += ('<p>Для продолжения этой порции осталось сравнений: ' + str(remaining) +
+                                              '. Пропущено имён с ошибками: ' + str(len(resume['errors'])) +
+                                              '. Проверка возможности продолжения выполнена по сохранённым данным; '
+                                              'запуск и текущие маршруты здесь не проверяются.</p>')
+                        except (OSError, ValueError, UnicodeError, TypeError, OverflowError, KeyError):
+                            batch_message += '<p>Продолжение по этому отчёту не прошло проверку сохранённых данных.</p>'
                     if batch['needs_repeat']:
                         batch_message += ('<p>Для ' + str(batch['needs_repeat']) +
                                           ' имён серия неполная или неоднозначная; перед следующей порцией нужна проверка этих результатов.</p>')
