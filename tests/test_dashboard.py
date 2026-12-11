@@ -232,7 +232,7 @@ class DashboardTests(unittest.TestCase):
     def test_dns_overlap_page_reads_only_configured_reports(self):
         root = Path(self.temp.name)
         paths = [root / 'first.json', root / 'second.json']
-        for path, name in zip(paths, ['first.example', 'second.example']):
+        for path, name in zip(paths, ['first.service.example', 'second.example']):
             data = {'domain': name, 'question_type': 'A', 'created_at': '2026-12-12T10:00:00+00:00',
                     'network_changes': False, 'automatic_route_change': False, 'results': [
                         {'resolver': '192.168.1.1', 'result': {'rcode': 0, 'truncated': False, 'addresses': ['1.1.1.1']}},
@@ -243,7 +243,7 @@ class DashboardTests(unittest.TestCase):
         before = [path.read_bytes() for path in paths]
         code, _, page = self.request(path='/dns-overlap')
         self.assertEqual(code, 200)
-        self.assertIn('first.example', page)
+        self.assertIn('first.service.example', page)
         self.assertIn('резолвер 192.168.1.1', page)
         self.assertIn('1.1.1.1', page)
         self.assertIn('Интервал между пробами: 0.0 с', page)
@@ -253,9 +253,13 @@ class DashboardTests(unittest.TestCase):
         headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
                    'Content-Type': 'application/x-www-form-urlencoded'}
         code, _, preview = self.request('POST', '/selection', headers=headers,
-                                        body='token=' + self.server.pending_selection + '&manual_domain=first.example')
+                                        body='token=' + self.server.pending_selection + '&manual_domain=first.service.example')
         self.assertEqual(code, 200)
         self.assertIn('обнаружен общий адрес с другим доменом', preview)
+        self.request(path='/manual')
+        _, _, parent_preview = self.request('POST', '/selection', headers=headers,
+                                           body='token=' + self.server.pending_selection + '&manual_domain=service.example')
+        self.assertIn('обнаружен общий адрес с другим доменом', parent_preview)
         paths[1].write_text('{}', encoding='utf-8')
         self.assertEqual(self.request(path='/dns-overlap')[0], 503)
 

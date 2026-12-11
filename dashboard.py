@@ -19,7 +19,7 @@ from report import summarize
 from review_queue import make_queue, attach_available
 from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file, snapshot_fingerprint
-from rule_review import review_groups
+from rule_review import at_or_below, review_groups
 from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity
@@ -1297,10 +1297,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.dns_overlap_paths and self.server.dns_overlap_resolver:
             try:
                 dns_overlap = read_dns_overlap(self.server.dns_overlap_paths, self.server.dns_overlap_resolver)
-                relevant = [name for name in selected if name in dns_overlap['domains']]
+                relevant = [name for name in selected if any(at_or_below(host, name) for host in dns_overlap['domains'])]
                 if relevant and dns_overlap['shared_addresses']:
-                    dns_overlap_html = ('<p>В сохранённых DNS-ответах для ' + escape(', '.join(relevant)) +
-                                        ' обнаружен общий адрес с другим доменом. Возможен общий маршрут. '
+                    dns_overlap_html = ('<p>В сохранённых DNS-ответах для имени, совпадающего с ' + escape(', '.join(relevant)) +
+                                        ' или его поддоменом, обнаружен общий адрес с другим доменом. Возможен общий маршрут. '
                                         '<a href="/dns-overlap">Посмотреть результаты</a>. '
                                         'Текущие адреса и путь соединения не подтверждены.</p>')
             except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
