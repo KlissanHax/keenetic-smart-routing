@@ -245,6 +245,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn('first.example', page)
         self.assertIn('1.1.1.1', page)
+        self.assertIn('Интервал между пробами: 0.0 с', page)
         self.assertIn('Маршрут не проверен', page)
         self.assertEqual(before, [path.read_bytes() for path in paths])
         paths[1].write_text('{}', encoding='utf-8')

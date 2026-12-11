@@ -821,7 +821,8 @@ class Handler(BaseHTTPRequestHandler):
             addresses = ''.join('<li>' + escape(address) + '</li>' for address in result['shared_addresses'])
             body = ('<h1>Пересечение DNS-ответов</h1><p>' + escape(' и '.join(result['domains'])) +
                     ', тип ' + escape(result['question_type']) + '.</p><p>Время сохранённых проб: ' +
-                    escape(' и '.join(result['sample_times'])) + '.</p>' +
+                    escape(' и '.join(result['sample_times'])) + '. Интервал между пробами: ' +
+                    str(round(result['seconds_between_samples'], 1)) + ' с.</p>' +
                     ('<ul>' + addresses + '</ul>' if addresses else '<p>Общих адресов в этих ответах нет.</p>') +
                     '<p>Это исторические ответы одного резолвера. Совпадение может измениться, '
                     'а его отсутствие не исключает пересечения. Маршрут не проверен.</p>'
