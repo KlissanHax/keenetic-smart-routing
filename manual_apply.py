@@ -90,9 +90,10 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
         command_ok = False
     try:
         after = read(source='rc')
-    except (OSError, ValueError, UnicodeError):
+        observed = normalize(after)
+    except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
         return {'status': 'write_result_unknown', 'network_changes': None, 'saved_state_verified': False}
-    if normalize(after) != expected:
+    if observed != expected:
         return {'status': 'unexpected_or_missing_change', 'network_changes': None, 'saved_state_verified': False}
     if not command_ok:
         return {'status': 'observed_after_command_error', 'network_changes': True, 'saved_state_verified': False}
@@ -105,9 +106,9 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
     try:
         saved = read(source='sc')
         current = read(source='rc')
-    except (OSError, ValueError, UnicodeError):
+        verified = normalize(saved) == expected and normalize(current) == expected
+    except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
         return {'status': 'save_result_unknown', 'network_changes': True, 'saved_state_verified': False}
-    verified = normalize(saved) == expected and normalize(current) == expected
     return {'status': 'saved_dns_fields_match' if verified else 'save_result_unknown',
             'network_changes': True, 'saved_state_verified': verified,
             'actual_route_verified': False}

@@ -118,6 +118,16 @@ class ManualApplyTests(unittest.TestCase):
         self.assertEqual(result['status'], 'save_result_unknown')
         self.assertFalse(result['saved_state_verified'])
 
+    def test_invalid_snapshot_after_write_is_unknown_and_never_saved(self):
+        before = snapshot()
+        states = iter([before, before, {'network_changes': False, 'groups': 'invalid'}])
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            result = apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
+                           read=lambda **_: next(states), command=lambda value: commands.append(value) or True, lock=nullcontext)
+        self.assertEqual(result['status'], 'write_result_unknown')
+        self.assertEqual(len(commands), 1)
+
     def test_existing_domain_and_excluded_domains_never_write(self):
         before = snapshot(['old.example'])
         commands = []
