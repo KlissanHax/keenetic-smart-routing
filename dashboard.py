@@ -67,6 +67,14 @@ def read_inventory_summary(path):
     return item
 
 
+def read_dns_overlap(paths, resolver):
+    if not isinstance(paths, (tuple, list)) or len(paths) != 2 or not resolver:
+        raise ValueError('two reports and a resolver are required')
+    reports = [json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
+               for path in paths]
+    return compare_dns_overlap(*reports, resolver)
+
+
 def read_inventory_full(path):
     snapshot = load_snapshot(path)
     parsed = normalize(snapshot)
@@ -815,9 +823,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.dns_overlap_paths or not self.server.dns_overlap_resolver:
             return self.reply(503, CONTROL_STYLE + '<h1>DNS-ответы не подключены</h1><a href="/">К панели</a>')
         try:
-            reports = [json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
-                       for path in self.server.dns_overlap_paths]
-            result = compare_dns_overlap(*reports, self.server.dns_overlap_resolver)
+            result = read_dns_overlap(self.server.dns_overlap_paths, self.server.dns_overlap_resolver)
             addresses = ''.join('<li>' + escape(address) + '</li>' for address in result['shared_addresses'])
             body = ('<h1>Пересечение DNS-ответов</h1><p>' + escape(' и '.join(result['domains'])) +
                     ', тип ' + escape(result['question_type']) + ', резолвер ' + escape(result['resolver']) +
@@ -1287,6 +1293,18 @@ class Handler(BaseHTTPRequestHandler):
                                         'Запись не выполняется и не разрешена.</p>')
             except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
                 candidate_guard_html = '<p>Не удалось проверить домен для предполагаемой группы; запись не разрешена.</p>'
+        dns_overlap_html = ''
+        if self.server.dns_overlap_paths and self.server.dns_overlap_resolver:
+            try:
+                dns_overlap = read_dns_overlap(self.server.dns_overlap_paths, self.server.dns_overlap_resolver)
+                relevant = [name for name in selected if name in dns_overlap['domains']]
+                if relevant and dns_overlap['shared_addresses']:
+                    dns_overlap_html = ('<p>В сохранённых DNS-ответах для ' + escape(', '.join(relevant)) +
+                                        ' обнаружен общий адрес с другим доменом. Возможен общий маршрут. '
+                                        '<a href="/dns-overlap">Посмотреть результаты</a>. '
+                                        'Текущие адреса и путь соединения не подтверждены.</p>')
+            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+                dns_overlap_html = '<p>Не удалось проверить сохранённые DNS-ответы на пересечение адресов.</p>'
         verification_html = ''
         if target_group:
             try:
@@ -1350,7 +1368,7 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + verification_html +
+                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + dns_overlap_html + verification_html +
                           '<p><a href="/selection">Назад</a></p>')
 
 

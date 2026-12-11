@@ -249,6 +249,13 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Интервал между пробами: 0.0 с', page)
         self.assertIn('Маршрут не проверен', page)
         self.assertEqual(before, [path.read_bytes() for path in paths])
+        self.request(path='/manual')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, preview = self.request('POST', '/selection', headers=headers,
+                                        body='token=' + self.server.pending_selection + '&manual_domain=first.example')
+        self.assertEqual(code, 200)
+        self.assertIn('обнаружен общий адрес с другим доменом', preview)
         paths[1].write_text('{}', encoding='utf-8')
         self.assertEqual(self.request(path='/dns-overlap')[0], 503)
 
