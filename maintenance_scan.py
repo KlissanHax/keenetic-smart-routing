@@ -110,7 +110,8 @@ def resume_plan(snapshot, group, report, now):
                 pair = sample_pair
             stamp = _time(item['started_at'])
             if (review['domain'] != name or sample_pair != pair or stamp > created or
-                    (now - stamp).total_seconds() > 86400 or previous is not None and stamp <= previous):
+                    (now - stamp).total_seconds() > 86400 or
+                    previous is not None and (stamp - previous).total_seconds() < spacing):
                 raise ValueError('saved observations differ in time, domain or interface')
             previous = stamp
             if has_rate_limit(item):

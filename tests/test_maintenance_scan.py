@@ -157,6 +157,21 @@ class MaintenanceScanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resume_plan(device, 'vpn', data, now)
 
+    def test_resume_rejects_samples_too_close_together(self):
+        ticks, calls, base, probe = self.fixture()
+        snap = snapshot(['a.example.com'])
+        timing = dict(clock=lambda: ticks[0], sleep=lambda dt: ticks.__setitem__(0, ticks[0] + dt),
+                      utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        with patch('maintenance_scan.validate_interfaces'):
+            prior = run(prepare(snap, 'vpn'), 'wan', 'vpn', seconds=60, probe=probe, **timing)
+        first = prior['results'][0]['comparisons'][0]
+        second = json.loads(json.dumps(first))
+        second['started_at'] = (base + timedelta(seconds=30)).isoformat()
+        prior['results'][0]['comparisons'].append(second)
+        with self.assertRaises(ValueError):
+            resume_plan(snap, 'vpn', prior, timing['utcnow']())
+        self.assertEqual(len(calls), 1)
+
     def test_pause_starts_after_previous_probe_finishes(self):
         ticks, calls, base, probe = self.fixture()
         def slow(*args, **kwargs):
