@@ -1,12 +1,16 @@
 import copy
 from contextlib import nullcontext
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import sys
 
 from inventory_diff import dns_configuration_revision
-from manual_apply import apply, prepare
+from manual_apply import apply, main, prepare
 
 
 def snapshot(entries=None, interface='Wireguard0'):
@@ -15,6 +19,20 @@ def snapshot(entries=None, interface='Wireguard0'):
 
 
 class ManualApplyTests(unittest.TestCase):
+    def test_cli_preview_reads_only_and_apply_needs_explicit_inputs(self):
+        args = ['manual_apply.py', '--group', 'vpn', '--interface', 'Wireguard0', '--domain', 'new.example']
+        output = StringIO()
+        with patch.object(sys, 'argv', args), patch('manual_apply.stable_inventory', return_value=snapshot()) as read, \
+                patch('manual_apply.apply') as write, redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertFalse(json.loads(output.getvalue())['network_changes'])
+        read.assert_called_once_with(source='rc')
+        write.assert_not_called()
+        with patch.object(sys, 'argv', args + ['--apply']), patch('manual_apply.apply') as write, \
+                redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            main()
+        write.assert_not_called()
+
     def test_explicit_addition_checks_current_and_saved_lists(self):
         before, after = snapshot(['old.example']), snapshot(['old.example', 'new.example'])
         states = iter([before, copy.deepcopy(before), after, copy.deepcopy(after), copy.deepcopy(after)])
@@ -42,6 +60,17 @@ class ManualApplyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
             apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
                   read=lambda **_: next(states), command=lambda value: commands.append(value), lock=nullcontext)
+        self.assertEqual(commands, [])
+
+    def test_stale_preview_does_not_create_backup_or_issue_commands(self):
+        before, current = snapshot(['old.example']), snapshot(['other.example'])
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            backup = Path(directory) / 'backup'
+            with self.assertRaises(ValueError):
+                apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), backup,
+                      read=lambda **_: current, command=lambda value: commands.append(value), lock=nullcontext)
+            self.assertFalse(backup.exists())
         self.assertEqual(commands, [])
 
     def test_command_error_never_saves_or_retries(self):
