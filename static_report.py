@@ -86,7 +86,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False, connection_delta=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -288,6 +288,19 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                               '<ul>' + ''.join(lines) + '</ul><p>Без совпадения: ' + str(connection_hint['unmatched_flows']) +
                               '; неоднозначных: ' + str(connection_hint['ambiguous_flows']) +
                               '; неполных или слишком длинных записей: ' + str(connection_hint['malformed_entries']) + '.</p></section>')
+    if connection_delta is False:
+        connection_section += '<section><h2>Сравнение соединений</h2><p>Не удалось прочитать сравнение.</p></section>'
+    elif connection_delta is not None:
+        lines = ['<li>' + text(label) + ': ' + str(rate) + ' бит/с</li>'
+                 for label, rate in sorted(connection_delta['matched_reply_bits_per_second'].items())]
+        connection_section += ('<section><h2>Сравнение сохранённых соединений</h2><p>Переданный интервал: ' +
+                               text(connection_delta['interval_seconds_supplied']) + ' с. Учтены только соединения, '
+                               'найденные в обоих снимках. Метки, интервал, фактический маршрут и полнота не проверены.</p>' +
+                               '<ul>' + ''.join(lines) + '</ul><p>Новых соединений: ' + str(connection_delta['new_flows']) +
+                               ', завершившихся: ' + str(connection_delta['ended_flows']) +
+                               ', уменьшений счётчика: ' + str(connection_delta['counter_decreases']) +
+                               ', без определённой метки: ' + str(connection_delta['unclassified_matched_flows']) +
+                               ', повреждённых записей: ' + str(sum(connection_delta['malformed_lines'])) + '.</p></section>')
     observed_section = ''
     observed = queue.get('observed_domains', [])
     if not isinstance(observed, list) or len(observed) > 1000:

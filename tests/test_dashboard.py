@@ -673,6 +673,25 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])
 
+    def test_connection_delta_displays_bounded_partial_rate(self):
+        path = Path(self.temp.name) / 'delta.json'
+        data = {'interval_seconds_supplied': 10, 'matched_reply_bytes': {'wan': 1000},
+                'matched_reply_bits_per_second': {'wan': 800}, 'new_flows': 1, 'ended_flows': 2,
+                'counter_decreases': 0, 'unclassified_matched_flows': 0, 'malformed_lines': [0, 0],
+                'network_changes': False}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.server.connection_delta_path = path
+        before = path.read_bytes()
+        page = self.request()[2]
+        self.assertIn('wan: 800 бит/с', page)
+        self.assertIn('интервал', page.lower())
+        self.assertEqual(path.read_bytes(), before)
+        data['matched_reply_bits_per_second']['wan'] = 9999
+        path.write_text(json.dumps(data), encoding='utf-8')
+        page = self.request()[2]
+        self.assertIn('Не удалось прочитать сравнение', page)
+        self.assertNotIn('9999 бит/с', page)
+
     def test_connection_hint_is_read_only_and_invalid_values_are_refused(self):
         path = Path(self.temp.name) / 'hint.json'
         self.server.connection_hint_path = path

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -268,6 +269,38 @@ def read_connection_hint(path):
     return data
 
 
+def read_connection_delta(path):
+    data = json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
+    if not isinstance(data, dict) or data.get('network_changes') is not False:
+        raise ValueError('invalid connection delta')
+    seconds = data.get('interval_seconds_supplied')
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or not 0 < seconds <= 600:
+        raise ValueError('invalid interval')
+    values, rates = data.get('matched_reply_bytes'), data.get('matched_reply_bits_per_second')
+    if not isinstance(values, dict) or not isinstance(rates, dict) or not 1 <= len(values) <= 8 or values.keys() != rates.keys():
+        raise ValueError('invalid rates')
+    for label, amount in values.items():
+        if not isinstance(label, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', label):
+            raise ValueError('invalid label')
+        try:
+            ipaddress.ip_address(label)
+        except ValueError:
+            pass
+        else:
+            raise ValueError('IP address cannot be a label')
+        rate = rates[label]
+        if (type(amount) is not int or not 0 <= amount <= 2**80 or type(rate) is not int
+                or rate != round(amount * 8 / seconds)):
+            raise ValueError('inconsistent rate')
+    for key in ('new_flows', 'ended_flows', 'counter_decreases', 'unclassified_matched_flows'):
+        if type(data.get(key)) is not int or not 0 <= data[key] <= 100000:
+            raise ValueError('invalid count')
+    if (not isinstance(data.get('malformed_lines'), list) or len(data['malformed_lines']) != 2 or
+            any(type(n) is not int or not 0 <= n <= 100000 for n in data['malformed_lines'])):
+        raise ValueError('invalid malformed count')
+    return data
+
+
 def read_confirmation(path):
     data = json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
     raw_series = isinstance(data, dict) and 'review' in data
@@ -443,7 +476,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -455,6 +488,7 @@ class Dashboard(HTTPServer):
         self.dns_overlap_paths = dns_overlap_paths
         self.dns_overlap_resolver = dns_overlap_resolver
         self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
+        self.connection_delta_path = Path(connection_delta_path) if connection_delta_path is not None else None
         self.confirmation_path = Path(confirmation_path) if confirmation_path is not None else None
         self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
@@ -950,7 +984,7 @@ class Handler(BaseHTTPRequestHandler):
             overlap_review = None
             dns_comparison = None
             dns_answers = None
-            connection_hint = None
+            connection_hint, connection_delta = None, None
             confirmation = None
             confirmation_error = None
             managed_inspection = None
@@ -984,6 +1018,11 @@ class Handler(BaseHTTPRequestHandler):
                     connection_hint = read_connection_hint(self.server.connection_hint_path)
                 except (OSError, ValueError, UnicodeError, TypeError):
                     connection_hint = False
+            if self.server.connection_delta_path is not None:
+                try:
+                    connection_delta = read_connection_delta(self.server.connection_delta_path)
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    connection_delta = False
             if self.server.confirmation_path is not None:
                 try:
                     confirmation = read_confirmation(self.server.confirmation_path)
@@ -1010,7 +1049,8 @@ class Handler(BaseHTTPRequestHandler):
                           dns_answers=dns_answers, control_enabled=self.server.control_dir is not None,
                           connection_hint=connection_hint, confirmation=confirmation,
                           confirmation_error=confirmation_error, managed_inspection=managed_inspection,
-                          dns_overlap_enabled=bool(self.server.dns_overlap_paths and self.server.dns_overlap_resolver))
+                          dns_overlap_enabled=bool(self.server.dns_overlap_paths and self.server.dns_overlap_resolver),
+                          connection_delta=connection_delta)
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -1399,6 +1439,7 @@ def main():
     parser.add_argument("--dns-result", type=Path, help="optional saved DNS interface comparison")
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
     parser.add_argument("--connection-hint", type=Path, help="optional saved, unverified conntrack summary")
+    parser.add_argument('--connection-delta', type=Path, help='optional saved, unverified conntrack delta')
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
@@ -1423,7 +1464,7 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
