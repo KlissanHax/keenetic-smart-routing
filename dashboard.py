@@ -34,7 +34,7 @@ from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan
-from dns_overlap import compare as compare_dns_overlap
+from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -1378,6 +1378,25 @@ class Handler(BaseHTTPRequestHandler):
                                         'Текущие адреса и путь соединения не подтверждены.</p>')
             except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
                 dns_overlap_html = '<p>Не удалось проверить сохранённые DNS-ответы на пересечение адресов.</p>'
+        runtime_overlap_html = ''
+        if self.server.dns_answers_path and self.server.fqdn_runtime_path:
+            try:
+                dns_data = read_dns_answers(self.server.dns_answers_path)
+                runtime = read_fqdn_runtime(self.server.fqdn_runtime_path)
+                if any(at_or_below(dns_data['domain'], name) for name in selected):
+                    addresses = set()
+                    for observation in dns_data['results']:
+                        try:
+                            addresses.update(extract_dns_answers(dns_data, observation['resolver'])[3])
+                        except ValueError:
+                            continue
+                    if runtime['target_address'] in addresses and runtime['matches']:
+                        runtime_overlap_html = ('<p>Сохранённый DNS-ответ для ' + escape(dns_data['domain']) +
+                                                ' содержит адрес, найденный в сохранённой таблице доменных маршрутов. '
+                                                'Он может быть общим с другими службами. <a href="/">Посмотреть записи</a>. '
+                                                'Текущие адреса и путь соединения не подтверждены.</p>')
+            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+                runtime_overlap_html = '<p>Не удалось сопоставить DNS-ответ и сохранённую таблицу доменных маршрутов.</p>'
         verification_html = ''
         if target_group:
             try:
@@ -1441,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
-                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + dns_overlap_html + verification_html +
+                          '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + dns_overlap_html + runtime_overlap_html + verification_html +
                           '<p><a href="/selection">Назад</a></p>')
 
 

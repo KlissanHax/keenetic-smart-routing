@@ -685,6 +685,26 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('cdn.example.com', page)
         self.assertIn('маршрут соединения не проверен', page)
         self.assertEqual(path.read_bytes(), before)
+        dns_path = Path(self.temp.name) / 'dns.json'
+        dns_data = {'domain': 'cdn.example.com', 'question_type': 'A', 'created_at': '2026-12-12T10:00:00+00:00',
+                    'network_changes': False, 'automatic_route_change': False,
+                    'results': [{'resolver': '192.168.1.1', 'result': {'rcode': 0, 'truncated': False, 'addresses': ['8.8.8.8']}},
+                                {'resolver': '8.8.8.8', 'result': {'rcode': 0, 'truncated': False, 'addresses': []}}]}
+        dns_path.write_text(json.dumps(dns_data), encoding='utf-8')
+        self.server.dns_answers_path = dns_path
+        self.request(path='/manual')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, preview = self.request('POST', '/selection', headers=headers,
+                                        body='token=' + self.server.pending_selection + '&manual_domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('содержит адрес, найденный в сохранённой таблице', preview)
+        dns_data['results'][0]['result']['addresses'] = ['1.1.1.1']
+        dns_path.write_text(json.dumps(dns_data), encoding='utf-8')
+        self.request(path='/manual')
+        _, _, preview = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + self.server.pending_selection + '&manual_domain=example.com')
+        self.assertNotIn('содержит адрес, найденный в сохранённой таблице', preview)
         data['matches'][0]['domain'] = '<script>'
         path.write_text(json.dumps(data), encoding='utf-8')
         page = self.request()[2]
