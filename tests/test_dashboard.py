@@ -673,6 +673,24 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])
 
+    def test_runtime_fqdn_report_is_read_only_and_validated(self):
+        path = Path(self.temp.name) / 'runtime.json'
+        data = {'created_at': '2026-12-12T10:00:00+00:00', 'network_changes': False, 'target_address': '8.8.8.8',
+                'matches': [{'policy': 'default', 'group': 'vpn-list', 'domain': 'cdn.example.com',
+                             'parent': 'example.com'}], 'malformed_matching_or_address_lines': 0}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.server.fqdn_runtime_path = path
+        before = path.read_bytes()
+        page = self.request()[2]
+        self.assertIn('cdn.example.com', page)
+        self.assertIn('маршрут соединения не проверен', page)
+        self.assertEqual(path.read_bytes(), before)
+        data['matches'][0]['domain'] = '<script>'
+        path.write_text(json.dumps(data), encoding='utf-8')
+        page = self.request()[2]
+        self.assertIn('Не удалось прочитать результат', page)
+        self.assertNotIn('<script>', page)
+
     def test_connection_delta_displays_bounded_partial_rate(self):
         path = Path(self.temp.name) / 'delta.json'
         data = {'interval_seconds_supplied': 10, 'matched_reply_bytes': {'wan': 1000}, 'matched_flows': {'wan': 1},

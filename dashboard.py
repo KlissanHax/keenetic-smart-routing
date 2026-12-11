@@ -76,6 +76,29 @@ def read_dns_overlap(paths, resolver):
     return compare_dns_overlap(*reports, resolver)
 
 
+def read_fqdn_runtime(path):
+    data = json.loads(read_bounded_file(path, 512 * 1024, require_stable=True).decode('utf-8-sig'))
+    if (not isinstance(data, dict) or data.get('network_changes') is not False
+            or not isinstance(data.get('created_at'), str) or not 1 <= len(data['created_at']) <= 40
+            or not isinstance(data.get('matches'), list) or len(data['matches']) > 1000
+            or type(data.get('malformed_matching_or_address_lines')) is not int
+            or not 0 <= data['malformed_matching_or_address_lines'] <= 100000):
+        raise ValueError('invalid runtime FQDN report')
+    target = ipaddress.ip_address(data.get('target_address'))
+    if not target.is_global or target.is_multicast:
+        raise ValueError('invalid runtime target')
+    for item in data['matches']:
+        if not isinstance(item, dict) or set(item) != {'policy', 'group', 'domain', 'parent'}:
+            raise ValueError('invalid runtime match')
+        for key in ('policy', 'group', 'domain', 'parent'):
+            value = item[key]
+            if value is None and key in ('policy', 'parent'):
+                continue
+            if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,253}', value):
+                raise ValueError('invalid runtime match name')
+    return data
+
+
 def read_inventory_full(path):
     snapshot = load_snapshot(path)
     parsed = normalize(snapshot)
@@ -480,7 +503,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None, fqdn_runtime_path=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -493,6 +516,7 @@ class Dashboard(HTTPServer):
         self.dns_overlap_resolver = dns_overlap_resolver
         self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
         self.connection_delta_path = Path(connection_delta_path) if connection_delta_path is not None else None
+        self.fqdn_runtime_path = Path(fqdn_runtime_path) if fqdn_runtime_path is not None else None
         self.confirmation_path = Path(confirmation_path) if confirmation_path is not None else None
         self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
@@ -988,7 +1012,7 @@ class Handler(BaseHTTPRequestHandler):
             overlap_review = None
             dns_comparison = None
             dns_answers = None
-            connection_hint, connection_delta = None, None
+            connection_hint, connection_delta, fqdn_runtime = None, None, None
             confirmation = None
             confirmation_error = None
             managed_inspection = None
@@ -1027,6 +1051,11 @@ class Handler(BaseHTTPRequestHandler):
                     connection_delta = read_connection_delta(self.server.connection_delta_path)
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
                     connection_delta = False
+            if self.server.fqdn_runtime_path is not None:
+                try:
+                    fqdn_runtime = read_fqdn_runtime(self.server.fqdn_runtime_path)
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    fqdn_runtime = False
             if self.server.confirmation_path is not None:
                 try:
                     confirmation = read_confirmation(self.server.confirmation_path)
@@ -1054,7 +1083,7 @@ class Handler(BaseHTTPRequestHandler):
                           connection_hint=connection_hint, confirmation=confirmation,
                           confirmation_error=confirmation_error, managed_inspection=managed_inspection,
                           dns_overlap_enabled=bool(self.server.dns_overlap_paths and self.server.dns_overlap_resolver),
-                          connection_delta=connection_delta)
+                          connection_delta=connection_delta, fqdn_runtime=fqdn_runtime)
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -1444,6 +1473,7 @@ def main():
     parser.add_argument("--dns-answers", type=Path, help="optional saved DNS answer comparison")
     parser.add_argument("--connection-hint", type=Path, help="optional saved, unverified conntrack summary")
     parser.add_argument('--connection-delta', type=Path, help='optional saved, unverified conntrack delta')
+    parser.add_argument('--fqdn-runtime', type=Path, help='optional saved runtime FQDN address matches')
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
@@ -1468,7 +1498,7 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

@@ -17,6 +17,7 @@ from inventory_diff import normalize
 from private_file import write_private_new
 
 MAX_OUTPUT = 2 * 1024 * 1024
+MAX_RUNTIME_OUTPUT = 8 * 1024 * 1024
 BLOCK = re.compile(r'^config, name = ([a-z-]+)(?:, final = yes)?:\s*$')
 FIELD = re.compile(r'^([a-z-]+):\s*(.*?)\s*$')
 NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
@@ -25,8 +26,9 @@ NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
 def read_command(command):
     """Run one fixed read-only command; bound time and captured output."""
     if command not in ('show sc object-group fqdn', 'show sc dns-proxy route',
-                       'show rc object-group fqdn', 'show rc dns-proxy route'):
+                       'show rc object-group fqdn', 'show rc dns-proxy route', 'show object-group fqdn'):
         raise ValueError('unsupported command')
+    limit = MAX_RUNTIME_OUTPUT if command == 'show object-group fqdn' else MAX_OUTPUT
     proc = subprocess.Popen(['/bin/ndmc', '-c', command], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     parts = []
@@ -39,7 +41,7 @@ def read_command(command):
             if not chunk:
                 break
             size += len(chunk)
-            if size > MAX_OUTPUT:
+            if size > limit:
                 overflow.append(True)
                 proc.kill()
                 break

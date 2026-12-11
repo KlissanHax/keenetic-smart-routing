@@ -86,7 +86,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False, connection_delta=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False, connection_delta=None, fqdn_runtime=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -302,6 +302,20 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                ', уменьшений счётчика: ' + str(connection_delta['counter_decreases']) +
                                ', без определённой метки: ' + str(connection_delta['unclassified_matched_flows']) +
                                ', повреждённых записей: ' + str(sum(connection_delta['malformed_lines'])) + '.</p></section>')
+    if fqdn_runtime is False:
+        connection_section += '<section><h2>Кэш доменных маршрутов</h2><p>Не удалось прочитать результат.</p></section>'
+    elif fqdn_runtime is not None:
+        matches = fqdn_runtime['matches']
+        lines = ['<li>' + text(item['domain']) + ' — список ' + text(item['group']) +
+                 (', родитель ' + text(item['parent']) if item['parent'] else '') +
+                 (', политика ' + text(item['policy']) if item['policy'] else '') + '</li>' for item in matches[:20]]
+        connection_section += ('<section><h2>Сохранённая проверка кэша доменных маршрутов</h2><p>Время отчёта: ' +
+                               text(fqdn_runtime['created_at']) + ', адрес ' + text(fqdn_runtime['target_address']) +
+                               '. Записи могли измениться, а маршрут соединения не проверен. '
+                               'Отсутствие совпадений не исключает общего адреса.</p><ul>' + ''.join(lines) +
+                               '</ul><p>Всего совпадений: ' + str(len(matches)) +
+                               ', повреждённых записей: ' + str(fqdn_runtime['malformed_matching_or_address_lines']) + '.</p>' +
+                               ('<p>Показаны первые 20 совпадений.</p>' if len(matches) > 20 else '') + '</section>')
     observed_section = ''
     observed = queue.get('observed_domains', [])
     if not isinstance(observed, list) or len(observed) > 1000:
