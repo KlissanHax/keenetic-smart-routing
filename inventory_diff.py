@@ -94,6 +94,19 @@ def snapshot_fingerprint(snapshot):
     return hashlib.sha256(raw).hexdigest()
 
 
+def dns_configuration_revision(snapshot):
+    """Fingerprint parsed DNS list contents only, ignoring timestamps and list order."""
+    groups = normalize(snapshot)
+    canonical = []
+    for name in sorted(groups):
+        group = groups[name]
+        canonical.append({'name': name, 'entries': sorted(group['entries']),
+                          'excluded_entries': sorted(group['excluded_entries']),
+                          'routes': [dict(route) for route in sorted(group['routes'])]})
+    raw = json.dumps(canonical, ensure_ascii=True, sort_keys=True, separators=(',', ':')).encode('ascii')
+    return hashlib.sha256(raw).hexdigest()
+
+
 def compare(before, after):
     old, new = normalize(before), normalize(after)
     changes = []

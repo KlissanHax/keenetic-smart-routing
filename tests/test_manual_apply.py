@@ -1,0 +1,108 @@
+import copy
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from inventory_diff import dns_configuration_revision
+from manual_apply import apply, prepare
+
+
+def snapshot(entries=None, interface='Wireguard0'):
+    return {'network_changes': False, 'groups': [{'name': 'vpn', 'entries': entries or [],
+            'excluded_entries': [], 'routes': [{'interface': interface, 'auto': 'yes'}]}]}
+
+
+class ManualApplyTests(unittest.TestCase):
+    def test_explicit_addition_checks_current_and_saved_lists(self):
+        before, after = snapshot(['old.example']), snapshot(['old.example', 'new.example'])
+        states = iter([before, copy.deepcopy(before), after, copy.deepcopy(after), copy.deepcopy(after)])
+        calls = []
+        def read(*, source):
+            calls.append(('read', source))
+            return next(states)
+        def command(value):
+            calls.append(('command', value))
+            return True
+        with tempfile.TemporaryDirectory() as directory:
+            backup = Path(directory) / 'before.json'
+            result = apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), backup,
+                           read=read, command=command, lock=nullcontext)
+            self.assertEqual(json.loads(backup.read_text(encoding='utf-8')), before)
+        self.assertEqual(result['status'], 'saved_dns_fields_match')
+        self.assertFalse(result['actual_route_verified'])
+        self.assertEqual([item[1] for item in calls if item[0] == 'command'],
+                         ['object-group fqdn vpn include new.example', 'system configuration save'])
+
+    def test_changed_configuration_aborts_before_mutation(self):
+        before, changed = snapshot(['old.example']), snapshot(['changed.example'])
+        states = iter([before, changed])
+        commands = []
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
+            apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
+                  read=lambda **_: next(states), command=lambda value: commands.append(value), lock=nullcontext)
+        self.assertEqual(commands, [])
+
+    def test_command_error_never_saves_or_retries(self):
+        before, after = snapshot(), snapshot(['new.example'])
+        states = iter([before, before, after])
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            result = apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
+                           read=lambda **_: next(states), command=lambda value: commands.append(value) or False, lock=nullcontext)
+        self.assertEqual(result['status'], 'observed_after_command_error')
+        self.assertEqual(len(commands), 1)
+
+    def test_unexpected_post_change_never_saves_or_rolls_back(self):
+        before, after = snapshot(), snapshot(['new.example', 'someone-else.example'])
+        states = iter([before, before, after])
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            result = apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
+                           read=lambda **_: next(states), command=lambda value: commands.append(value) or True, lock=nullcontext)
+        self.assertEqual(result['status'], 'unexpected_or_missing_change')
+        self.assertEqual(len(commands), 1)
+
+    def test_read_failure_after_mutation_reports_unknown_without_retry(self):
+        before = snapshot()
+        calls = []
+        def read(*, source):
+            calls.append(source)
+            if len(calls) == 3:
+                raise OSError('unavailable')
+            return before
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            result = apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
+                           read=read, command=lambda value: commands.append(value) or True, lock=nullcontext)
+        self.assertEqual(result['status'], 'write_result_unknown')
+        self.assertIsNone(result['network_changes'])
+        self.assertEqual(len(commands), 1)
+
+    def test_unverified_saved_configuration_is_not_called_success(self):
+        before, after = snapshot(), snapshot(['new.example'])
+        states = iter([before, before, after, before, after])
+        with tempfile.TemporaryDirectory() as directory:
+            result = apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), Path(directory) / 'backup',
+                           read=lambda **_: next(states), command=lambda _: True, lock=nullcontext)
+        self.assertEqual(result['status'], 'save_result_unknown')
+        self.assertFalse(result['saved_state_verified'])
+
+    def test_existing_domain_and_excluded_domains_never_write(self):
+        before = snapshot(['old.example'])
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            backup = Path(directory) / 'backup'
+            result = apply('vpn', 'Wireguard0', 'old.example', dns_configuration_revision(before), backup,
+                           read=lambda **_: before, command=lambda value: commands.append(value), lock=nullcontext)
+            self.assertEqual(result['status'], 'already_present')
+            self.assertFalse(backup.exists())
+        self.assertEqual(commands, [])
+        for name in ('example.ru', 'bad name', 'hidden.onion'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                prepare(before, 'vpn', 'Wireguard0', name)
+
+
+if __name__ == '__main__':
+    unittest.main()

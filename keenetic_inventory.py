@@ -13,7 +13,7 @@ import subprocess
 import threading
 
 from domain_policy import excluded_from_vpn
-from inventory_diff import normalize
+from inventory_diff import dns_configuration_revision, normalize
 from private_file import write_private_new
 
 MAX_OUTPUT = 2 * 1024 * 1024
@@ -139,6 +139,7 @@ def stable_inventory(read=read_command, source='sc'):
     if normalize(first) != normalize(second):
         raise ValueError('DNS list configuration changed during read; retry')
     second['stability_check'] = 'two_equal_reads_not_atomic'
+    second['dns_configuration_revision'] = dns_configuration_revision(second)
     return second
 
 

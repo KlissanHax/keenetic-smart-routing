@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from inventory_diff import compare, load_snapshot, read_bounded_file
+from inventory_diff import compare, dns_configuration_revision, load_snapshot, read_bounded_file
 
 
 def sample():
@@ -15,6 +15,18 @@ def sample():
 
 
 class InventoryDiffTests(unittest.TestCase):
+    def test_dns_revision_tracks_configuration_not_timestamps_or_entry_order(self):
+        first = sample()
+        second = copy.deepcopy(first)
+        second['created_at'] = 'another time'
+        second['groups'][0]['entries'].reverse()
+        self.assertEqual(dns_configuration_revision(first), dns_configuration_revision(second))
+        second['groups'][0]['entries'].append('new.example')
+        self.assertNotEqual(dns_configuration_revision(first), dns_configuration_revision(second))
+        second = copy.deepcopy(first)
+        second['groups'][0]['routes'][0]['interface'] = 'Wireguard1'
+        self.assertNotEqual(dns_configuration_revision(first), dns_configuration_revision(second))
+
     def test_snapshot_changed_during_read_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'snapshot.json'
