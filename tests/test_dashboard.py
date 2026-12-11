@@ -41,6 +41,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('точная запись уже присутствует', page)
         self.assertIn('обнаружены дополнительные ограничения группы', page)
         self.assertIn('Запись не выполняется и не разрешена', page)
+        self.assertIn('Предварительный отпечаток DNS-полей', page)
         self.assertEqual([p.read_bytes() for p in (first, second, declaration)], before)
 
     def test_manual_domain_has_separate_preview_and_refuses_ru(self):

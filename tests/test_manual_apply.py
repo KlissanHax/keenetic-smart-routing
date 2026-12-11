@@ -103,6 +103,18 @@ class ManualApplyTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 prepare(before, 'vpn', 'Wireguard0', name)
 
+    def test_existing_backup_cannot_be_overwritten_or_trigger_write(self):
+        before = snapshot()
+        calls = []
+        with tempfile.TemporaryDirectory() as directory:
+            backup = Path(directory) / 'backup.json'
+            backup.write_text('existing', encoding='utf-8')
+            with self.assertRaises(FileExistsError):
+                apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before), backup,
+                      read=lambda **_: before, command=lambda value: calls.append(value), lock=nullcontext)
+            self.assertEqual(backup.read_text(encoding='utf-8'), 'existing')
+        self.assertEqual(calls, [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -34,6 +34,7 @@ from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan
+from manual_apply import prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
@@ -1346,8 +1347,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 declaration = json.loads(read_bounded_file(self.server.managed_declaration_path, 65536,
                                                           require_stable=True).decode('utf-8-sig'))
+                candidate_snapshot = load_snapshot(self.server.inventory_full_path)
                 candidate_check = inspect_managed_candidate(declaration, load_snapshot(self.server.inventory_before_path),
-                                                            load_snapshot(self.server.inventory_full_path), selected[0])
+                                                            candidate_snapshot, selected[0])
                 labels = {'candidate_already_present': 'точная запись уже присутствует',
                           'assumed_group_capacity_reached': 'достигнут предполагаемый лимит группы',
                           'candidate_overlap_review_limit_exceeded': 'проверка пересечений превысила лимит',
@@ -1367,6 +1369,15 @@ class Handler(BaseHTTPRequestHandler):
                                         escape('; '.join(findings)) + '. Данные из сохранённых снимков; '
                                         'актуальность, устройство и право управления группой не подтверждены. '
                                         'Запись не выполняется и не разрешена.</p>')
+                try:
+                    manual_plan = prepare_manual_apply(candidate_snapshot, declaration['group'],
+                                                       declaration['interface'], selected[0])
+                    candidate_guard_html += ('<p>Предварительный отпечаток DNS-полей сохранённого снимка: <code>' +
+                                             escape(manual_plan['dns_configuration_revision']) + '</code>. ' +
+                                             ('Точная запись уже присутствует. ' if manual_plan['already_present'] else '') +
+                                             'Это не проверка действующей конфигурации и не запуск записи.</p>')
+                except (ValueError, TypeError, KeyError):
+                    candidate_guard_html += '<p>По сохранённому снимку план ручной записи подготовить не удалось.</p>'
             except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
                 candidate_guard_html = '<p>Не удалось проверить домен для предполагаемой группы; запись не разрешена.</p>'
         dns_overlap_html = ''
