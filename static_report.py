@@ -86,7 +86,7 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -159,6 +159,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     if live and inventory_full:
         selection_link += ('<p><a href="/maintenance">Подготовить ревизию списков</a> '
                            '— только просмотр сохранённого снимка, без сетевых проверок.</p>')
+    if live and dns_overlap_enabled:
+        selection_link += '<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
     partial_note = ('<p>История ограничена концом журнала: старые события не учтены.</p>'
                     if queue.get("partial_history") is True else "")
     comparison_note = ""

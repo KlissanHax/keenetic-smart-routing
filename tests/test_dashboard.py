@@ -239,6 +239,7 @@ class DashboardTests(unittest.TestCase):
                         {'resolver': '8.8.8.8', 'result': {'rcode': 0, 'truncated': False, 'addresses': []}}]}
             path.write_text(json.dumps(data), encoding='utf-8')
         self.server.dns_overlap_paths, self.server.dns_overlap_resolver = paths, '192.168.1.1'
+        self.assertIn('/dns-overlap', self.request()[2])
         before = [path.read_bytes() for path in paths]
         code, _, page = self.request(path='/dns-overlap')
         self.assertEqual(code, 200)

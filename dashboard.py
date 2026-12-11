@@ -1001,7 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
                           inventory_full=inventory_full, overlap_review=overlap_review, dns_comparison=dns_comparison,
                           dns_answers=dns_answers, control_enabled=self.server.control_dir is not None,
                           connection_hint=connection_hint, confirmation=confirmation,
-                          confirmation_error=confirmation_error, managed_inspection=managed_inspection)
+                          confirmation_error=confirmation_error, managed_inspection=managed_inspection,
+                          dns_overlap_enabled=bool(self.server.dns_overlap_paths and self.server.dns_overlap_resolver))
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
