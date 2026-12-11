@@ -229,6 +229,26 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('не прошло проверку сохранённых данных', page)
         self.assertNotIn('осталось сравнений:', page)
 
+    def test_dns_overlap_page_reads_only_configured_reports(self):
+        root = Path(self.temp.name)
+        paths = [root / 'first.json', root / 'second.json']
+        for path, name in zip(paths, ['first.example', 'second.example']):
+            data = {'domain': name, 'question_type': 'A', 'created_at': '2026-12-12T10:00:00+00:00',
+                    'network_changes': False, 'results': [
+                        {'resolver': '192.168.1.1', 'result': {'rcode': 0, 'truncated': False, 'addresses': ['1.1.1.1']}},
+                        {'resolver': '8.8.8.8', 'result': {'rcode': 0, 'truncated': False, 'addresses': []}}]}
+            path.write_text(json.dumps(data), encoding='utf-8')
+        self.server.dns_overlap_paths, self.server.dns_overlap_resolver = paths, '192.168.1.1'
+        before = [path.read_bytes() for path in paths]
+        code, _, page = self.request(path='/dns-overlap')
+        self.assertEqual(code, 200)
+        self.assertIn('first.example', page)
+        self.assertIn('1.1.1.1', page)
+        self.assertIn('Маршрут не проверен', page)
+        self.assertEqual(before, [path.read_bytes() for path in paths])
+        paths[1].write_text('{}', encoding='utf-8')
+        self.assertEqual(self.request(path='/dns-overlap')[0], 503)
+
     def test_managed_group_is_read_only_and_invalid_files_are_visible(self):
         root = Path(self.temp.name)
         declaration, first, second = root / 'declaration.json', root / 'first.json', root / 'second.json'

@@ -33,6 +33,7 @@ from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan
+from dns_overlap import compare as compare_dns_overlap
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
@@ -434,7 +435,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -443,6 +444,8 @@ class Dashboard(HTTPServer):
         self.inventory_before_path = Path(inventory_before_path) if inventory_before_path is not None else None
         self.dns_result_path = Path(dns_result_path) if dns_result_path is not None else None
         self.dns_answers_path = Path(dns_answers_path) if dns_answers_path is not None else None
+        self.dns_overlap_paths = dns_overlap_paths
+        self.dns_overlap_resolver = dns_overlap_resolver
         self.connection_hint_path = Path(connection_hint_path) if connection_hint_path is not None else None
         self.confirmation_path = Path(confirmation_path) if confirmation_path is not None else None
         self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
@@ -802,10 +805,30 @@ class Handler(BaseHTTPRequestHandler):
                     'Исключения из списков здесь не показаны. Может отображаться одна заранее сохранённая серия; '
                     'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
                     'маршрут или работоспособность всего сервиса.</p>' + recovery_message + batch_message + removal_message + ''.join(groups) +
-                    '<p><a href="/">К панели</a></p>')
+                    ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
+                     if self.server.dns_overlap_paths else '') + '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
         except (OSError, ValueError, UnicodeError, TypeError):
             return self.reply(503, CONTROL_STYLE + '<h1>Снимок списков недоступен</h1><a href="/">К панели</a>')
+
+    def dns_overlap_page(self):
+        if not self.server.dns_overlap_paths or not self.server.dns_overlap_resolver:
+            return self.reply(503, CONTROL_STYLE + '<h1>DNS-ответы не подключены</h1><a href="/">К панели</a>')
+        try:
+            reports = [json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
+                       for path in self.server.dns_overlap_paths]
+            result = compare_dns_overlap(*reports, self.server.dns_overlap_resolver)
+            addresses = ''.join('<li>' + escape(address) + '</li>' for address in result['shared_addresses'])
+            body = ('<h1>Пересечение DNS-ответов</h1><p>' + escape(' и '.join(result['domains'])) +
+                    ', тип ' + escape(result['question_type']) + '.</p><p>Время сохранённых проб: ' +
+                    escape(' и '.join(result['sample_times'])) + '.</p>' +
+                    ('<ul>' + addresses + '</ul>' if addresses else '<p>Общих адресов в этих ответах нет.</p>') +
+                    '<p>Это исторические ответы одного резолвера. Совпадение может измениться, '
+                    'а его отсутствие не исключает пересечения. Маршрут не проверен.</p>'
+                    '<p><a href="/maintenance">К спискам</a></p>')
+            return self.reply(200, CONTROL_STYLE + body)
+        except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+            return self.reply(503, CONTROL_STYLE + '<h1>DNS-ответы недоступны или несопоставимы</h1><a href="/">К панели</a>')
 
     def do_GET(self):
         if not self.valid_host():
@@ -828,6 +851,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
+        if parsed.path == '/dns-overlap' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
+            return self.dns_overlap_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:
             return self.reply(404, "Not found")
         try:
@@ -1356,9 +1381,13 @@ def main():
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
+    parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
+    parser.add_argument('--dns-overlap-resolver', help='resolver shared by the two DNS answer reports')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
+    if bool(args.dns_overlap) != bool(args.dns_overlap_resolver):
+        parser.error('DNS overlap requires two reports and a resolver')
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
     if args.pid is not None and not 1 <= args.pid <= 4194304:
@@ -1373,7 +1402,7 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
