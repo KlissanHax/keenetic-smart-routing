@@ -31,6 +31,15 @@ address: 8.8.4.4
         with self.assertRaises(ValueError):
             find_address('Command error', '8.8.8.8')
 
+    def test_many_matches_are_counted_but_output_is_bounded(self):
+        rows = ['group-name: vpn']
+        for index in range(1001):
+            rows.extend(['entry:', 'fqdn: host%d.example.' % index, 'address: 8.8.8.8'])
+        result = find_address('\n'.join(rows), '8.8.8.8')
+        self.assertEqual(len(result['matches']), 300)
+        self.assertEqual(result['total_matches'], 1001)
+        self.assertTrue(result['matches_truncated'])
+
 
 if __name__ == '__main__':
     unittest.main()

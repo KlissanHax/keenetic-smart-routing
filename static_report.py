@@ -313,9 +313,9 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                                text(fqdn_runtime['created_at']) + ', адрес ' + text(fqdn_runtime['target_address']) +
                                '. Записи могли измениться, а маршрут соединения не проверен. '
                                'Отсутствие совпадений не исключает общего адреса.</p><ul>' + ''.join(lines) +
-                               '</ul><p>Всего совпадений: ' + str(len(matches)) +
+                               '</ul><p>Всего совпадений в отчёте: ' + str(fqdn_runtime['total_matches']) +
                                ', повреждённых записей: ' + str(fqdn_runtime['malformed_matching_or_address_lines']) + '.</p>' +
-                               ('<p>Показаны первые 20 совпадений.</p>' if len(matches) > 20 else '') + '</section>')
+                               ('<p>Показаны первые 20 совпадений.</p>' if fqdn_runtime['total_matches'] > 20 else '') + '</section>')
     observed_section = ''
     observed = queue.get('observed_domains', [])
     if not isinstance(observed, list) or len(observed) > 1000:

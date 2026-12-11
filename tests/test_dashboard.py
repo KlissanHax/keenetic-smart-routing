@@ -677,7 +677,8 @@ class DashboardTests(unittest.TestCase):
         path = Path(self.temp.name) / 'runtime.json'
         data = {'created_at': '2026-12-12T10:00:00+00:00', 'network_changes': False, 'target_address': '8.8.8.8',
                 'matches': [{'policy': 'default', 'group': 'vpn-list', 'domain': 'cdn.example.com',
-                             'parent': 'example.com'}], 'malformed_matching_or_address_lines': 0}
+                             'parent': 'example.com'}], 'total_matches': 1, 'matches_truncated': False,
+                'malformed_matching_or_address_lines': 0}
         path.write_text(json.dumps(data), encoding='utf-8')
         self.server.fqdn_runtime_path = path
         before = path.read_bytes()

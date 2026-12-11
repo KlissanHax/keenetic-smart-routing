@@ -13,6 +13,7 @@ from private_file import write_private_new
 
 MAX_BYTES = MAX_RUNTIME_OUTPUT
 NAME = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
+MAX_MATCHES = 300
 
 
 def find_address(text, address):
@@ -58,10 +59,14 @@ def find_address(text, address):
             key = (policy, group, domain, parent)
             if key not in seen:
                 seen.add(key)
-                found.append({'policy': policy, 'group': group, 'domain': domain, 'parent': parent})
+                if len(seen) > 100000:
+                    raise ValueError('too many runtime matches')
+                if len(found) < MAX_MATCHES:
+                    found.append({'policy': policy, 'group': group, 'domain': domain, 'parent': parent})
     if not saw_group:
         raise ValueError('runtime table contains no recognizable group')
     return {'created_at': datetime.now(timezone.utc).isoformat(), 'target_address': str(target), 'matches': found,
+            'total_matches': len(seen), 'matches_truncated': len(seen) > len(found),
             'malformed_matching_or_address_lines': malformed, 'network_changes': False,
             'note': ('Runtime table is a point-in-time hint and can contain cached entries. '
                      'Missing matches do not rule out shared addresses. Actual routing and service identity are not verified.')}

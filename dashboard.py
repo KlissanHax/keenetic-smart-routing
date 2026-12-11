@@ -80,7 +80,10 @@ def read_fqdn_runtime(path):
     data = json.loads(read_bounded_file(path, 512 * 1024, require_stable=True).decode('utf-8-sig'))
     if (not isinstance(data, dict) or data.get('network_changes') is not False
             or not isinstance(data.get('created_at'), str) or not 1 <= len(data['created_at']) <= 40
-            or not isinstance(data.get('matches'), list) or len(data['matches']) > 1000
+            or not isinstance(data.get('matches'), list) or len(data['matches']) > 300
+            or type(data.get('total_matches')) is not int or not len(data['matches']) <= data['total_matches'] <= 100000
+            or type(data.get('matches_truncated')) is not bool
+            or data['matches_truncated'] != (data['total_matches'] > len(data['matches']))
             or type(data.get('malformed_matching_or_address_lines')) is not int
             or not 0 <= data['malformed_matching_or_address_lines'] <= 100000):
         raise ValueError('invalid runtime FQDN report')
