@@ -10,14 +10,18 @@ from inventory_diff import read_bounded_file
 
 
 def extract(report, resolver):
-    if not isinstance(report, dict) or report.get('network_changes') is not False:
+    if (not isinstance(report, dict) or report.get('network_changes') is not False
+            or report.get('automatic_route_change') is not False):
         raise ValueError('invalid report')
     name = report.get('domain')
     if (not isinstance(name, str) or len(name) > 253 or name != name.lower()
             or len(name.split('.')) < 2 or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
                                                for label in name.split('.'))):
         raise ValueError('invalid domain')
-    timestamp = datetime.fromisoformat(report.get('created_at', ''))
+    value = report.get('created_at')
+    if not isinstance(value, str) or not 1 <= len(value) <= 40:
+        raise ValueError('invalid timestamp')
+    timestamp = datetime.fromisoformat(value)
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError('timestamp needs a timezone')
     kind = report.get('question_type')
@@ -33,6 +37,8 @@ def extract(report, resolver):
         raise ValueError('incomplete or unsuccessful DNS answer')
     parsed = set()
     for address in addresses:
+        if not isinstance(address, str):
+            raise ValueError('invalid address')
         ip = ipaddress.ip_address(address)
         if ip.version != (4 if kind == 'A' else 6):
             raise ValueError('address family mismatch')

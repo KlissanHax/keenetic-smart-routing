@@ -234,7 +234,7 @@ class DashboardTests(unittest.TestCase):
         paths = [root / 'first.json', root / 'second.json']
         for path, name in zip(paths, ['first.example', 'second.example']):
             data = {'domain': name, 'question_type': 'A', 'created_at': '2026-12-12T10:00:00+00:00',
-                    'network_changes': False, 'results': [
+                    'network_changes': False, 'automatic_route_change': False, 'results': [
                         {'resolver': '192.168.1.1', 'result': {'rcode': 0, 'truncated': False, 'addresses': ['1.1.1.1']}},
                         {'resolver': '8.8.8.8', 'result': {'rcode': 0, 'truncated': False, 'addresses': []}}]}
             path.write_text(json.dumps(data), encoding='utf-8')

@@ -6,7 +6,7 @@ from dns_overlap import compare
 
 def report(domain, addresses):
     return {'domain': domain, 'question_type': 'A', 'created_at': '2026-12-12T10:00:00+00:00',
-            'network_changes': False, 'results': [
+            'network_changes': False, 'automatic_route_change': False, 'results': [
                 {'resolver': '192.168.1.1', 'result': {'rcode': 0, 'truncated': False, 'addresses': addresses}},
                 {'resolver': '8.8.8.8', 'result': {'rcode': 0, 'truncated': False, 'addresses': []}}]}
 
