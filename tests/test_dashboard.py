@@ -244,6 +244,7 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request(path='/dns-overlap')
         self.assertEqual(code, 200)
         self.assertIn('first.example', page)
+        self.assertIn('резолвер 192.168.1.1', page)
         self.assertIn('1.1.1.1', page)
         self.assertIn('Интервал между пробами: 0.0 с', page)
         self.assertIn('Маршрут не проверен', page)

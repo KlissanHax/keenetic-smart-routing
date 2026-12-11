@@ -46,7 +46,7 @@ def compare(first, second, resolver):
     right = extract(second, resolver)
     if left[0] == right[0] or left[2] != right[2]:
         raise ValueError('select different domains with the same question type')
-    return {'domains': [left[0], right[0]], 'question_type': left[2],
+    return {'domains': [left[0], right[0]], 'question_type': left[2], 'resolver': resolver,
             'sample_times': [left[1].isoformat(), right[1].isoformat()],
             'seconds_between_samples': abs((left[1] - right[1]).total_seconds()),
             'shared_addresses': sorted(left[3] & right[3]), 'network_changes': False,
