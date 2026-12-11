@@ -3,12 +3,14 @@ import argparse
 import ipaddress
 import json
 import math
+import os
 from pathlib import Path
 import re
 import time
 
 from conntrack_hint import ipv4, LABEL
 from inventory_diff import read_bounded_file
+from private_file import write_private_new
 
 FIELD = re.compile(r'\b(src|dst|sport|dport|bytes)=([^\s]+)')
 MAX_BYTES = 16 * 1024 * 1024
@@ -126,8 +128,11 @@ def main():
     parser.add_argument('--interface-ip', action='append', required=True, metavar='LABEL=IP')
     parser.add_argument('--seconds', required=True, type=float)
     parser.add_argument('--live', action='store_true', help='read two live snapshots into memory, without saving them')
+    parser.add_argument('--out', type=Path, help='new private summary file for the dashboard')
     args = parser.parse_args()
     try:
+        if args.out is not None and os.path.lexists(args.out):
+            raise ValueError('output file already exists')
         pairs = [value.split('=', 1) for value in args.interface_ip]
         if any(len(pair) != 2 for pair in pairs) or len(dict(pairs)) != len(pairs):
             raise ValueError('invalid interface labels')
@@ -141,7 +146,12 @@ def main():
             snapshots = [read_bounded_file(path, MAX_BYTES, require_stable=True).decode('utf-8').splitlines()
                          for path in (args.first, args.second)]
             result = compare(*snapshots, args.client, dict(pairs), args.seconds)
-        print(json.dumps(result, indent=2))
+        output = json.dumps(result, indent=2) + '\n'
+        if args.out:
+            write_private_new(args.out, output)
+            print('Local summary saved; no router settings changed.')
+        else:
+            print(output, end='')
     except (OSError, UnicodeError, ValueError, TypeError, OverflowError) as exc:
         parser.exit(1, 'Conntrack comparison failed: ' + type(exc).__name__ + '\n')
 

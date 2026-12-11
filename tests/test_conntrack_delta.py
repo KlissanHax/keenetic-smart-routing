@@ -1,5 +1,10 @@
 import unittest
 from unittest.mock import patch
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
 from conntrack_delta import compare, sample_live
 
@@ -41,6 +46,20 @@ class ConntrackDeltaTests(unittest.TestCase):
         self.assertNotIn('192.168.1.75', str(result))
         with self.assertRaises(ValueError):
             sample_live('192.168.1.75', {'wan': '100.64.8.15'}, 0)
+
+    def test_cli_writes_new_summary_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second, output = root / 'first', root / 'second', root / 'summary.json'
+            first.write_text(flow(1234, 100), encoding='utf-8')
+            second.write_text(flow(1234, 1100), encoding='utf-8')
+            args = [sys.executable, 'conntrack_delta.py', str(first), str(second), '--client', '192.168.1.75',
+                    '--interface-ip', 'wan=100.64.8.15', '--seconds', '10', '--out', str(output)]
+            subprocess.run(args, check=True, capture_output=True)
+            saved = output.read_bytes()
+            self.assertEqual(json.loads(saved)['matched_reply_bits_per_second']['wan'], 800)
+            self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
+            self.assertEqual(output.read_bytes(), saved)
 
 
 if __name__ == '__main__':
