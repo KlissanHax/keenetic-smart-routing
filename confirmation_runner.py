@@ -115,12 +115,21 @@ def main():
     parser.add_argument('domain')
     parser.add_argument('first_interface')
     parser.add_argument('second_interface')
-    parser.add_argument('--gap-seconds', type=int, required=True)
-    parser.add_argument('--max-age-seconds', type=int, required=True)
-    parser.add_argument('--rounds', type=int, choices=(2, 3), default=2)
+    parser.add_argument('--persistence', action='store_true', help='three checks five minutes apart with a one-hour history limit')
+    parser.add_argument('--gap-seconds', type=int)
+    parser.add_argument('--max-age-seconds', type=int)
+    parser.add_argument('--rounds', type=int, choices=(2, 3))
     parser.add_argument('--out', type=Path, help='optional new local report, never overwritten')
     parser.add_argument('--context', help='optional local network label, not a verified identity')
     args = parser.parse_args()
+    if args.persistence:
+        if any(value is not None for value in (args.gap_seconds, args.max_age_seconds, args.rounds)):
+            parser.error('choose --persistence or explicit timing, not both')
+        args.gap_seconds, args.max_age_seconds, args.rounds = 300, 3600, 3
+    elif args.gap_seconds is None or args.max_age_seconds is None:
+        parser.error('explicit timing or --persistence is required')
+    elif args.rounds is None:
+        args.rounds = 2
     previous_handler = signal.getsignal(signal.SIGTERM)
     def stop_on_signal(_signum, _frame):
         raise KeyboardInterrupt

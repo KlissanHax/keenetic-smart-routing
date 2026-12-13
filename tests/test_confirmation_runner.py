@@ -36,6 +36,18 @@ def result(clock, direct, vpn=200, target='8.8.8.8'):
 
 
 class ConfirmationRunnerTests(unittest.TestCase):
+    def test_persistence_preset_is_explicit_and_unambiguous(self):
+        args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn']
+        with patch('confirmation_runner.run', return_value={'review': {}, 'error_type': None}) as runner, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            for flags in ([], ['--persistence', '--rounds', '2'], ['--persistence', '--gap-seconds', '60']):
+                with patch.object(sys, 'argv', args + flags), self.assertRaises(SystemExit):
+                    main()
+            runner.assert_not_called()
+            with patch.object(sys, 'argv', args + ['--persistence']):
+                self.assertEqual(main(), 0)
+            self.assertEqual(runner.call_args.args, ('example.com', 'wan', 'vpn', 300, 3600, 3))
+
     def test_cli_writes_new_private_series_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'series.json'

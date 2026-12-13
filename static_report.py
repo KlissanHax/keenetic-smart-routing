@@ -86,6 +86,19 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
+def persistence_message(confirmation):
+    if confirmation.get('display_stale') or confirmation.get('evidence_unavailable'):
+        return ''
+    labels = {
+        'insufficient_samples': 'Для оценки устойчивости нужны три сравнения.',
+        'too_close': 'Попытки слишком близки. Нужен интервал не менее пяти минут и не короче выбранного.',
+        'repeat_after_delay': 'Для оценки устойчивости нужна свежая серия.',
+        'persistent_http_denial': 'Повторяется HTTP-отказ. Возможны ограничения самого сервиса. Причина не подтверждена.',
+        'persistent_transport_failure': 'Устойчивое различие соединений. Сначала исключите общий сбой сети и проверьте маршрут.',
+    }
+    return labels.get(confirmation.get('persistence_hint'), '')
+
+
 def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False, connection_delta=None, fqdn_runtime=None):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
@@ -233,7 +246,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                  labels[confirmation['state']])
         failure = {'http_denied': 'HTTP-отказ', 'transport_error': 'ошибка соединения'}.get(confirmation.get('failure_kind'))
         confirmation_section = ('<section><h2>История проверок</h2><p>' + text(confirmation['domain']) + ': ' +
-                                text(label) + ('. Тип наблюдения: ' + text(failure) if failure else '') +
+                                text(label) + ' ' + text(persistence_message(confirmation)) + ('. Тип наблюдения: ' + text(failure) if failure else '') +
                                 ('. Общий адрес назначения: ' + text(confirmation['target_address'])
                                  if confirmation.get('target_address') else '. Адрес назначения не указан') +
                                 '. Первый интерфейс: ' + text(confirmation['first_interface']) +

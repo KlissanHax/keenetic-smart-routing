@@ -14,7 +14,7 @@ import secrets
 import time
 from urllib.parse import parse_qsl, urlsplit
 
-from static_report import SIGNAL_LABELS, render
+from static_report import SIGNAL_LABELS, render, persistence_message
 from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
 from report import summarize
 from review_queue import make_queue, attach_available
@@ -430,6 +430,7 @@ def read_confirmation(path):
                                      datetime.now(timezone.utc).isoformat(), review.get('max_age_seconds'))
         data['context_label'] = context
     elif isinstance(data, dict):
+        data.pop('persistence_hint', None)
         data.pop('context_label', None)  # A summary alone cannot bind a series to a context.
     states = ('first_interface_root_responded_latest', 'repeated_difference_manual_review',
               'waiting_for_spacing', 'inconclusive', 'inconclusive_future_timestamp', 'stale_history')
@@ -1499,6 +1500,9 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         confirmation_warning = ('Повторные проверки не дали определённого результата. '
                                                 'Блокировка и фактический маршрут не подтверждены.')
+                    message = persistence_message(confirmation)
+                    if message:
+                        confirmation_warning += ' ' + message
                     if len(selected) > 1:
                         confirmation_warning += ' Оценка относится только к ' + confirmation['domain'] + '; остальные домены отдельно не проверены.'
                 else:

@@ -84,6 +84,26 @@ def _failure_signature(observation, outcome):
     return next(iter(values)) if len(values) == 1 else None
 
 
+def _persistence(records, state, gap, now):
+    """Distinguish a recent, spaced pattern from fast retries. Never infer the cause."""
+    if state == 'first_interface_root_responded_latest':
+        return 'latest_responded'
+    if state not in ('waiting_for_spacing', 'repeated_difference_manual_review'):
+        return 'not_comparable'
+    if (now - records[-1][0]).total_seconds() > 1800:
+        return 'repeat_after_delay'
+    if len(records) < 3:
+        return 'insufficient_samples'
+    recent = records[-3:]
+    if (now - recent[0][0]).total_seconds() > 86400:
+        return 'repeat_after_delay'
+    if any((b[0] - a[0]).total_seconds() < max(gap, 300) for a, b in zip(recent, recent[1:])):
+        return 'too_close'
+    if state != 'repeated_difference_manual_review':
+        return 'not_comparable'
+    return 'persistent_http_denial' if recent[-1][2] == 'http_denied' else 'persistent_transport_failure'
+
+
 def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
     """Assess historical snapshots, not current reachability or blocking cause.
 
@@ -175,6 +195,7 @@ def evaluate(comparisons, minimum_gap_seconds, now, max_age_seconds):
             'latest_started_at': latest[0].isoformat(), 'last_first_interface_root_2xx_at': last_response,
             'failure_kind': direct if state in ('waiting_for_spacing', 'repeated_difference_manual_review') else None,
             'evidence': evidence,
+            'persistence_hint': _persistence(records, state, minimum_gap_seconds, now),
             'next_check_not_before': next_check,
             'minimum_gap_seconds': minimum_gap_seconds, 'max_age_seconds': max_age_seconds,
             'network_changes': False,

@@ -23,6 +23,28 @@ def sample(time, direct=403, vpn=200):
 
 
 class ConfirmationTests(unittest.TestCase):
+    def test_persistence_requires_recent_three_spaced_failures(self):
+        now = '2026-12-03T11:00:00+00:00'
+        def hint(minutes, gap=60):
+            entries = [sample('2026-12-03T10:%02d:00+00:00' % n) for n in minutes]
+            return evaluate(entries, gap, now, 7200)['persistence_hint']
+        self.assertEqual(hint([50, 55]), 'insufficient_samples')
+        self.assertEqual(hint([45, 50, 55]), 'persistent_http_denial')
+        self.assertEqual(hint([45, 50, 55], 600), 'too_close')
+        self.assertEqual(hint([45, 54, 55]), 'too_close')
+        self.assertEqual(hint([1, 6, 11]), 'repeat_after_delay')
+
+    def test_persistence_separates_transport_denial_and_recovery(self):
+        entries = [sample('2026-12-03T10:%02d:00+00:00' % n) for n in (0, 5, 10)]
+        for row in entries:
+            row['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+        now = '2026-12-03T10:11:00+00:00'
+        review = evaluate(entries, 300, now)
+        self.assertEqual(review['persistence_hint'], 'persistent_transport_failure')
+        self.assertFalse(review['blocking_confirmed'])
+        entries[-1]['observations'][0]['attempts'] = [{'http_status': 200}]
+        self.assertEqual(evaluate(entries, 300, now)['persistence_hint'], 'latest_responded')
+
     def test_cli_reviews_saved_comparisons_without_writes(self):
         now = datetime.now(timezone.utc)
         with tempfile.TemporaryDirectory() as directory:
