@@ -17,6 +17,36 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'requires secure directory operations')
+    def test_real_pause_marker_interrupts_scan_without_network(self):
+        from maintenance_scan import prepare, run, stop_marker
+        root = Path(self.temp.name)
+        marker = root / ('pause-' + 'd' * 32)
+        inventory = root / 'inventory.json'
+        snapshot = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                    'groups': [{'name': 'vpn', 'entries': ['example.com'], 'excluded_entries': [], 'routes': []}]}
+        inventory.write_text(json.dumps(snapshot), encoding='utf-8')
+        with Dashboard(self.queue, inventory_full_path=inventory, maintenance_stop_file=marker):
+            self.assertFalse(marker.exists())
+        self.server.inventory_full_path = inventory
+        self.server.maintenance_stop_file = marker
+        self.assertIn('href="/pause"', self.request(path='/maintenance')[2])
+        self.assertEqual(self.request(path='/pause')[0], 200)
+        token = self.server.pending_pause[0]
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        self.assertEqual(self.request('POST', '/pause', headers=headers, body='token=' + token)[0], 200)
+        self.assertEqual(marker.read_bytes(), b'pause\n')
+        self.assertEqual(marker.stat().st_mode & 0o077, 0)
+        with patch('maintenance_scan.validate_interfaces'):
+            report = run(prepare(snapshot, 'vpn'), 'wan', 'vpn', stop_requested=lambda: stop_marker(marker),
+                         probe=self.fail)
+        self.assertEqual(report['reason'], 'interrupted')
+        self.assertEqual(report['results'][0]['comparisons'], [])
+        self.assertEqual(self.request(path='/pause')[0], 409)
+        with self.assertRaises(ValueError):
+            Dashboard(self.queue, inventory_full_path=inventory, maintenance_stop_file=marker)
+
     def test_pause_uses_separate_confirmation_and_fixed_marker(self):
         self.assertEqual(self.request(path='/pause')[0], 404)
         marker = Path(self.temp.name) / ('pause-' + 'a' * 32)
