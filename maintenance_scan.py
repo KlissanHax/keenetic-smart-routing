@@ -132,7 +132,7 @@ def has_rate_limit(item):
 
 def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
         clock=time.monotonic, sleep=time.sleep, utcnow=lambda: datetime.now(timezone.utc),
-        spacing=MIN_SPACING, pace_seconds=2, resumed=None):
+        spacing=MIN_SPACING, pace_seconds=2, resumed=None, stop_requested=None, progress=None):
     """Explicit active probes, one at a time; partial data never authorizes changes."""
     if (not isinstance(seconds, int) or isinstance(seconds, bool) or not 60 <= seconds <= MAX_SECONDS
             or not isinstance(spacing, int) or isinstance(spacing, bool) or not MIN_SPACING <= spacing <= 600
@@ -175,6 +175,9 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                 if name in errors or len(histories[name]) > _round:
                     continue
                 while True:
+                    if stop_requested is not None and stop_requested():
+                        reason = 'interrupted'
+                        break
                     current = clock()
                     if current < previous_tick:
                         reason = 'clock_changed'
@@ -204,6 +207,8 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                         errors[name] = 'RateLimited'
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__
+                if progress is not None:
+                    progress(_round + 1, sum(map(len, histories.values())), len(errors), len(names))
                 finished = clock()
                 if finished < current:
                     reason = 'clock_changed'
@@ -245,6 +250,25 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                      'No route or list is changed; results require manual review.')}
 
 
+def stop_marker(path):
+    # No content read or follow of symlinks. Stop if the directory becomes inaccessible.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return not path.parent.is_dir()
+    except OSError:
+        return True
+    return True
+
+
+def print_progress(round_number, recorded, failed, count):
+    try:
+        print(f'Round {round_number}/3 | comparisons: {recorded} | '
+              f'domains with errors: {failed}/{count}', file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
@@ -258,6 +282,8 @@ def main():
     parser.add_argument('--seconds', type=int, default=1200)
     parser.add_argument('--execute', action='store_true', help='explicitly send active network probes')
     parser.add_argument('--out', type=Path, help='new local result file; required for execution')
+    parser.add_argument('--stop-file', type=Path, help='pause before another comparison if this path appears')
+    parser.add_argument('--progress', action='store_true', help='print aggregate counts to stderr')
     args = parser.parse_args()
     previous_handler = signal.getsignal(signal.SIGTERM)
     def stop_on_signal(_signum, _frame):
@@ -288,8 +314,12 @@ def main():
             return 0
         if not args.out or not args.first_interface or not args.second_interface or os.path.lexists(args.out):
             raise ValueError('execution requires two interfaces and a new output file')
+        if args.stop_file and (stop_marker(args.stop_file) or args.stop_file.resolve() == args.out.resolve()):
+            raise ValueError('stop path must be unused and distinct from report')
         result = run(plan, args.first_interface, args.second_interface, seconds=args.seconds,
-                     spacing=resumed['spacing'] if resumed is not None else MIN_SPACING, resumed=resumed)
+                     spacing=resumed['spacing'] if resumed is not None else MIN_SPACING, resumed=resumed,
+                     stop_requested=(lambda: stop_marker(args.stop_file)) if args.stop_file else None,
+                     progress=print_progress if args.progress else None)
         output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
         if len(output.encode('utf-8')) > MAX_REPORT_BYTES:
             raise ValueError('maintenance report exceeds local limit')

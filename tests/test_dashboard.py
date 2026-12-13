@@ -17,6 +17,46 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_pause_uses_separate_confirmation_and_fixed_marker(self):
+        self.assertEqual(self.request(path='/pause')[0], 404)
+        marker = Path(self.temp.name) / ('pause-' + 'a' * 32)
+        self.server.maintenance_stop_file = marker
+        self.server.pending_stop = ('unrelated',)
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request(path='/pause')
+        self.assertEqual(code, 200)
+        self.assertNotIn(marker.name, page)
+        token = 'token=' + self.server.pending_pause[0]
+        with tempfile.TemporaryFile() as temp, patch('dashboard.write_private_new') as write, \
+                patch('dashboard.open_control_dir', side_effect=lambda _: os.dup(temp.fileno())) as directory:
+            self.assertEqual(self.request('POST', '/pause', headers=dict(headers, Origin='https://example.com'),
+                                          body=token)[0], 403)
+            write.assert_not_called()
+            self.assertEqual(self.request('POST', '/pause', headers=headers, body=token)[0], 200)
+            directory.assert_called_once_with(marker.parent)
+            self.assertEqual(write.call_args.args, (marker.name, 'pause\n'))
+            self.assertIn('dir_fd', write.call_args.kwargs)
+            self.assertEqual(self.request('POST', '/pause', headers=headers, body=token)[0], 403)
+            write.assert_called_once()
+        self.assertEqual(self.server.pending_stop, ('unrelated',))
+
+    def test_pause_expires_and_cannot_target_another_scan(self):
+        root = Path(self.temp.name)
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        with patch('dashboard.write_private_new') as write:
+            for expire in (True, False):
+                self.server.maintenance_stop_file = root / ('pause-' + 'b' * 32)
+                self.request(path='/pause')
+                token, marker, start = self.server.pending_pause
+                if expire:
+                    self.server.pending_pause = (token, marker, start - 121)
+                else:
+                    self.server.maintenance_stop_file = root / ('pause-' + 'c' * 32)
+                self.assertEqual(self.request('POST', '/pause', headers=headers, body='token=' + token)[0], 409)
+            write.assert_not_called()
+
     def test_manual_candidate_shows_managed_group_warnings_without_writes(self):
         root = Path(self.temp.name)
         first, second, declaration = root / 'first.json', root / 'second.json', root / 'declaration.json'

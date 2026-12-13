@@ -37,6 +37,7 @@ from maintenance_scan import resume_plan, prepare as prepare_batch
 from manual_apply import RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
+from private_file import write_private_new
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
 
 MAX_QUEUE_BYTES = 5 * 1024 * 1024
@@ -519,7 +520,7 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
 
 
 class Dashboard(HTTPServer):
-    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None, fqdn_runtime_path=None):
+    def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None, fqdn_runtime_path=None, maintenance_stop_file=None):
         self.queue_path = Path(queue_path)
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
@@ -537,6 +538,14 @@ class Dashboard(HTTPServer):
         self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
+        self.pending_pause = None
+        self.maintenance_stop_file = Path(maintenance_stop_file) if maintenance_stop_file else None
+        if self.maintenance_stop_file is not None:
+            marker = self.maintenance_stop_file
+            if (not marker.is_absolute() or not re.fullmatch(r'pause-[0-9a-f]{32}', marker.name)
+                    or self.inventory_full_path is None or os.path.lexists(marker)):
+                raise ValueError('expected a new absolute maintenance pause path and full inventory')
+            os.close(open_control_dir(marker.parent))
         self.pending_stop = None
         self.pending_selection = None
         self.stop_watched = None
@@ -772,6 +781,37 @@ class Handler(BaseHTTPRequestHandler):
                           '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>',
                           referrer_policy='same-origin')
 
+    def pause_page(self):
+        marker = self.server.maintenance_stop_file
+        self.server.pending_pause = None
+        if marker is None:
+            return self.reply(404, 'Not configured')
+        if os.path.lexists(marker):
+            return self.reply(409, CONTROL_STYLE + '<p>Запрос уже существует. Проверьте отчёт ревизии.</p>')
+        nonce = secrets.token_urlsafe(32)
+        self.server.pending_pause = (nonce, marker, time.monotonic())
+        return self.reply(200, CONTROL_STYLE + '<h1>Приостановить ревизию списка?</h1>'
+                          '<p>Текущий замер может занять до 45 секунд. Наблюдатель продолжит работу. '
+                          'Панель не проверяет, запущена ли ревизия с этим файлом остановки.</p>'
+                          '<form method="post" action="/pause"><input type="hidden" name="token" value="' + nonce + '">'
+                          '<button type="submit">Подтвердить паузу</button></form><a href="/maintenance">Отмена</a>',
+                          referrer_policy='same-origin')
+
+    def request_pause(self, pending):
+        _, marker, issued = pending
+        if marker != self.server.maintenance_stop_file or not 0 <= time.monotonic() - issued <= 120:
+            return self.reply(409, 'Expired confirmation')
+        try:
+            fd = open_control_dir(marker.parent)
+            try:
+                write_private_new(marker.name, 'pause\n', dir_fd=fd)
+            finally:
+                os.close(fd)
+        except (ValueError, OSError):
+            return self.reply(503, CONTROL_STYLE + '<p>Не удалось создать запрос. Проверьте отчёт.</p>')
+        return self.reply(200, CONTROL_STYLE + '<p>Запрос паузы создан. Дождитесь отчёта со статусом interrupted.</p>'
+                          '<a href="/maintenance">К ревизии</a>')
+
     def maintenance_page(self):
         """List saved entries for later review; never probe or change routes."""
         if self.server.inventory_full_path is None:
@@ -899,7 +939,9 @@ class Handler(BaseHTTPRequestHandler):
                     'маршруты и списки не менялись. Один ответ сайта не подтверждает работу всего сервиса. '
                     'Исключения из списков здесь не показаны. Может отображаться одна заранее сохранённая серия; '
                     'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
-                    'маршрут или работоспособность всего сервиса.</p>' + recovery_message + batch_message + removal_message + ''.join(groups) +
+                    'маршрут или работоспособность всего сервиса.</p>' +
+                    ('<p><a href="/pause">Приостановить ревизию</a></p>' if self.server.maintenance_stop_file else '') +
+                    recovery_message + batch_message + removal_message + ''.join(groups) +
                     ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
                      if self.server.dns_overlap_paths else '') + '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
@@ -936,6 +978,8 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urlsplit(self.path)
         except ValueError:
             return self.reply(400, "Invalid query")
+        if self.path == '/pause':
+            return self.pause_page()
         if parsed.path == '/control' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.control_page()
         if parsed.path == '/stop-status' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
@@ -1117,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/selection':
             return self.do_selection()
-        if self.path != '/stop':
+        if self.path not in ('/stop', '/pause'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -1139,12 +1183,16 @@ class Handler(BaseHTTPRequestHandler):
             form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=1)
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
-        pending = self.server.pending_stop
-        self.server.pending_stop = None
+        if self.path == '/pause':
+            pending, self.server.pending_pause = self.server.pending_pause, None
+        else:
+            pending, self.server.pending_stop = self.server.pending_stop, None
         if (not pending or len(form) != 1 or form[0][0] != 'token'
                 or not re.fullmatch(r'[A-Za-z0-9_-]{43}', form[0][1])
                 or not secrets.compare_digest(form[0][1], pending[0])):
             return self.reply(403, 'Invalid confirmation')
+        if self.path == '/pause':
+            return self.request_pause(pending)
         current = self.current_control_instance()
         if current is None or (current['pid'], current['identity'], current['control_token']) != pending[1:]:
             return self.reply(409, '<meta charset="utf-8">Состояние изменилось; запрос не отправлен. <a href="/control">Проверить заново</a>')
@@ -1547,6 +1595,7 @@ def main():
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
     parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
     parser.add_argument('--dns-overlap-resolver', help='resolver shared by the two DNS answer reports')
+    parser.add_argument("--maintenance-stop-file", type=Path, help="private path matching the active scan --stop-file")
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -1566,7 +1615,7 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime)
+    server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from maintenance_scan import prepare, resume_plan, run
+from maintenance_scan import prepare, resume_plan, run, stop_marker
 
 
 def snapshot(entries):
@@ -94,6 +94,33 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertTrue(all(item['state'] == 'repeated_root_responses_review_manually' for item in result['results']))
         self.assertFalse(result['automatic_removal_allowed'])
         self.assertFalse(result['actual_route_verified'])
+
+    def test_marker_interrupts_wait_and_retains_resumable_sample(self):
+        ticks, calls, base, probe = self.fixture()
+        snap = snapshot(['a.example.com'])
+        events = []
+        with tempfile.TemporaryDirectory() as directory, patch('maintenance_scan.validate_interfaces'):
+            marker = Path(directory) / 'pause'
+            def wait(seconds):
+                ticks[0] += seconds
+                marker.write_bytes(b'untouched')
+            result = run(prepare(snap, 'vpn'), 'wan', 'vpn', probe=probe, clock=lambda: ticks[0],
+                         sleep=wait, utcnow=lambda: base + timedelta(seconds=ticks[0]),
+                         stop_requested=lambda: stop_marker(marker), progress=lambda *args: events.append(args))
+            self.assertEqual(marker.read_bytes(), b'untouched')
+            self.assertEqual(events, [(1, 1, 0, 1)])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(result['reason'], 'interrupted')
+            self.assertLessEqual(ticks[0], 5)
+            _, resumed = resume_plan(snap, 'vpn', result, base + timedelta(seconds=ticks[0]))
+            self.assertEqual(len(resumed['histories']['a.example.com']), 1)
+
+    def test_stop_before_first_comparison(self):
+        with patch('maintenance_scan.validate_interfaces'):
+            result = run(prepare(snapshot(['a.example.com']), 'vpn'), 'wan', 'vpn',
+                         probe=self.fail, stop_requested=lambda: True)
+        self.assertEqual(result['reason'], 'interrupted')
+        self.assertFalse(result['results'][0]['comparisons'])
 
     def test_deadline_keeps_only_incomplete_results(self):
         ticks, calls, base, probe = self.fixture()
