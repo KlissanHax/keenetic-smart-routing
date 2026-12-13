@@ -127,6 +127,30 @@ class ConfirmationRunnerTests(unittest.TestCase):
         self.assertFalse(output['automatically_approved'])
         self.assertFalse(output['network_changes'])
 
+    def test_requested_third_round_can_disprove_persistent_failure(self):
+        for last, state in ((200, 'first_interface_root_responded_latest'),
+                            (403, 'repeated_difference_manual_review'), (429, 'inconclusive')):
+            with self.subTest(last=last):
+                clock = FakeClock()
+                answers = iter([403, 403, last])
+                output = self.call(lambda *_: result(clock, next(answers)), clock, rounds=3)
+                self.assertEqual(clock.seconds, 120)
+                self.assertEqual(len(output['comparisons']), 3)
+                self.assertEqual(output['review']['state'], state)
+                self.assertFalse(output['review']['blocking_confirmed'])
+                self.assertFalse(output['automatically_approved'])
+
+    def test_third_round_failure_does_not_keep_provisional_review(self):
+        clock = FakeClock()
+        def probe(*args):
+            if clock.seconds >= 120:
+                raise OSError('offline')
+            return result(clock, 403)
+        output = self.call(probe, clock, rounds=3)
+        self.assertIsNone(output['review'])
+        self.assertEqual(output['error_type'], 'OSError')
+        self.assertFalse(output['automatically_approved'])
+
     def test_rate_limit_never_causes_another_comparison(self):
         for limited_side in ('wan', 'vpn'):
             clock, calls = FakeClock(), []

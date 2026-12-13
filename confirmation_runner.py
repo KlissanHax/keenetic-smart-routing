@@ -98,7 +98,8 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
             error = type(exc).__name__
             review = None
             break
-        if review['state'] != 'waiting_for_spacing':
+        # A second matching failure is provisional when a third probe was requested.
+        if review['state'] not in ('waiting_for_spacing', 'repeated_difference_manual_review'):
             break
     return {'review': review, 'comparisons': history, 'error_type': error,
             'context_label': context_label,
