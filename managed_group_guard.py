@@ -95,7 +95,7 @@ def inspect_candidate(manifest, first, second, candidate):
     if target is not None:
         if name in target['entries']:
             blockers.append('candidate_already_present')
-        if len(target['entries']) >= MAX_ENTRIES:
+        if len(target['entries']) + len(target['excluded_entries']) >= MAX_ENTRIES:
             blockers.append('assumed_group_capacity_reached')
     total = sum(len(item['entries']) + len(item['excluded_entries']) for item in groups.values())
     overlap_groups = None

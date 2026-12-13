@@ -1380,9 +1380,9 @@ class Handler(BaseHTTPRequestHandler):
                     for name, group in sorted(snapshot['groups'].items()):
                         estimate = capacity(group, selected, limit)
                         status = 'по оценке в пределах лимита' if estimate['fits_assumed_limit'] else 'по оценке превышают лимит'
-                        projections.append('<li>' + escape(name) + ': ' + str(estimate['projected_entries']) +
+                        projections.append('<li>' + escape(name) + ': ' + str(estimate['projected_rows']) +
                                            ' из ' + str(limit) + ' — ' + status +
-                                           '; исключений не учтено: ' + str(estimate['excluded_entries_not_counted']) + '</li>')
+                                           '; учтено исключений: ' + str(estimate['excluded_entries_counted']) + '</li>')
                 lines = []
                 omitted_overlaps = 0
                 def brief(entries):

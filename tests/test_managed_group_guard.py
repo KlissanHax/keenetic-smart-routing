@@ -25,6 +25,12 @@ class ManagedGroupGuardTests(unittest.TestCase):
         self.first = snapshot('2026-01-01T10:00:00+00:00')
         self.second = snapshot('2026-01-01T10:01:00+00:00')
 
+    def test_exclusions_fill_the_remaining_rows(self):
+        for state in (self.first, self.second):
+            state['groups'][0]['excluded_entries'] = ['x%d.example' % n for n in range(299)]
+        review = inspect_candidate(manifest(), self.first, self.second, 'new.example')
+        self.assertIn('assumed_group_capacity_reached', review['blockers'])
+
     def test_candidate_checks_overlap_without_approving_or_exposing_name(self):
         other = {'name': 'user', 'entries': ['x.com'], 'excluded_entries': ['blocked.example.com'], 'routes': []}
         self.first['groups'].append(other)

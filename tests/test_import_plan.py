@@ -94,12 +94,17 @@ class ImportPlanTests(unittest.TestCase):
         self.assertEqual(result['confirmation_review']['comparison_count'], 4)
         self.assertEqual(result['confirmation_review']['state'], 'inconclusive')
 
-    def test_capacity_explicitly_reports_unaccounted_exclusions(self):
+    def test_capacity_conservatively_counts_exclusions(self):
         state = snapshot()
         state['groups'][0]['excluded_entries'] = ['exclude.example.com']
         result = plan(queue(), state, 'vpn', ['new.example'], 2)
-        self.assertEqual(result['excluded_entries_not_counted'], 1)
-        self.assertIn('not exclusions or per-import limits', result['note'])
+        self.assertEqual(result['excluded_entries_not_counted'], 0)
+        self.assertEqual(result['excluded_entries_counted'], 1)
+        self.assertEqual(result['current_rows'], 2)
+        self.assertEqual(result['projected_entries'], 2)
+        self.assertEqual(result['projected_rows'], 3)
+        self.assertFalse(result['fits_assumed_limit'])
+        self.assertTrue(plan(queue(), state, 'vpn', ['new.example'], 3)['fits_assumed_limit'])
 
     def test_exact_duplicates_and_parent_overlap_are_distinguished(self):
         with patch('socket.socket', side_effect=AssertionError('unexpected network')):
