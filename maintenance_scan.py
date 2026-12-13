@@ -25,13 +25,7 @@ MAX_COMPARISON_BYTES = 16 * 1024
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 
 
-def prepare(snapshot, group, names=None, offset=0):
-    groups = normalize(snapshot)
-    if not isinstance(group, str) or group not in groups:
-        raise ValueError('saved group is not available')
-    entries = groups[group]['entries']
-    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= 30000:
-        raise ValueError('invalid batch offset')
+def eligible_entries(entries):
     eligible, skipped = [], 0
     for entry in sorted(entries):
         try:
@@ -40,6 +34,41 @@ def prepare(snapshot, group, names=None, offset=0):
             eligible.append(entry)
         except ValueError:
             skipped += 1
+    return eligible, skipped
+
+
+def sequence_summary(groups, selected_groups):
+    """Plan a serial traversal of normalized groups, without starting probes."""
+    if (not isinstance(selected_groups, list) or not selected_groups
+            or any(not isinstance(name, str) or name not in groups for name in selected_groups)
+            or len(set(selected_groups)) != len(selected_groups)):
+        raise ValueError('expected distinct saved groups')
+    unique = set()
+    rows = []
+    batches = []
+    for group in selected_groups:
+        eligible, skipped = eligible_entries(groups[group]['entries'])
+        duplicate_count = len(unique.intersection(eligible))
+        unique.update(eligible)
+        first = len(batches)
+        for offset in range(0, len(eligible), MAX_DOMAINS):
+            batches.append({'group': group, 'offset': offset, 'count': min(MAX_DOMAINS, len(eligible) - offset)})
+        rows.append({'group': group, 'eligible': len(eligible), 'skipped': skipped,
+                     'also_in_prior_groups': duplicate_count, 'batch_count': len(batches) - first})
+    count = sum(row['eligible'] for row in rows)
+    return {'groups': rows, 'batches': batches, 'unique_domains': len(unique),
+            'duplicate_rows': count - len(unique), 'maximum_comparisons': 3 * count,
+            'network_changes': False, 'probes_started': False, 'automatic_removal_allowed': False}
+
+
+def prepare(snapshot, group, names=None, offset=0):
+    groups = normalize(snapshot)
+    if not isinstance(group, str) or group not in groups:
+        raise ValueError('saved group is not available')
+    entries = groups[group]['entries']
+    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= 30000:
+        raise ValueError('invalid batch offset')
+    eligible, skipped = eligible_entries(entries)
     if names is None:
         if offset > len(eligible):
             raise ValueError('batch offset is beyond saved entries')
@@ -272,7 +301,8 @@ def print_progress(round_number, recorded, failed, count):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
-    parser.add_argument('--group', required=True)
+    parser.add_argument('--group', required=True, action='append', dest='groups')
+    parser.add_argument('--sequence', action='store_true', help='preview batches for repeated --group values')
     parser.add_argument('--domain', action='append', dest='domains')
     parser.add_argument('--offset', type=int, help='start a later batch within the same saved snapshot')
     parser.add_argument('--resume-from', type=Path, help='continue the same partial batch from a saved report')
@@ -291,6 +321,18 @@ def main():
     signal.signal(signal.SIGTERM, stop_on_signal)
     try:
         snapshot = load_snapshot(args.snapshot)
+        if args.sequence:
+            if (args.execute or args.out or args.domains or args.offset is not None or args.resume_from
+                    or args.expect_snapshot or args.first_interface or args.second_interface or args.stop_file
+                    or args.progress):
+                parser.error('sequence preview takes only snapshot and groups')
+            result = sequence_summary(normalize(snapshot), args.groups)
+            result['snapshot_fingerprint'] = snapshot_fingerprint(snapshot)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if len(args.groups) != 1:
+            parser.error('multiple groups require --sequence preview')
+        args.group = args.groups[0]
         resumed = None
         if args.resume_from:
             if args.domains or args.offset is not None or args.expect_snapshot:

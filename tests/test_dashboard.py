@@ -165,6 +165,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('общая платформа', page)
         self.assertIn('vpn&lt;script&gt;', page)
         self.assertNotIn('excluded.example.com', page)
+        self.assertIn('Уникальных подходящих имён — 2', page)
         self.assertIn('исключений: 1; свободных строк по оценке сканера: 296', page)
         self.assertEqual(path.read_bytes(), before)
         self.assertIn('/maintenance', self.request()[2])

@@ -16,6 +16,29 @@ def snapshot(entries):
 
 
 class MaintenanceScanTests(unittest.TestCase):
+    def test_sequence_cli_counts_repeats_and_preserves_group_order(self):
+        names = ['site%02d.example.com' % n for n in range(31)]
+        data = snapshot(names + ['example.ru', 'hidden.onion'])
+        data['groups'].append(dict(data['groups'][0], name='extra', entries=[names[0], 'extra.example']))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'snapshot.json'
+            path.write_text(json.dumps(data), encoding='utf-8')
+            args = [sys.executable, 'maintenance_scan.py', str(path), '--group', 'extra', '--group', 'vpn']
+            result = subprocess.run(args + ['--sequence'], capture_output=True, check=True)
+            plan = json.loads(result.stdout)
+            self.assertFalse(plan['probes_started'])
+            self.assertEqual(plan['unique_domains'], 32)
+            self.assertEqual(plan['duplicate_rows'], 1)
+            self.assertEqual(plan['maximum_comparisons'], 99)
+            self.assertEqual(plan['groups'][1]['skipped'], 2)
+            self.assertEqual([row['count'] for row in plan['batches']], [2, 30, 1])
+            for row in plan['batches']:
+                batch = prepare(data, row['group'], offset=row['offset'])
+                self.assertEqual(len(batch['selected']), row['count'])
+                self.assertEqual(batch['snapshot_fingerprint'], plan['snapshot_fingerprint'])
+            for options in ([], ['--sequence', '--execute'], ['--sequence', '--group', 'vpn']):
+                self.assertNotEqual(subprocess.run(args + options, capture_output=True).returncode, 0)
+
     def test_later_cli_batch_requires_matching_saved_snapshot(self):
         names = ['site%02d.example.com' % n for n in range(35)]
         with tempfile.TemporaryDirectory() as directory:

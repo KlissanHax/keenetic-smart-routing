@@ -33,7 +33,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
-from maintenance_scan import resume_plan, prepare as prepare_batch
+from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary
 from manual_apply import RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
@@ -819,6 +819,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, CONTROL_STYLE + '<h1>Снимок списков не подключён</h1><a href="/">К панели</a>')
         try:
             snapshot = read_inventory_full(self.server.inventory_full_path)
+            sequence_html = ''
+            if snapshot['groups']:
+                overview = sequence_summary(snapshot['groups'], sorted(snapshot['groups']))
+                sequence_html = ('<h2>План по всем группам снимка</h2><p>Уникальных подходящих имён — ' +
+                                 str(overview['unique_domains']) + ', повторных строк в других группах — ' +
+                                 str(overview['duplicate_rows']) + '. Порций до 30 имён — ' +
+                                 str(len(overview['batches'])) + '. До ' + str(overview['maximum_comparisons']) +
+                                 ' сравнений с повторами. Это оценка, проверка не запущена.</p>')
             recovery, recovery_message = None, ''
             batch, batch_message = None, ''
             removal_message = ''
@@ -961,7 +969,7 @@ class Handler(BaseHTTPRequestHandler):
                     'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
                     'маршрут или работоспособность всего сервиса.</p>' +
                     ('<p><a href="/pause">Приостановить ревизию</a></p>' if self.server.maintenance_stop_file else '') +
-                    recovery_message + batch_message + removal_message + ''.join(groups) +
+                    sequence_html + recovery_message + batch_message + removal_message + ''.join(groups) +
                     ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
                      if self.server.dns_overlap_paths else '') + '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
