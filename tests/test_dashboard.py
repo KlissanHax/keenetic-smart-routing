@@ -151,6 +151,29 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(expected, page)
         self.assertEqual([p.read_bytes() for p in (first, second, declaration)], before)
 
+    def test_proposal_offered_only_for_consistent_declared_group(self):
+        root = Path(self.temp.name)
+        first, second, declaration = root / 'first', root / 'second', root / 'manifest'
+        data = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                'groups': [{'name': 'scanner', 'entries': [], 'excluded_entries': [],
+                            'routes': [{'interface': 'Wireguard0'}]}]}
+        first.write_text(json.dumps(data), encoding='utf-8')
+        data['created_at'] = '2026-12-04T10:01:00+00:00'
+        second.write_text(json.dumps(data), encoding='utf-8')
+        declaration.write_text(json.dumps({'version': 1, 'group': 'scanner', 'interface': 'Wireguard0',
+                                           'entries': []}), encoding='utf-8')
+        self.server.inventory_before_path, self.server.inventory_full_path = first, second
+        self.server.managed_declaration_path = declaration
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        for name in ('new.example', 'xboxlive.com', 'amazonaws.com'):
+            self.request(path='/manual')
+            code, _, page = self.request('POST', '/selection', headers=headers,
+                                         body='token=' + self.server.pending_selection + '&manual_domain=' + name)
+            self.assertEqual(code, 200)
+            self.assertEqual('dns-preview-v1' in page, name == 'new.example')
+
     def test_manual_domain_has_separate_preview_and_refuses_ru(self):
         self.assertIn('/manual', self.request()[2])
         code, _, page = self.request(path='/manual')

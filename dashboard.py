@@ -34,7 +34,7 @@ from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
-from manual_apply import RuleConflict, CapacityError, prepare as prepare_manual_apply
+from manual_apply import proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from private_file import write_private_new
@@ -1583,6 +1583,16 @@ class Handler(BaseHTTPRequestHandler):
                                              escape(manual_plan['dns_configuration_revision']) + '</code>. ' +
                                              ('Точная запись уже присутствует. ' if manual_plan['already_present'] else '') +
                                              'Это не проверка действующей конфигурации и не запуск записи.</p>')
+                    flagged = set(candidate_check['blockers']).intersection(labels) - {'candidate_shared_ip_effects_not_verified'}
+                    if not (base_findings or flagged or clustered or manual_plan['already_present']):
+                        payload = json.dumps(proposal(manual_plan), ensure_ascii=False, indent=2)
+                        candidate_guard_html += (
+                            '<details><summary>Передать домен для сверки с роутером</summary>'
+                            '<p>Сохраните текст в локальный файл proposal.json. На роутере команда '
+                            '<code>python3 manual_apply.py --proposal proposal.json</code> сверит текущие поля DNS. '
+                            'Она не добавит домен и не подтвердит блокировку. Файл содержит выбранное имя.</p>'
+                            '<textarea readonly rows="10" style="width:100%;box-sizing:border-box" '
+                            'aria-label="Данные для сверки">' + escape(payload) + '</textarea></details>')
                 except RuleConflict as conflict:
                     kind = 'исключение' if conflict.excluded else 'включение'
                     candidate_guard_html += ('<p>Добавление остановлено. В группе <code>' +

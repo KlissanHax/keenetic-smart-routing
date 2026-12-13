@@ -10,7 +10,7 @@ from unittest.mock import patch
 import sys
 
 from inventory_diff import dns_configuration_revision
-from manual_apply import apply, main, prepare
+from manual_apply import apply, main, prepare, proposal, check_proposal
 
 
 def snapshot(entries=None, interface='Wireguard0'):
@@ -19,6 +19,41 @@ def snapshot(entries=None, interface='Wireguard0'):
 
 
 class ManualApplyTests(unittest.TestCase):
+    def test_proposal_cli_only_reads_current_dns(self):
+        inventory = snapshot(['private.example'])
+        data = proposal(prepare(inventory, 'vpn', 'Wireguard0', 'new.example'))
+        self.assertNotIn('private.example', json.dumps(data))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proposal.json'
+            path.write_text(json.dumps(data), encoding='utf-8')
+            argv = ['manual_apply.py', '--proposal', str(path)]
+            output = StringIO()
+            with patch.object(sys, 'argv', argv), patch('manual_apply.apply') as write, \
+                    patch('manual_apply.stable_inventory', return_value=inventory) as read, redirect_stdout(output):
+                self.assertEqual(main(), 0)
+                read.assert_called_once_with(source='rc')
+                write.assert_not_called()
+            self.assertEqual(json.loads(output.getvalue())['domain'], 'new.example')
+            for extra in (['--apply'], ['--domain', 'other.example'], ['--undo', 'old']):
+                with patch.object(sys, 'argv', argv + extra), patch('manual_apply.stable_inventory') as read, \
+                        redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    main()
+                read.assert_not_called()
+            path.write_text('{"domain":"example.com","domain":"other.example"}', encoding='utf-8')
+            with patch.object(sys, 'argv', argv), patch('manual_apply.stable_inventory') as read, \
+                    redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                main()
+            read.assert_not_called()
+
+    def test_proposal_refuses_changes_and_unexpected_fields(self):
+        data = proposal(prepare(snapshot(), 'vpn', 'Wireguard0', 'new.example'))
+        for invalid in (dict(data, domain='blocked.ru'), dict(data, command='save'),
+                        dict(data, automatically_approved=0), dict(data, kind='other')):
+            with self.assertRaises(ValueError):
+                check_proposal(snapshot(), invalid)
+        with self.assertRaises(ValueError):
+            check_proposal(snapshot(['more.example']), data)
+
     def test_cli_preview_reads_only_and_apply_needs_explicit_inputs(self):
         args = ['manual_apply.py', '--group', 'vpn', '--interface', 'Wireguard0', '--domain', 'new.example']
         output = StringIO()

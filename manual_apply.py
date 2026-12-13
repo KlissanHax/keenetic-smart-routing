@@ -9,7 +9,7 @@ import subprocess
 import stat
 
 from export_selection import domain_name
-from inventory_diff import dns_configuration_revision, normalize, load_snapshot
+from inventory_diff import dns_configuration_revision, normalize, load_snapshot, read_bounded_file
 from keenetic_inventory import stable_inventory
 from private_file import write_private_new
 
@@ -61,6 +61,32 @@ def prepare(snapshot, group, interface, domain):
                      'Applying also saves the entire running router configuration. The DNS-only revision does not '
                      'check other settings, route order, device identity or concurrent edits. The advisory lock '
                      'coordinates this tool only, not other router administrators.')}
+
+
+def proposal(plan):
+    """Minimal read-only handoff. No paths, commands or other list entries."""
+    if plan['already_present'] or len(plan['routes']) != 1:
+        raise ValueError('proposal requires a new entry and one route')
+    return {'kind': 'dns-preview-v1', 'group': plan['group'], 'interface': plan['interface'],
+            'domain': plan['domain'], 'revision': plan['dns_configuration_revision'],
+            'network_changes': False, 'automatically_approved': False}
+
+
+def check_proposal(snapshot, data):
+    if (not isinstance(data, dict) or data.get('network_changes') is not False
+            or data.get('automatically_approved') is not False):
+        raise ValueError('invalid preview')
+    plan = prepare(snapshot, data.get('group'), data.get('interface'), data.get('domain'))
+    if proposal(plan) != data:
+        raise ValueError('invalid or stale preview')
+    return plan
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate field in proposal')
+    return result
 
 
 def ndmc(command):
@@ -183,9 +209,10 @@ def _commit_change(before, expected, backup_path, read, command, change):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--group', required=True)
-    parser.add_argument('--interface', required=True)
-    parser.add_argument('--domain', required=True)
+    parser.add_argument('--group')
+    parser.add_argument('--interface')
+    parser.add_argument('--domain')
+    parser.add_argument('--proposal', type=Path, help='preview a single dashboard proposal against running DNS')
     parser.add_argument('--apply', action='store_true', help='explicitly perform the one-domain change')
     parser.add_argument('--expected-revision', help='DNS configuration revision from the preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
@@ -193,6 +220,17 @@ def main():
     parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
     args = parser.parse_args()
     try:
+        if args.proposal is not None:
+            if any(value is not None for value in (args.undo, args.result, args.group, args.interface,
+                                                    args.domain, args.expected_revision, args.backup)) or args.apply:
+                parser.error('proposal is for preview only and takes no additional options')
+            raw = read_bounded_file(args.proposal, 4096, require_stable=True)
+            data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+            result = check_proposal(stable_inventory(source='rc'), data)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if not (args.group and args.interface and args.domain):
+            parser.error('group, interface and domain are required')
         if bool(args.undo) != bool(args.result):
             raise ValueError('undo requires both original backup and result')
         if args.undo:
@@ -217,7 +255,7 @@ def main():
             result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if not args.apply or result['status'] in ('already_present', 'saved_dns_fields_match') else 2
-    except (OSError, UnicodeError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, 'Manual apply failed: ' + type(exc).__name__ + '\n')
 
 
