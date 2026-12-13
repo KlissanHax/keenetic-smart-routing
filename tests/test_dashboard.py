@@ -165,6 +165,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('общая платформа', page)
         self.assertIn('vpn&lt;script&gt;', page)
         self.assertNotIn('excluded.example.com', page)
+        self.assertIn('исключений: 1; свободных строк по оценке сканера: 296', page)
         self.assertEqual(path.read_bytes(), before)
         self.assertIn('/maintenance', self.request()[2])
 
@@ -248,6 +249,8 @@ class DashboardTests(unittest.TestCase):
         page = self.request(path='/maintenance')[2]
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
         self.assertIn('проверок: 3', page)
+        self.assertIn('Записано сравнений 3 из 3', page)
+        self.assertIn('Повторные ответы 2xx по обоим путям — 1', page)
         self.assertNotIn('следующая порция', page.lower())
         reversed_pair = dict(batch_data, interfaces=['vpn', 'wan'])
         self.assertEqual(read_maintenance_report(batch, now.isoformat(), reversed_pair)['states']['example.com'],

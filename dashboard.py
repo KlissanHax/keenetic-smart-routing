@@ -203,6 +203,7 @@ def read_maintenance_report(path, now, data=None):
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
             'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid'],
             'next_offset': next_offset if all_samples_recorded else None, 'details': details,
+            'recorded_count': sum(len(row['comparisons']) for row in data['results']),
             'snapshot_fingerprint': fingerprint, 'needs_repeat': needs_repeat}
 
 
@@ -868,6 +869,21 @@ class Handler(BaseHTTPRequestHandler):
                                      '. Числа могут не совпадать с текущим состоянием роутера.</p>')
                     if not same_snapshot:
                         batch_message += '<p>Снимок в отчёте не совпал или не указан; результаты к списку не привязаны.</p>'
+                    else:
+                        reason = {'completed': 'цикл завершён', 'time_limit': 'истекло время',
+                                  'interrupted': 'прервано', 'clock_changed': 'изменились часы'}[batch['reason']]
+                        counts = list(batch['states'].values())
+                        batch_message += (
+                            '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +
+                            '</h2><p>Состояние по отчёту — ' + reason + '. Записано сравнений ' +
+                            str(batch['recorded_count']) + ' из ' + str(3 * len(counts)) +
+                            '. Количество записей не гарантирует качество проверки.</p>'
+                            '<ul><li>Повторные ответы 2xx по обоим путям — ' +
+                            str(counts.count('repeated_root_responses_review_manually')) +
+                            '</li><li>Повторные различия — ' +
+                            str(counts.count('repeated_difference_review_manually')) +
+                            '</li><li>Ограничение частоты запросов (429) — ' +
+                            str(counts.count('rate_limited')) + '</li></ul>')
                     if same_snapshot and batch['reason'] in ('interrupted', 'time_limit'):
                         try:
                             _, resume = resume_plan(saved_snapshot, batch['source_group'], report_data, now)
@@ -930,7 +946,11 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             notes.append('отчёт ревизии не подтверждает восстановление')
                     rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')
+                excluded = len(group['excluded_entries'])
+                free = max(0, 300 - len(rows) - excluded)
                 groups.append('<h2>' + escape(name) + '</h2><p>Записей: ' + str(len(rows)) +
+                              '; исключений: ' + str(excluded) +
+                              '; свободных строк по оценке сканера: ' + str(free) +
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
                               '</p><ul>' + ''.join(rows) + '</ul>')
             body = ('<h1>Подготовка ревизии списков</h1><p>Сохранённый снимок: ' + escape(snapshot['created_at']) +
