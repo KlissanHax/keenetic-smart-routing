@@ -10,7 +10,7 @@ from unittest.mock import patch
 import sys
 
 from inventory_diff import dns_configuration_revision
-from manual_apply import apply, main, prepare, proposal, check_proposal
+from manual_apply import apply, main, prepare, proposal, check_proposal, run_with_result_file
 
 
 def snapshot(entries=None, interface='Wireguard0'):
@@ -19,6 +19,44 @@ def snapshot(entries=None, interface='Wireguard0'):
 
 
 class ManualApplyTests(unittest.TestCase):
+    def test_result_file_is_reserved_and_verified(self):
+        outcome = {'status': 'observed_after_command_error', 'network_changes': True}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'receipt'
+            def operation():
+                self.assertTrue(path.exists())
+                return outcome
+            self.assertEqual(run_with_result_file(path, operation), (outcome, True))
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), outcome)
+            with self.assertRaises(FileExistsError):
+                run_with_result_file(path, self.fail)
+            with patch('manual_apply.os.fsync', side_effect=OSError('full')):
+                self.assertEqual(run_with_result_file(Path(directory) / 'new', lambda: outcome), (outcome, False))
+
+    def test_backup_io_failure_never_changes_dns(self):
+        before = snapshot()
+        for failure in (patch('private_file.os.fsync', side_effect=OSError('full')),
+                        patch('manual_apply.load_snapshot', return_value=snapshot(['other.example']))):
+            with failure, tempfile.TemporaryDirectory() as directory, self.assertRaises((ValueError, OSError)):
+                apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(before),
+                      Path(directory) / 'backup', read=lambda **_: before, command=self.fail, lock=nullcontext)
+
+    def test_cli_preserves_receipt_on_output_failure(self):
+        result = {'status': 'saved_dns_fields_match', 'receipt': {'kind': 'manual-add-v1'}}
+        with tempfile.TemporaryDirectory() as directory:
+            args = ['manual_apply.py', '--group', 'vpn', '--interface', 'WG', '--domain', 'new.example',
+                    '--apply', '--expected-revision', 'a' * 64, '--backup', str(Path(directory) / 'before'),
+                    '--result-out', str(Path(directory) / 'result')]
+            output = StringIO()
+            with patch.object(sys, 'argv', args), patch('manual_apply.apply', return_value=result) as write, \
+                    patch('manual_apply.os.geteuid', return_value=0, create=True), \
+                    patch('manual_apply.os.fsync', side_effect=OSError('full')), \
+                    redirect_stderr(StringIO()), redirect_stdout(output), self.assertRaises(SystemExit) as exc:
+                main()
+            self.assertEqual(exc.exception.code, 3)
+            write.assert_called_once()
+            self.assertEqual(json.loads(output.getvalue()), result)
+
     def test_proposal_cli_only_reads_current_dns(self):
         inventory = snapshot(['private.example'])
         data = proposal(prepare(inventory, 'vpn', 'Wireguard0', 'new.example'))

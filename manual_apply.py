@@ -167,7 +167,9 @@ def _commit_change(before, expected, backup_path, read, command, change):
     expected_revision = dns_configuration_revision(before)
     if normalize(read(source='sc')) != normalize(before):
         raise ValueError('unsaved DNS changes exist')
-    write_private_new(backup_path, json.dumps(before, ensure_ascii=False, indent=2) + '\n')
+    write_private_new(backup_path, json.dumps(before, ensure_ascii=False, indent=2) + '\n', sync=True)
+    if load_snapshot(backup_path) != before:
+        raise ValueError('backup did not round-trip')
     latest = read(source='rc')
     if dns_configuration_revision(latest) != expected_revision:
         raise ValueError('DNS configuration changed after backup')
@@ -207,6 +209,28 @@ def _commit_change(before, expected, backup_path, read, command, change):
             'actual_route_verified': False}
 
 
+def run_with_result_file(path, operation):
+    """Reserve a private output before mutation. Keep the receipt on stdout on write failure."""
+    if path is None:
+        return operation(), None
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+    fd = os.open(path, flags, 0o600)
+    result = None
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as target:
+            result = operation()
+            target.write(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+            target.flush()
+            os.fsync(target.fileno())
+        if load_snapshot(path) != result:
+            return result, False
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        if result is None:
+            raise
+        return result, False
+    return result, True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--group')
@@ -217,9 +241,13 @@ def main():
     parser.add_argument('--expected-revision', help='DNS configuration revision from the preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
     parser.add_argument('--undo', type=Path, help='original backup from the successful addition')
+    parser.add_argument('--result-out', type=Path, help='new private JSON operation result for later review or undo')
     parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
     args = parser.parse_args()
     try:
+        if args.result_out is not None:
+            if not args.apply or args.backup is None or args.result_out.resolve() == args.backup.resolve():
+                parser.error('result output requires apply and a separate backup path')
         if args.proposal is not None:
             if any(value is not None for value in (args.undo, args.result, args.group, args.interface,
                                                     args.domain, args.expected_revision, args.backup)) or args.apply:
@@ -246,7 +274,9 @@ def main():
             if not hasattr(os, 'geteuid') or os.geteuid() != 0:
                 raise ValueError('applying requires router administrator access')
             params = (args.group, args.interface, args.domain, args.expected_revision, args.backup)
-            result = undo(original, receipt, *params) if args.undo else apply(*params)
+            def operation():
+                return undo(original, receipt, *params) if args.undo else apply(*params)
+            result, recorded = run_with_result_file(args.result_out, operation)
         else:
             if args.expected_revision or args.backup is not None:
                 raise ValueError('revision and backup are only used with apply')
@@ -254,6 +284,8 @@ def main():
             params = (args.group, args.interface, args.domain)
             result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        if args.apply and recorded is False:
+            parser.exit(3, 'Result file could not be verified. Preserve JSON from stdout and inspect state. Do not retry blindly.\n')
         return 0 if not args.apply or result['status'] in ('already_present', 'saved_dns_fields_match') else 2
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, 'Manual apply failed: ' + type(exc).__name__ + '\n')
