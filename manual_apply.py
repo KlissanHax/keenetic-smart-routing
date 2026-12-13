@@ -31,7 +31,15 @@ def prepare(snapshot, group, interface, domain):
     if not any(route.get('interface') == interface for route in routes):
         raise ValueError('group is not routed through the selected interface')
     already_present = domain in target['entries']
-    if not already_present and len(target['entries']) >= 300:
+    if not already_present:
+        for other in groups.values():
+            for field in ('entries', 'excluded_entries'):
+                for entry in other[field]:
+                    existing = entry.lower().rstrip('.')
+                    if (domain == existing or domain.endswith('.' + existing)
+                            or existing.endswith('.' + domain)):
+                        raise ValueError('domain overlaps an existing inclusion or exclusion')
+    if not already_present and len(target['entries']) + len(target['excluded_entries']) >= 300:
         raise ValueError('group already has 300 entries')
     return {'group': group, 'domain': domain, 'interface': interface, 'routes': routes,
             'already_present': already_present, 'dns_configuration_revision': dns_configuration_revision(snapshot),
@@ -78,6 +86,8 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
         raise ValueError('DNS configuration changed since preview')
     if plan['already_present']:
         return {'status': 'already_present', 'network_changes': False, 'saved_state_verified': False}
+    if normalize(read(source='sc')) != normalize(before):
+        raise ValueError('unsaved DNS changes exist')
     write_private_new(backup_path, json.dumps(before, ensure_ascii=False, indent=2) + '\n')
     latest = read(source='rc')
     if dns_configuration_revision(latest) != expected_revision:
@@ -91,12 +101,17 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
     try:
         after = read(source='rc')
         observed = normalize(after)
-    except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+    except (OSError, ValueError, UnicodeError, TypeError, OverflowError, subprocess.TimeoutExpired):
         return {'status': 'write_result_unknown', 'network_changes': None, 'saved_state_verified': False}
     if observed != expected:
         return {'status': 'unexpected_or_missing_change', 'network_changes': None, 'saved_state_verified': False}
     if not command_ok:
         return {'status': 'observed_after_command_error', 'network_changes': True, 'saved_state_verified': False}
+    try:
+        if normalize(read(source='sc')) != normalize(before) or normalize(read(source='rc')) != expected:
+            return {'status': 'conflict_before_save', 'network_changes': None, 'saved_state_verified': False}
+    except (OSError, ValueError, UnicodeError, TypeError, OverflowError, subprocess.TimeoutExpired):
+        return {'status': 'pre_save_check_failed', 'network_changes': None, 'saved_state_verified': False}
     try:
         save_ok = command('system configuration save')
     except (OSError, subprocess.TimeoutExpired):
@@ -107,7 +122,7 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
         saved = read(source='sc')
         current = read(source='rc')
         verified = normalize(saved) == expected and normalize(current) == expected
-    except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+    except (OSError, ValueError, UnicodeError, TypeError, OverflowError, subprocess.TimeoutExpired):
         return {'status': 'save_result_unknown', 'network_changes': True, 'saved_state_verified': False}
     return {'status': 'saved_dns_fields_match' if verified else 'save_result_unknown',
             'network_changes': True, 'saved_state_verified': verified,
