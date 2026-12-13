@@ -173,6 +173,21 @@ class DashboardTests(unittest.TestCase):
                                          body='token=' + self.server.pending_selection + '&manual_domain=' + name)
             self.assertEqual(code, 200)
             self.assertEqual('dns-preview-v1' in page, name == 'new.example')
+            if name != 'new.example':
+                self.assertIsNone(self.server.pending_proposal)
+                continue
+            token = self.server.pending_proposal[0]
+            self.assertIn('action="/proposal"', page)
+            self.assertIn(token, page)
+            self.assertEqual(self.request('POST', '/proposal', headers=dict(headers, Origin='https://example.com'),
+                                          body='token=' + token)[0], 403)
+            status, received, raw = self.request('POST', '/proposal', headers=headers, body='token=' + token)
+            self.assertEqual(status, 200)
+            self.assertEqual(dict(received)['Cache-Control'], 'no-store')
+            self.assertEqual(dict(received)['Content-Disposition'], 'attachment; filename="proposal.json"')
+            self.assertEqual(json.loads(raw)['domain'], name)
+            self.assertFalse(json.loads(raw)['network_changes'])
+            self.assertEqual(self.request('POST', '/proposal', headers=headers, body='token=' + token)[0], 403)
 
     def test_manual_domain_has_separate_preview_and_refuses_ru(self):
         self.assertIn('/manual', self.request()[2])

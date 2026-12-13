@@ -51,7 +51,12 @@ CONTROL_STYLE = ('<!doctype html><html lang="ru"><meta charset="utf-8">'
                  'max-width:760px;margin:3rem auto;padding:0 1.5rem;line-height:1.55}'
                  'p{color:#c6d2dc}a{color:#9dc9ec}button{font:inherit;padding:.7rem 1rem;'
                  'background:#b7313b;color:white;border:0;border-radius:.4rem;cursor:pointer}'
-                 'form{margin:1.4rem 0}</style>')
+                 'form{margin:1.4rem 0}body{overflow-wrap:anywhere}button,input,textarea,select{max-width:100%;box-sizing:border-box}'
+                 'input:not([type=checkbox]):not([type=radio]),select,textarea{font:inherit;color:#edf2f6;background:#142533;'
+                 'border:1px solid #53697c;border-radius:.45rem;padding:.55rem .7rem}'
+                 'textarea{width:100%;font:14px ui-monospace,monospace}summary{cursor:pointer}'
+                 '@media(max-width:560px){body{margin:1rem auto;padding:0 .9rem}h1{font-size:1.5rem}h2{font-size:1.2rem}}'
+                 '</style>')
 
 
 REVIEW_STYLE = """<style>
@@ -607,6 +612,7 @@ class Dashboard(HTTPServer):
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.sequence_preview = None
+        self.pending_proposal = None
         self.pending_pause = None
         self.maintenance_stop_file = Path(maintenance_stop_file) if maintenance_stop_file else None
         if self.maintenance_stop_file is not None:
@@ -645,10 +651,14 @@ class Handler(BaseHTTPRequestHandler):
         # Paths and headers can contain private data; do not log requests.
         pass
 
-    def reply(self, status, body, referrer_policy='no-referrer'):
+    def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False):
         data = body.encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        if proposal_download:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="proposal.json"')
+        else:
+            self.send_header("Content-Type", "text/html; charset=utf-8")
         if status == 401:
             self.send_header("WWW-Authenticate", 'Basic realm="Scanner", charset="UTF-8"')
         self.send_header("Content-Length", str(len(data)))
@@ -1288,7 +1298,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == '/selection':
             return self.do_selection()
-        if self.path not in ('/stop', '/pause'):
+        if self.path not in ('/stop', '/pause', '/proposal'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -1310,7 +1320,9 @@ class Handler(BaseHTTPRequestHandler):
             form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=1)
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
-        if self.path == '/pause':
+        if self.path == '/proposal':
+            pending, self.server.pending_proposal = self.server.pending_proposal, None
+        elif self.path == '/pause':
             pending, self.server.pending_pause = self.server.pending_pause, None
         else:
             pending, self.server.pending_stop = self.server.pending_stop, None
@@ -1318,6 +1330,11 @@ class Handler(BaseHTTPRequestHandler):
                 or not re.fullmatch(r'[A-Za-z0-9_-]{43}', form[0][1])
                 or not secrets.compare_digest(form[0][1], pending[0])):
             return self.reply(403, 'Invalid confirmation')
+        if self.path == '/proposal':
+            _, payload, issued = pending
+            if not 0 <= time.monotonic() - issued <= 120:
+                return self.reply(409, CONTROL_STYLE + '<p>Срок скачивания истёк. Повторите предпросмотр.</p>')
+            return self.reply(200, payload + '\n', proposal_download=True)
         if self.path == '/pause':
             return self.request_pause(pending)
         current = self.current_control_instance()
@@ -1543,6 +1560,8 @@ class Handler(BaseHTTPRequestHandler):
                                escape(json.dumps(comparison_queue, ensure_ascii=False, indent=2)) + '</textarea></details>')
         else:
             comparison_html = '<p>Для подготовки ручного сравнения выбери не более трёх доменов.</p>'
+        self.server.pending_proposal = None
+        proposal_text = None
         candidate_guard_html = ''
         if self.server.managed_declaration_path is not None and len(selected) == 1:
             try:
@@ -1585,14 +1604,7 @@ class Handler(BaseHTTPRequestHandler):
                                              'Это не проверка действующей конфигурации и не запуск записи.</p>')
                     flagged = set(candidate_check['blockers']).intersection(labels) - {'candidate_shared_ip_effects_not_verified'}
                     if not (base_findings or flagged or clustered or manual_plan['already_present']):
-                        payload = json.dumps(proposal(manual_plan), ensure_ascii=False, indent=2)
-                        candidate_guard_html += (
-                            '<details><summary>Передать домен для сверки с роутером</summary>'
-                            '<p>Сохраните текст в локальный файл proposal.json. На роутере команда '
-                            '<code>python3 manual_apply.py --proposal proposal.json</code> сверит текущие поля DNS. '
-                            'Она не добавит домен и не подтвердит блокировку. Файл содержит выбранное имя.</p>'
-                            '<textarea readonly rows="10" style="width:100%;box-sizing:border-box" '
-                            'aria-label="Данные для сверки">' + escape(payload) + '</textarea></details>')
+                        proposal_text = json.dumps(proposal(manual_plan), ensure_ascii=False, indent=2)
                 except RuleConflict as conflict:
                     kind = 'исключение' if conflict.excluded else 'включение'
                     candidate_guard_html += ('<p>Добавление остановлено. В группе <code>' +
@@ -1692,6 +1704,19 @@ class Handler(BaseHTTPRequestHandler):
                         verification_html += '<p>Не удалось разобрать операцию; повтор команды и автоматический откат не разрешены.</p>'
             except (OSError, UnicodeError, ValueError, TypeError):
                 verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
+        if proposal_text and not dns_overlap_html and not runtime_overlap_html:
+            download_token = secrets.token_urlsafe(32)
+            self.server.pending_proposal = (download_token, proposal_text, time.monotonic())
+            candidate_guard_html += (
+                '<h2>Сверка с роутером</h2><p>Файл содержит выбранный домен и параметры группы. '
+                'Ссылка действует две минуты, один раз. Храните файл локально.</p>'
+                '<form method="post" action="/proposal"><input type="hidden" name="token" value="' +
+                download_token + '"><button style="background:#126654" type="submit">Скачать proposal.json</button></form>'
+                '<details><summary>Посмотреть данные и команду</summary>'
+                '<p>На роутере команда <code>python3 manual_apply.py --proposal proposal.json</code> '
+                'сверит текущие поля DNS. Она не добавит домен и не подтвердит блокировку.</p>'
+                '<textarea readonly rows="10" style="width:100%;box-sizing:border-box" '
+                'aria-label="Данные для сверки">' + escape(proposal_text) + '</textarea></details>')
         return self.reply(200, CONTROL_STYLE + '<h1>Предпросмотр</h1><p>Проверь ширину правил и пересечения '
                           'перед ручным импортом. Настройки не изменены; файл не создан.</p>'
                           + ('<p>' + escape(confirmation_warning) + '</p>' if confirmation_warning else '')
@@ -1700,7 +1725,7 @@ class Handler(BaseHTTPRequestHandler):
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
                           '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
                           '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + dns_overlap_html + runtime_overlap_html + verification_html +
-                          '<p><a href="/selection">Назад</a></p>')
+                          '<p><a href="/selection">Назад</a></p>', referrer_policy='same-origin')
 
 
 def serve_bounded(server, seconds, clock=time.monotonic):
