@@ -179,6 +179,15 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
         self.assertIn('проверок: 3', page)
         self.assertNotIn('следующая порция', page.lower())
+        reversed_pair = dict(batch_data, interfaces=['vpn', 'wan'])
+        self.assertEqual(read_maintenance_report(batch, now.isoformat(), reversed_pair)['states']['example.com'],
+                         'incomparable')
+        for bad in (True, 299, 601):
+            with self.assertRaises(ValueError):
+                read_maintenance_report(batch, now.isoformat(), dict(batch_data, spacing_seconds=bad))
+        strict = dict(batch_data, spacing_seconds=600)
+        self.assertNotEqual(read_maintenance_report(batch, now.isoformat(), strict)['states']['example.com'],
+                            'repeated_root_responses_review_manually')
         invalid = json.loads(json.dumps(batch_data))
         invalid['results'][0]['comparisons'][1]['egress_distinct'] = False
         batch.write_text(json.dumps(invalid), encoding='utf-8')

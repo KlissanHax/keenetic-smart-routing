@@ -144,6 +144,13 @@ def read_maintenance_report(path, now, data=None):
             raise ValueError('invalid next batch offset')
     elif next_offset is not None:
         raise ValueError('next batch offset without a window')
+    spacing = data.get('spacing_seconds', 300)
+    pair = data.get('interfaces')
+    if type(spacing) is not int or not 300 <= spacing <= 600:
+        raise ValueError('invalid comparison interval')
+    if pair is not None and (not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1]
+                             or not all(isinstance(v, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', v) for v in pair)):
+        raise ValueError('invalid comparison interfaces')
     states, details = {}, {}
     all_samples_recorded = data['reason'] == 'completed'
     needs_repeat = 0
@@ -172,7 +179,12 @@ def read_maintenance_report(path, now, data=None):
                   'review': {'network_changes': False, 'automatically_approved': False,
                              'blocking_confirmed': False}, 'comparisons': comparisons}
         try:
-            review = assess_recovery(series, now)
+            review = assess_recovery(series, now, spacing_seconds=spacing)
+            observed_pair = [obs['interface'] for obs in comparisons[0]['observations']]
+            if pair is None:
+                pair = observed_pair
+            if pair != observed_pair:
+                raise ValueError('comparison interfaces differ from report')
         except (ValueError, TypeError, OverflowError):
             states[row['domain']] = 'incomparable'
             all_samples_recorded = False
