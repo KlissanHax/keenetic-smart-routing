@@ -54,6 +54,45 @@ CONTROL_STYLE = ('<!doctype html><html lang="ru"><meta charset="utf-8">'
                  'form{margin:1.4rem 0}</style>')
 
 
+REVIEW_STYLE = """<style>
+body{max-width:980px;overflow-wrap:anywhere;margin:1.75rem auto}
+nav.review{display:flex;flex-wrap:wrap;gap:.55rem;margin:1rem 0}
+nav.review a{background:#203345;color:#cae4ff;padding:.45rem .8rem;border-radius:.5rem;text-decoration:none}
+nav.review a:hover,summary:hover{background:#2a4257}
+.review-group{background:#15232f;border:1px solid #314555;border-radius:14px;padding:1rem;margin:1.25rem 0}
+.review-group h2{margin:0;font:600 1.15rem system-ui}
+.review-group p{font-size:.88rem;margin:.5rem 0 1rem}
+.review-group ul{list-style:none;padding:0;margin:0}
+.review-group li{border-top:1px solid #314555;padding:.65rem .5rem}
+.review-group small{display:block;color:#b8cdda;margin-top:.25rem}
+.review-group code{color:#e8f4ff;font-size:.95rem}
+.review-group summary{cursor:pointer;padding:.65rem .5rem;border-radius:.4rem;color:#bedaf0}
+.review-group summary strong{float:right;font-variant-numeric:tabular-nums}
+.review-group details[open] summary{color:#8ae3cf}
+.review-group details[open].attention summary{color:#ffd590}
+:focus-visible{outline:2px solid #8ae3cf;outline-offset:3px}
+@media(max-width:560px){body{padding:0 .8rem;font-size:15px}h1{font-size:1.5rem}.review-group{padding:.75rem}}
+</style>"""
+
+
+def review_sections(buckets):
+    labels = [('conflict', 'Расхождения между отчётами'), ('difference', 'Повторяющиеся различия'), ('recovery', 'Возможное восстановление'),
+              ('limited', 'Сервер ограничил запросы'), ('unclear', 'Недостаточно данных'),
+              ('special', 'Исключены из обычных проверок'), ('scope', 'Общие платформы и игры'),
+              ('other', 'Остальные домены')]
+    sections = []
+    for key, label in labels:
+        rows = buckets.get(key, [])
+        if not rows:
+            continue
+        attributes = ' open class="attention"' if key in ('conflict', 'difference', 'limited') else ''
+        if key == 'recovery':
+            attributes = ' open'
+        sections.append('<details' + attributes + '><summary><strong>' + str(len(rows)) +
+                        '</strong>' + label + '</summary><ul>' + ''.join(rows) + '</ul></details>')
+    return ''.join(sections)
+
+
 def read_inventory_summary(path):
     data = read_bounded_file(path, MAX_INVENTORY_BYTES)
     item = json.loads(data.decode('utf-8-sig'))
@@ -939,10 +978,14 @@ class Handler(BaseHTTPRequestHandler):
                     batch = None
                     batch_message = '<p>Сохранённый отчёт ревизии недоступен или недействителен.</p>'
             groups = []
+            links = []
             for name, group in sorted(snapshot['groups'].items()):
-                rows = []
+                buckets = {}
+                anchor = 'group-' + str(len(groups))
+                links.append('<a href="#' + anchor + '">' + escape(name) + '</a>')
                 for entry in sorted(group['entries']):
-                    notes = ['проверка на этой странице не запускалась']
+                    notes = []
+                    category = 'special'
                     if excluded_from_vpn(entry):
                         notes.append('.ru — проверить как исключение для VPN')
                     elif onion_name(entry):
@@ -952,40 +995,60 @@ class Handler(BaseHTTPRequestHandler):
                             if domain_name(entry) != entry:
                                 notes.append('нестандартная запись — ручная проверка')
                             else:
+                                category = 'other'
                                 if shared_platform_scope(entry):
+                                    category = 'scope'
                                     notes.append('общая платформа — возможны другие сервисы')
                                 if gaming_platform_scope(entry):
+                                    category = 'scope'
                                     notes.append('игровой сервис — функции могут различаться')
                         except ValueError:
                             notes.append('необычная запись — ручная проверка')
                     if recovery and recovery['domain'] == entry:
                         if recovery['state'] == 'repeated_root_responses_review_manually':
+                            category = 'recovery'
                             notes.append('в истории есть разнесённые ответы 2xx — ручная проверка; удаление не подтверждено')
                         elif recovery['state'] == 'repeated_difference_review_manually':
+                            category = 'difference'
                             notes.append('повторяющийся сбой на первом пути — ручная проверка; причина не установлена')
                         else:
+                            category = 'unclear'
                             notes.append('сохранённой серии недостаточно для вывода о восстановлении')
                     if batch and same_snapshot and batch['source_group'] == name and entry in batch['states']:
                         if batch['states'][entry] == 'repeated_root_responses_review_manually':
+                            category = 'recovery'
                             info = batch['details'][entry]
                             notes.append('в отчёте ревизии разнесённые ответы 2xx — ручная проверка; '
                                          'удаление не подтверждено; проверок: ' + str(info['sample_count']) +
                                          ', от ' + info['first_started_at'] + ' до ' + info['last_started_at'])
                         elif batch['states'][entry] == 'repeated_difference_review_manually':
+                            category = 'difference'
                             notes.append('повторяющийся сбой на первом пути — ручная проверка; причина не установлена')
                         elif batch['states'][entry] == 'rate_limited':
+                            category = 'limited'
                             notes.append('сервер ответил 429: дальнейшие пробы этого домена прекращены; нужна ручная проверка')
                         else:
+                            category = 'unclear'
                             notes.append('отчёт ревизии не подтверждает восстановление')
-                    rows.append('<li>' + escape(entry) + ' — ' + escape('; '.join(notes)) + '</li>')
+                        if (recovery and recovery['domain'] == entry and
+                                {recovery['state'], batch['states'][entry]} ==
+                                {'repeated_root_responses_review_manually', 'repeated_difference_review_manually'}):
+                            category = 'conflict'
+                            notes.append('результаты расходятся — повторить проверку в одинаковых условиях')
+                    description = '<small>' + escape('; '.join(notes)) + '</small>' if notes else ''
+                    buckets.setdefault(category, []).append('<li><code>' + escape(entry) + '</code>' +
+                                                            description + '</li>')
                 excluded = len(group['excluded_entries'])
-                free = max(0, 300 - len(rows) - excluded)
-                groups.append('<h2>' + escape(name) + '</h2><p>Записей: ' + str(len(rows)) +
-                              '; исключений: ' + str(excluded) +
+                count = len(group['entries'])
+                free = max(0, 300 - count - excluded)
+                groups.append('<section class="review-group" id="' + anchor + '"><h2>' + escape(name) +
+                              '</h2><p>Записей: ' + str(count) + '; исключений: ' + str(excluded) +
                               '; свободных строк по оценке сканера: ' + str(free) +
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
-                              '</p><ul>' + ''.join(rows) + '</ul>')
-            body = ('<h1>Подготовка ревизии списков</h1><p>Сохранённый снимок: ' + escape(snapshot['created_at']) +
+                              '</p>' + review_sections(buckets) + '</section>')
+            navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
+            body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a><a href="/manual">Ввести домен</a></nav>'
+                    '<h1>Ревизия списков</h1><p>Сохранённый снимок: ' + escape(snapshot['created_at']) +
                     '. Это не текущее состояние роутера. Показаны все группы, а не только VPN.</p>'
                     '<p>При открытии этой страницы сетевые проверки доменов не выполнялись, '
                     'маршруты и списки не менялись. Один ответ сайта не подтверждает работу всего сервиса. '
@@ -993,7 +1056,7 @@ class Handler(BaseHTTPRequestHandler):
                     'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
                     'маршрут или работоспособность всего сервиса.</p>' +
                     ('<p><a href="/pause">Приостановить ревизию</a></p>' if self.server.maintenance_stop_file else '') +
-                    sequence_html + recovery_message + batch_message + removal_message + ''.join(groups) +
+                    sequence_html + recovery_message + batch_message + removal_message + navigation + ''.join(groups) +
                     ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
                      if self.server.dns_overlap_paths else '') + '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)

@@ -182,6 +182,13 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('vpn&lt;script&gt;', page)
         self.assertNotIn('excluded.example.com', page)
         self.assertIn('Уникальных подходящих имён — 2', page)
+        self.assertIn('href="#group-0"', page)
+        self.assertIn('id="group-0"', page)
+        self.assertIn('Исключены из обычных проверок', page)
+        self.assertIn('Общие платформы и игры', page)
+        self.assertIn('Остальные домены', page)
+        for name in snapshot['groups'][0]['entries']:
+            self.assertEqual(page.count('<code>' + name + '</code>'), 1)
         self.assertIn('исключений: 1; свободных строк по оценке сканера: 296', page)
         self.assertEqual(path.read_bytes(), before)
         self.assertIn('/maintenance', self.request()[2])
@@ -296,6 +303,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(denied_review['next_offset'])
         self.assertEqual(denied_review['states']['example.com'], 'repeated_difference_review_manually')
         self.assertIn('повторяющийся сбой на первом пути', self.request(path='/maintenance')[2])
+        self.server.confirmation_path = history
+        conflict = self.request(path='/maintenance')[2]
+        self.assertIn('Расхождения между отчётами', conflict)
+        self.assertIn('повторить проверку в одинаковых условиях', conflict)
+        self.server.confirmation_path = None
         limited = json.loads(json.dumps(batch_data))
         limited['results'][0]['error_type'] = 'RateLimited'
         limited['results'][0]['comparisons'] = limited['results'][0]['comparisons'][:1]
