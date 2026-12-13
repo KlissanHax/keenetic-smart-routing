@@ -33,7 +33,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
-from maintenance_scan import resume_plan
+from maintenance_scan import resume_plan, prepare as prepare_batch
 from manual_apply import RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
@@ -799,6 +799,17 @@ class Handler(BaseHTTPRequestHandler):
                     now = datetime.now(timezone.utc)
                     batch = read_maintenance_report(self.server.maintenance_report_path, now.isoformat(), report_data)
                     same_snapshot = batch['snapshot_fingerprint'] is not None and batch['snapshot_fingerprint'] == snapshot['fingerprint']
+                    if same_snapshot:
+                        saved_snapshot = load_snapshot(self.server.inventory_full_path)
+                        offset = report_data.get('window_offset')
+                        expected = prepare_batch(saved_snapshot, batch['source_group'],
+                                                 list(batch['states']) if offset is None else None,
+                                                 0 if offset is None else offset)
+                        if (expected['selected'] != list(batch['states']) or
+                                any(expected[key] != report_data.get(key) for key in
+                                    ('snapshot_fingerprint', 'eligible_total', 'not_selected',
+                                     'skipped_special_or_invalid', 'window_offset', 'next_offset'))):
+                            raise ValueError('maintenance batch does not match snapshot')
                     batch_message = ('<p>В сохранённом отчёте: выбранных имён ' + str(len(batch['states'])) +
                                      ', остальных подходящих в том снимке ' + str(batch['not_selected']) +
                                      ', особых или неподходящих ' + str(batch['skipped_special_or_invalid']) +
@@ -807,9 +818,6 @@ class Handler(BaseHTTPRequestHandler):
                         batch_message += '<p>Снимок в отчёте не совпал или не указан; результаты к списку не привязаны.</p>'
                     if same_snapshot and batch['reason'] in ('interrupted', 'time_limit'):
                         try:
-                            saved_snapshot = load_snapshot(self.server.inventory_full_path)
-                            if snapshot_fingerprint(saved_snapshot) != snapshot['fingerprint']:
-                                raise ValueError('snapshot changed during display')
                             _, resume = resume_plan(saved_snapshot, batch['source_group'], report_data, now)
                             remaining = sum(3 - len(items) for name, items in resume['histories'].items()
                                             if name not in resume['errors'])
@@ -828,6 +836,7 @@ class Handler(BaseHTTPRequestHandler):
                     if batch['source_group'] not in snapshot['groups']:
                         batch_message += '<p>Группа из отчёта отсутствует в сохранённом снимке; результаты не сопоставлены.</p>'
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                    batch = None
                     batch_message = '<p>Сохранённый отчёт ревизии недоступен или недействителен.</p>'
             groups = []
             for name, group in sorted(snapshot['groups'].items()):

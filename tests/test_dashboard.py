@@ -155,9 +155,30 @@ class DashboardTests(unittest.TestCase):
         self.server.confirmation_path = None
         self.server.maintenance_report_path = batch
         page = self.request(path='/maintenance')[2]
+        self.assertIn('отчёт ревизии недоступен', page)
+        self.assertNotIn('следующая порция', page.lower())
+        self.assertNotIn('в отчёте ревизии разнесённые ответы 2xx', page)
+        original = path.read_bytes()
+        large = json.loads(original)
+        names = ['site%02d.example.com' % n for n in range(31)]
+        large['groups'][0]['entries'] = names
+        path.write_text(json.dumps(large), encoding='utf-8')
+        full = dict(batch_data, eligible_total=31, next_offset=30, snapshot_fingerprint=snapshot_fingerprint(large),
+                    results=[{'domain': name, 'error_type': None,
+                              'comparisons': [dict(item, domain=name) for item in comparisons]}
+                             for name in names[:30]])
+        batch.write_text(json.dumps(full), encoding='utf-8')
+        self.assertIn('следующая порция', self.request(path='/maintenance')[2].lower())
+        full['results'].reverse()
+        batch.write_text(json.dumps(full), encoding='utf-8')
+        self.assertNotIn('следующая порция', self.request(path='/maintenance')[2].lower())
+        path.write_bytes(original)
+        batch_data.update(eligible_total=1, not_selected=0, next_offset=None)
+        batch.write_text(json.dumps(batch_data), encoding='utf-8')
+        page = self.request(path='/maintenance')[2]
         self.assertIn('в отчёте ревизии разнесённые ответы 2xx', page)
         self.assertIn('проверок: 3', page)
-        self.assertIn('следующая порция', page.lower())
+        self.assertNotIn('следующая порция', page.lower())
         invalid = json.loads(json.dumps(batch_data))
         invalid['results'][0]['comparisons'][1]['egress_distinct'] = False
         batch.write_text(json.dumps(invalid), encoding='utf-8')
@@ -173,7 +194,7 @@ class DashboardTests(unittest.TestCase):
             comparison['observations'][0]['attempts'][0]['http_status'] = 403
         batch.write_text(json.dumps(denied), encoding='utf-8')
         denied_review = read_maintenance_report(batch, now.isoformat())
-        self.assertEqual(denied_review['next_offset'], 1)
+        self.assertIsNone(denied_review['next_offset'])
         self.assertEqual(denied_review['states']['example.com'], 'repeated_difference_review_manually')
         self.assertIn('повторяющийся сбой на первом пути', self.request(path='/maintenance')[2])
         limited = json.loads(json.dumps(batch_data))
