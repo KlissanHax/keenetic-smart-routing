@@ -181,7 +181,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('общая платформа', page)
         self.assertIn('vpn&lt;script&gt;', page)
         self.assertNotIn('excluded.example.com', page)
-        self.assertIn('Уникальных подходящих имён — 2', page)
+        self.assertIn('Уникальные имена</dt><dd>2', page)
         self.assertIn('href="#group-0"', page)
         self.assertIn('id="group-0"', page)
         self.assertIn('Исключены из обычных проверок', page)

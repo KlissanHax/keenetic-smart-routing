@@ -56,6 +56,15 @@ CONTROL_STYLE = ('<!doctype html><html lang="ru"><meta charset="utf-8">'
 
 REVIEW_STYLE = """<style>
 body{max-width:980px;overflow-wrap:anywhere;margin:1.75rem auto}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:.6rem;margin:1rem 0}
+.metrics div{background:#19303b;border-radius:.65rem;padding:.7rem 1rem}
+.metrics dt{color:#c4dbe3;font-size:.86rem}
+.metrics dd{margin:0;color:#91efdc;font-size:1.55rem;font-weight:650;font-variant-numeric:tabular-nums}
+.info summary{cursor:pointer;color:#aec6db}
+.info p{font-size:.9rem}
+h1{margin:.65rem 0 .25rem}
+.stamp{margin:0 0 .75rem;color:#afc2d0;font-size:.9rem}
+@media(max-width:720px){.metrics{grid-template-columns:repeat(2,1fr)}}
 nav.review{display:flex;flex-wrap:wrap;gap:.55rem;margin:1rem 0}
 nav.review a{background:#203345;color:#cae4ff;padding:.45rem .8rem;border-radius:.5rem;text-decoration:none}
 nav.review a:hover,summary:hover{background:#2a4257}
@@ -881,11 +890,13 @@ class Handler(BaseHTTPRequestHandler):
             sequence_html = ''
             if snapshot['groups']:
                 overview = sequence_summary(snapshot['groups'], sorted(snapshot['groups']))
-                sequence_html = ('<h2>План по всем группам снимка</h2><p>Уникальных подходящих имён — ' +
-                                 str(overview['unique_domains']) + ', повторных строк в других группах — ' +
-                                 str(overview['duplicate_rows']) + '. Порций до 30 имён — ' +
-                                 str(len(overview['batches'])) + '. До ' + str(overview['maximum_comparisons']) +
-                                 ' сравнений с повторами. Это оценка, проверка не запущена.</p>')
+                metrics = [('Уникальные имена', overview['unique_domains']),
+                           ('Повторные строки', overview['duplicate_rows']),
+                           ('Порции до 30 имён', len(overview['batches'])),
+                           ('Макс. сравнений', overview['maximum_comparisons'])]
+                sequence_html = ('<dl class="metrics">' +
+                                 ''.join('<div><dt>' + label + '</dt><dd>' + str(value) + '</dd></div>'
+                                         for label, value in metrics) + '</dl>')
             if self.server.sequence_preview is not None:
                 fingerprint, preview_html = self.server.sequence_preview
                 sequence_html += (preview_html if fingerprint == snapshot['fingerprint'] else
@@ -1048,13 +1059,14 @@ class Handler(BaseHTTPRequestHandler):
                               '</p>' + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a><a href="/manual">Ввести домен</a></nav>'
-                    '<h1>Ревизия списков</h1><p>Сохранённый снимок: ' + escape(snapshot['created_at']) +
-                    '. Это не текущее состояние роутера. Показаны все группы, а не только VPN.</p>'
-                    '<p>При открытии этой страницы сетевые проверки доменов не выполнялись, '
-                    'маршруты и списки не менялись. Один ответ сайта не подтверждает работу всего сервиса. '
-                    'Исключения из списков здесь не показаны. Может отображаться одна заранее сохранённая серия; '
-                    'её адреса, путь, часы и полнота не подтверждены. Отчёт ревизии также не подтверждает '
-                    'маршрут или работоспособность всего сервиса.</p>' +
+                    '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + escape(snapshot['created_at']) +
+                    '</p><details class="info"><summary>Как читать отчёт</summary>'
+                    '<p>Здесь показаны все группы снимка, включая группы без VPN. Это не текущее состояние роутера. '
+                    'При открытии страницы сетевые проверки доменов не выполнялись, списки и маршруты не менялись. '
+                    'Исключения учтены в оценке вместимости, их имена скрыты. Повторные строки считаются отдельно. '
+                    'План учитывает до трёх сравнений для каждой подходящей строки.</p>'
+                    '<p>Ответ главной страницы не подтверждает работу всего сервиса. Время замеров, '
+                    'маршруты пакетов и полнота истории независимо не проверялись.</p></details>' +
                     ('<p><a href="/pause">Приостановить ревизию</a></p>' if self.server.maintenance_stop_file else '') +
                     sequence_html + recovery_message + batch_message + removal_message + navigation + ''.join(groups) +
                     ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
