@@ -636,13 +636,18 @@ class Dashboard(HTTPServer):
         self.demo_mode = False
         self.pending_proposal = None
         self.pending_pause = None
+        self.pause_parent_identity = None
         self.maintenance_stop_file = Path(maintenance_stop_file) if maintenance_stop_file else None
         if self.maintenance_stop_file is not None:
             marker = self.maintenance_stop_file
             if (not marker.is_absolute() or not re.fullmatch(r'pause-[0-9a-f]{32}', marker.name)
                     or self.inventory_full_path is None or os.path.lexists(marker)):
                 raise ValueError('expected a new absolute maintenance pause path and full inventory')
-            os.close(open_control_dir(marker.parent))
+            fd = open_control_dir(marker.parent)
+            try:
+                self.pause_parent_identity = os.fstat(fd)
+            finally:
+                os.close(fd)
         self.pending_stop = None
         self.pending_selection = None
         self.stop_watched = None
@@ -905,6 +910,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             fd = open_control_dir(marker.parent)
             try:
+                identity = self.server.pause_parent_identity
+                if identity is None or not os.path.samestat(identity, os.fstat(fd)):
+                    raise ValueError('pause directory changed')
                 write_private_new(marker.name, 'pause\n', dir_fd=fd)
             finally:
                 os.close(fd)

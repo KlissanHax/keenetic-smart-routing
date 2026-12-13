@@ -151,6 +151,20 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertFalse(result['automatic_removal_allowed'])
         self.assertFalse(result['actual_route_verified'])
 
+    def test_pause_fails_closed_when_control_directory_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / 'control'
+            folder.mkdir()
+            identity = folder.stat()
+            marker = folder / 'pause'
+            self.assertFalse(stop_marker(marker, identity))
+            folder.rename(Path(work) / 'previous')
+            self.assertTrue(stop_marker(marker, identity))
+            folder.mkdir()
+            self.assertTrue(stop_marker(marker, identity))
+            marker.touch()
+            self.assertTrue(stop_marker(marker, folder.stat()))
+
     def test_marker_interrupts_wait_and_retains_resumable_sample(self):
         ticks, calls, base, probe = self.fixture()
         snap = snapshot(['a.example.com'])

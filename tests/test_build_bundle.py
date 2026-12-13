@@ -28,6 +28,12 @@ class BuildBundleTests(unittest.TestCase):
             data = json.loads(process.stdout)
             self.assertTrue(data['ok'])
             self.assertFalse(data['network_changes'])
+            demo = subprocess.run([sys.executable, '-B', 'demo_dashboard.py', '--check'], cwd=extracted,
+                                  capture_output=True, timeout=15, check=True)
+            self.assertIn(b'No server started', demo.stdout)
+            self.assertTrue((extracted / 'Start-Demo.cmd').is_file())
+            self.assertFalse(any(extracted.rglob('*.log')))
+            self.assertFalse(any(extracted.rglob('*.pyc')))
 
     def test_allowlist_excludes_private_files_and_is_deterministic(self):
         with tempfile.TemporaryDirectory() as directory:

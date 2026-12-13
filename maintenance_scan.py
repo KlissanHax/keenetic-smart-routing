@@ -339,12 +339,15 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                      'No route or list is changed; results require manual review.')}
 
 
-def stop_marker(path):
-    # No content read or follow of symlinks. Stop if the directory becomes inaccessible.
+def stop_marker(path, parent_identity=None):
+    """Stop when requested or when the operator's control directory is lost."""
     try:
-        path.lstat()
-    except FileNotFoundError:
-        return not path.parent.is_dir()
+        if parent_identity is not None and not os.path.samestat(parent_identity, path.parent.stat()):
+            return True
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return not path.parent.is_dir()
     except OSError:
         return True
     return True
@@ -419,11 +422,12 @@ def main():
             return 0
         if not args.out or not args.first_interface or not args.second_interface or os.path.lexists(args.out):
             raise ValueError('execution requires two interfaces and a new output file')
-        if args.stop_file and (stop_marker(args.stop_file) or args.stop_file.resolve() == args.out.resolve()):
+        parent_identity = args.stop_file.parent.stat() if args.stop_file else None
+        if args.stop_file and (stop_marker(args.stop_file, parent_identity) or args.stop_file.resolve() == args.out.resolve()):
             raise ValueError('stop path must be unused and distinct from report')
         result = run(plan, args.first_interface, args.second_interface, seconds=args.seconds,
                      spacing=resumed['spacing'] if resumed is not None else MIN_SPACING, resumed=resumed,
-                     stop_requested=(lambda: stop_marker(args.stop_file)) if args.stop_file else None,
+                     stop_requested=(lambda: stop_marker(args.stop_file, parent_identity)) if args.stop_file else None,
                      progress=print_progress if args.progress else None)
         output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
         if len(output.encode('utf-8')) > MAX_REPORT_BYTES:

@@ -30,6 +30,7 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(marker.exists())
         self.server.inventory_full_path = inventory
         self.server.maintenance_stop_file = marker
+        self.server.pause_parent_identity = marker.parent.stat()
         self.assertIn('href="/pause"', self.request(path='/maintenance')[2])
         self.assertEqual(self.request(path='/pause')[0], 200)
         token = self.server.pending_pause[0]
@@ -125,6 +126,7 @@ class DashboardTests(unittest.TestCase):
         token = 'token=' + self.server.pending_pause[0]
         with tempfile.TemporaryFile() as temp, patch('dashboard.write_private_new') as write, \
                 patch('dashboard.open_control_dir', side_effect=lambda _: os.dup(temp.fileno())) as directory:
+            self.server.pause_parent_identity = os.fstat(temp.fileno())
             self.assertEqual(self.request('POST', '/pause', headers=dict(headers, Origin='https://example.com'),
                                           body=token)[0], 403)
             write.assert_not_called()
