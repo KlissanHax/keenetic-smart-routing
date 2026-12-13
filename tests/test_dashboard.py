@@ -47,6 +47,41 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Dashboard(self.queue, inventory_full_path=inventory, maintenance_stop_file=marker)
 
+    def test_display_undo_only_with_consistent_receipt_and_running_snapshots(self):
+        from inventory_diff import dns_configuration_revision
+        root = Path(self.temp.name)
+        before, after, addition = root / 'before', root / 'after', root / 'addition'
+        data = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                'groups': [{'name': 'scanner', 'entries': [], 'excluded_entries': [],
+                            'routes': [{'interface': 'WG'}]}]}
+        before.write_text(json.dumps(data), encoding='utf-8')
+        original = dns_configuration_revision(data)
+        data['created_at'] = '2026-12-04T10:01:00+00:00'
+        data['groups'][0]['entries'] = ['new.example']
+        after.write_text(json.dumps(data), encoding='utf-8')
+        receipt = {'kind': 'manual-add-v1', 'domain': 'new.example', 'group': 'scanner',
+                   'interface': 'WG', 'before': original, 'after': dns_configuration_revision(data)}
+        result = {'status': 'saved_dns_fields_match', 'saved_state_verified': True,
+                  'actual_route_verified': False, 'network_changes': True, 'receipt': receipt}
+        addition.write_text(json.dumps(result), encoding='utf-8')
+        self.server.inventory_full_path, self.server.inventory_before_path = after, before
+        self.server.addition_result_path = addition
+        initial = [path.read_bytes() for path in (before, after, addition)]
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('При отмене останется строк: 0', page)
+        self.assertNotIn('action="/undo"', page)
+        self.assertEqual([path.read_bytes() for path in (before, after, addition)], initial)
+        for changes in ({'created_at': '2026-12-04T09:00:00+00:00'}, {'source_commands': []}):
+            after.write_text(json.dumps(dict(data, **changes)), encoding='utf-8')
+            self.assertIn('не прошли сверку', self.request(path='/maintenance')[2])
+        after.write_text(json.dumps(data), encoding='utf-8')
+        result['receipt']['group'] = '<script>'
+        addition.write_text(json.dumps(result), encoding='utf-8')
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('не прошли сверку', page)
+        self.assertNotIn('<script>', page)
+
     def test_sequence_preview_is_escaped_and_hidden_on_snapshot_change(self):
         path = Path(self.temp.name) / 'snapshot.json'
         data = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,

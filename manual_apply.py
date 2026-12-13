@@ -136,6 +136,21 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
     return result
 
 
+def read_receipt(path):
+    raw = read_bounded_file(path, 8192, require_stable=True)
+    data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+    if (not isinstance(data, dict) or data.get('status') != 'saved_dns_fields_match'
+            or data.get('saved_state_verified') is not True or data.get('network_changes') is not True
+            or data.get('actual_route_verified') is not False or not isinstance(data.get('receipt'), dict)):
+        raise ValueError('missing successful addition result')
+    receipt = data['receipt']
+    if (set(receipt) != {'kind', 'group', 'interface', 'domain', 'before', 'after'}
+            or receipt['kind'] != 'manual-add-v1'
+            or not all(isinstance(value, str) for value in receipt.values())):
+        raise ValueError('invalid addition receipt')
+    return receipt
+
+
 def undo_plan(original, current, receipt, group, interface, domain):
     plan = prepare(original, group, interface, domain)
     if plan['already_present']:
@@ -263,11 +278,7 @@ def main():
             raise ValueError('undo requires both original backup and result')
         if args.undo:
             original = load_snapshot(args.undo)
-            result = load_snapshot(args.result)
-            if (not isinstance(result, dict) or result.get('status') != 'saved_dns_fields_match'
-                    or result.get('saved_state_verified') is not True or result.get('network_changes') is not True):
-                raise ValueError('missing successful addition result')
-            receipt = result.get('receipt')
+            receipt = read_receipt(args.result)
         if args.apply:
             if not args.expected_revision or args.backup is None:
                 raise ValueError('apply requires the preview revision and a new backup path')

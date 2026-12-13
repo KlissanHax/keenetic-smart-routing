@@ -30,11 +30,11 @@ from mutation_audit import audit as audit_mutation
 from recovery_review import assess as assess_recovery
 from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name
 from passive_review import passive_choices
-from verify_import import verify as verify_import
+from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
-from manual_apply import proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
+from manual_apply import undo_plan, read_receipt, proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from private_file import write_private_new
@@ -573,6 +573,25 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
     return [line[:MAX_LOG_LINE_CHARS] for line in lines[-limit:]]
 
 
+def undo_preview(before_path, after_path, result_path, fingerprint):
+    try:
+        before = load_snapshot(before_path)
+        after = load_snapshot(after_path)
+        receipt = read_receipt(result_path)
+        if (snapshot_fingerprint(after) != fingerprint or snapshot_source(before) != 'rc'
+                or snapshot_source(after) != 'rc' or not timestamps_ordered(before, after)):
+            raise ValueError('incompatible snapshots')
+        plan = undo_plan(before, after, receipt, receipt['group'], receipt['interface'], receipt['domain'])
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError, OverflowError):
+        return ('<h2>Проверка отката</h2><p>Квитанция и снимки не прошли сверку. '
+                'Проверьте источник, время, состав списков и результат добавления. Удаление не предлагается.</p>')
+    return ('<h2>Проверка отката</h2><p>По сохранённым данным добавлено только '
+            '<code>' + escape(plan['domain']) + '</code> в группу <code>' + escape(plan['group']) +
+            '</code> через <code>' + escape(plan['interface']) + '</code>. При отмене останется строк: ' +
+            str(plan['rows_used'] - 1) + '.</p><p>Это предварительная сверка файлов. Подлинность квитанции '
+            'и состояние роутера не проверены. Перед удалением нужна повторная сверка на устройстве.</p>')
+
+
 def sequence_preview(inventory_path, group_names, paths):
     """Read the report chain once before serving, outside the control request loop."""
     checked_at = datetime.now(timezone.utc)
@@ -611,6 +630,7 @@ class Dashboard(HTTPServer):
         self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
+        self.addition_result_path = None
         self.sequence_preview = None
         self.pending_proposal = None
         self.pending_pause = None
@@ -914,7 +934,10 @@ class Handler(BaseHTTPRequestHandler):
             recovery, recovery_message = None, ''
             batch, batch_message = None, ''
             removal_message = ''
-            if self.server.inventory_before_path is not None:
+            if self.server.addition_result_path is not None:
+                removal_message = undo_preview(self.server.inventory_before_path, self.server.inventory_full_path,
+                                               self.server.addition_result_path, snapshot['fingerprint'])
+            elif self.server.inventory_before_path is not None:
                 try:
                     before = load_snapshot(self.server.inventory_before_path)
                     after = load_snapshot(self.server.inventory_full_path)
@@ -1759,6 +1782,7 @@ def main():
     parser.add_argument('--fqdn-runtime', type=Path, help='optional saved runtime FQDN address matches')
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
+    parser.add_argument('--addition-result', type=Path, help='trusted successful addition result for offline undo preview')
     parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
     parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
@@ -1784,6 +1808,8 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
+    if args.addition_result and not (args.inventory_before and args.inventory_full):
+        parser.error('addition result requires both before and full inventory snapshots')
     sequence = None
     if args.sequence_group or args.sequence_report:
         if not args.inventory_full or not args.sequence_group:
@@ -1793,6 +1819,7 @@ def main():
         except (ValueError, TypeError, OSError, OverflowError, RecursionError):
             parser.error('invalid review sequence or incompatible reports')
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
+    server.addition_result_path = args.addition_result
     server.sequence_preview = sequence
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
