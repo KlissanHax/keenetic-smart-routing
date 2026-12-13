@@ -23,7 +23,7 @@ from inventory_diff import load_snapshot, normalize, open_regular_file, read_bou
 from rule_review import at_or_below, review_groups
 from export_selection import domain_name
 from export_selection import make_selection
-from import_plan import capacity
+from import_plan import capacity, clustered_domains
 from managed_group_guard import inspect as inspect_managed_group
 from managed_group_guard import inspect_candidate as inspect_managed_candidate
 from mutation_audit import audit as audit_mutation
@@ -1424,6 +1424,11 @@ class Handler(BaseHTTPRequestHandler):
         uncertain_order = [name for name in selected if any(
             isinstance(entry, dict) and entry.get('domain') == name and entry.get('log_time_order_uncertain') is not False
             for entry in queue['candidates'])]
+        clustered = clustered_domains(queue, selected)
+        if clustered:
+            response_warning += (' За две минуты зафиксированы сбои нескольких доменов, включая ' +
+                                 ', '.join(clustered) + '. Возможна общая проблема сети. '
+                                 'Отложите добавление и повторите проверку позже.')
         if uncertain_order:
             response_warning += (' Порядок времени записей не подтверждён для: ' + ', '.join(uncertain_order) +
                                  '; последняя строка не обязательно является самой свежей проверкой.')

@@ -103,6 +103,19 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(self.request('POST', '/pause', headers=headers, body='token=' + token)[0], 409)
             write.assert_not_called()
 
+    def test_manual_input_keeps_outage_warning_without_listing_other_sites(self):
+        self.queue.write_text(json.dumps({'candidates': [
+            {'domain': name, 'decision': 'manual_review_only', 'clustered_failure': True}
+            for name in ('example.com', 'private.example')]}), encoding='utf-8')
+        self.request(path='/manual')
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        code, _, page = self.request('POST', '/selection', headers=headers,
+                                     body='token=' + self.server.pending_selection + '&manual_domain=example.com')
+        self.assertEqual(code, 200)
+        self.assertIn('Возможна общая проблема сети', page)
+        self.assertNotIn('private.example', page)
+
     def test_manual_candidate_shows_managed_group_warnings_without_writes(self):
         root = Path(self.temp.name)
         first, second, declaration = root / 'first.json', root / 'second.json', root / 'declaration.json'

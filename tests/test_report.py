@@ -12,6 +12,28 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_cluster_uses_latest_failures_and_exact_two_minute_window(self):
+        from review_queue import make_queue
+        def event(name, at, code='tcp_timeout'):
+            return line(name, [{'code': code}]).replace('12:00:00', at)
+        def marked(lines):
+            return {row['domain'] for row in report.summarize(lines)['domains'] if row['clustered_failure']}
+        entries = [event('a.one.example', '12:00:00'), event('b.one.example', '12:00:01'),
+                   event('two.example', '12:01:00', 'dns_error')]
+        self.assertFalse(marked(entries))
+        self.assertFalse(marked(entries + [event('three.example', '12:02:02')]))
+        failures = entries + [event('three.example', '12:02:00', 'tls_error')]
+        self.assertEqual(marked(failures), {'a.one.example', 'b.one.example', 'two.example', 'three.example'})
+        queue = make_queue(report.summarize(failures), minimum=1)
+        self.assertTrue(all(item['clustered_failure'] for item in queue['candidates']))
+        self.assertFalse(marked(failures + [event('three.example', '12:03:00', 'ok')]))
+        self.assertFalse(marked(list(reversed(failures))))
+        self.assertFalse(marked(failures + [event('four.example', 'not-time')]))
+
+    def test_http_refusals_do_not_count_as_connection_outages(self):
+        lines = [line(name, [{'http_status': 403}]) for name in ('one.example', 'two.example', 'three.example')]
+        self.assertFalse(any(row['clustered_failure'] for row in report.summarize(lines)['domains']))
+
     def test_inconsistent_http_attempts_are_not_reported_as_stable_denial(self):
         for statuses in ((403, 200), (503, 204), (200, 403)):
             with self.subTest(statuses=statuses):

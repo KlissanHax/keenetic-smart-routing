@@ -54,6 +54,39 @@ def verdict(result):
     return "needs_review"
 
 
+def clustered_failures(domains):
+    """Flag latest transport failures clustered in time, not the cause of the failures.
+
+    Two trailing labels are only a rough way to avoid counting many subdomains
+    of a service. They do not prove independent providers or ownership.
+    """
+    events = []
+    for name, item in domains.items():
+        if item['last_result'] not in ('dns_error', 'tcp_error', 'tls_error'):
+            continue
+        labels = name.lower().rstrip('.').split('.')
+        if (len(labels) < 2 or len(name) > 254 or labels[-1].isdigit()
+                or not all(re.fullmatch(r'[a-z0-9-]{1,63}', part) for part in labels)):
+            continue
+        events.append((item['last_time'], name, tuple(labels[-2:])))
+    events.sort()
+    suffixes = Counter()
+    flagged = set()
+    left = marked_until = 0
+    for right, (stamp, _, suffix) in enumerate(events):
+        suffixes[suffix] += 1
+        while (stamp - events[left][0]).total_seconds() > 120:
+            oldest = events[left][2]
+            suffixes[oldest] -= 1
+            if not suffixes[oldest]:
+                del suffixes[oldest]
+            left += 1
+        if len(suffixes) >= 3:
+            flagged.update(events[index][1] for index in range(max(left, marked_until), right + 1))
+            marked_until = right + 1
+    return flagged
+
+
 def summarize(lines):
     domains = defaultdict(lambda: {"counts": Counter(), "first": None, "last": None, "last_result": None})
     passive = defaultdict(Counter)
@@ -130,6 +163,7 @@ def summarize(lines):
             if last_result_time is not None and parsed_time < last_result_time:
                 global_time_order_uncertain = True
             last_result_time = parsed_time
+            item['last_time'] = parsed_time
         except ValueError:
             global_time_order_uncertain = True
         if item['first'] is None:
@@ -140,9 +174,11 @@ def summarize(lines):
         last_status = attempts[-1].get('http_status') if attempts and isinstance(attempts[-1], dict) else None
         item['last_attempt_http_status'] = (last_status if isinstance(last_status, int) and not isinstance(last_status, bool)
                                             and 100 <= last_status <= 599 else None)
+    clustered = set() if global_time_order_uncertain else clustered_failures(domains)
     return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
                          "last_attempt_http_status": item.get('last_attempt_http_status'),
                          "log_time_order_uncertain": global_time_order_uncertain,
+                         "clustered_failure": name in clustered,
                          "passive_dns_replies": dict(passive.get(name, {}))}
                         for name, item in sorted(domains.items())],
             "invalid_results": invalid,

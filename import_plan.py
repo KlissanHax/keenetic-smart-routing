@@ -11,6 +11,13 @@ from inventory_diff import load_snapshot, normalize, read_bounded_file
 from rule_review import review_groups
 
 
+def clustered_domains(queue, selected):
+    flagged = {row['domain'] for row in queue['candidates']
+               if isinstance(row, dict) and isinstance(row.get('domain'), str)
+               and row.get('clustered_failure') is True}
+    return [name for name in selected if name in flagged]
+
+
 def capacity(group, selected, limit):
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 10000:
         raise ValueError('limit must be an integer from 1 to 10000')
@@ -82,6 +89,7 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
             'gaming_platform_warnings': [{'domain': name, **warning} for name in selected
                                          if (warning := gaming_platform_scope(name))],
             'overlaps': review_groups(groups, selected)['candidates'],
+            'possible_network_outage': clustered_domains(queue, selected),
             'last_log_record_http_response': last_responses,
             'mixed_last_attempt_2xx': mixed_last_2xx,
             'log_time_order_unverified': uncertain_order,

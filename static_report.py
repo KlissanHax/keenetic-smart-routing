@@ -138,6 +138,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
             latest_text = 'первая запись: ' + first + '; последняя: ' + latest_text
         order_warning = ('; порядок времени не подтверждён'
                          if candidate.get('log_time_order_uncertain') is not False else '')
+        if candidate.get('clustered_failure') is True:
+            order_warning += '; сбои нескольких доменов за 2 минуты — сначала проверить сеть'
         cells = [candidate.get("domain", ""), signals, comparison_text(comparison),
                  latest_text + str(candidate.get("last_observed", "")) + order_warning]
         rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")

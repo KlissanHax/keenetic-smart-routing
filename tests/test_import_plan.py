@@ -35,6 +35,13 @@ def series(latest_status=403):
 
 
 class ImportPlanTests(unittest.TestCase):
+    def test_possible_network_outage_survives_import_preview(self):
+        data = queue()
+        data['candidates'][2]['clustered_failure'] = True
+        result = plan(data, snapshot(), 'vpn', ['new.example'], 2)
+        self.assertEqual(result['possible_network_outage'], ['new.example'])
+        self.assertFalse(result['automatically_approved'])
+
     def test_mixed_result_with_last_2xx_is_visible_but_never_approved(self):
         data = queue()
         data['candidates'][2].update(last_result='http_mixed_results', last_attempt_http_status=200)

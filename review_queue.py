@@ -32,6 +32,7 @@ def make_queue(summary, minimum=2):
                           "first_observed": item.get("first"),
                           "last_result": item.get("last_result"),
                           "last_attempt_http_status": item.get('last_attempt_http_status'),
+                          "clustered_failure": item.get("clustered_failure") is True,
                           "log_time_order_uncertain": item.get("log_time_order_uncertain") is not False,
                           "passive_dns_replies": item.get("passive_dns_replies", {}),
                           "decision": "manual_review_only"})
