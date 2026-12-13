@@ -633,6 +633,7 @@ class Dashboard(HTTPServer):
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.addition_result_path = None
         self.sequence_preview = None
+        self.demo_mode = False
         self.pending_proposal = None
         self.pending_pause = None
         self.maintenance_stop_file = Path(maintenance_stop_file) if maintenance_stop_file else None
@@ -1092,7 +1093,9 @@ class Handler(BaseHTTPRequestHandler):
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
                               '</p>' + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
-            body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a><a href="/manual">Ввести домен</a></nav>'
+            action = ('<strong>Демонстрация · вымышленные данные</strong>' if self.server.demo_mode
+                      else '<a href="/manual">Ввести домен</a>')
+            body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action + '</nav>'
                     '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + escape(snapshot['created_at']) +
                     '</p><details class="info"><summary>Как читать отчёт</summary>'
                     '<p>Здесь показаны все группы снимка, включая группы без VPN. Это не текущее состояние роутера. '
@@ -1320,6 +1323,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, page)
 
     def do_POST(self):
+        if self.server.demo_mode:
+            return self.reply(405, 'Read-only demo')
         if self.path == '/selection':
             return self.do_selection()
         if self.path not in ('/stop', '/pause', '/proposal'):

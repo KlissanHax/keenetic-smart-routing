@@ -47,6 +47,20 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Dashboard(self.queue, inventory_full_path=inventory, maintenance_stop_file=marker)
 
+    def test_demo_shows_synthetic_outcomes_and_disables_post(self):
+        from demo_dashboard import demo_files
+        paths = demo_files(Path(self.temp.name), datetime.now(timezone.utc))
+        self.server.inventory_full_path, self.server.maintenance_report_path = paths
+        self.server.demo_mode = True
+        code, _, page = self.request(path='/maintenance')
+        self.assertEqual(code, 200)
+        for label in ('вымышленные данные', 'Повторяющиеся различия', 'Возможное восстановление',
+                      'Сервер ограничил запросы'):
+            self.assertIn(label, page)
+        self.assertNotIn('href="/manual"', page)
+        for path in ('/proposal', '/selection', '/stop', '/pause'):
+            self.assertEqual(self.request('POST', path)[0], 405)
+
     def test_display_undo_only_with_consistent_receipt_and_running_snapshots(self):
         from inventory_diff import dns_configuration_revision
         root = Path(self.temp.name)
