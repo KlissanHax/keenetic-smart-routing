@@ -33,7 +33,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
-from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary
+from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
 from manual_apply import RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
@@ -520,6 +520,25 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
     return [line[:MAX_LOG_LINE_CHARS] for line in lines[-limit:]]
 
 
+def sequence_preview(inventory_path, group_names, paths):
+    """Read the report chain once before serving, outside the control request loop."""
+    checked_at = datetime.now(timezone.utc)
+    result = sequence_progress(load_snapshot(inventory_path), group_names, read_sequence_reports(paths), checked_at)
+    labels = {'next_batch': 'Следующая порция', 'resume_batch': 'Продолжить прерванную порцию',
+              'review_required': 'Сначала проверить ошибки вручную',
+              'reports_complete': 'Все порции представлены сопоставимыми отчётами',
+              'no_eligible_domains': 'Нет подходящих имён'}
+    batch = result['current_batch']
+    detail = (' · группа <code>' + escape(batch['group']) + '</code>, смещение ' +
+              str(batch['offset']) + ', имён ' + str(batch['count'])) if batch else ''
+    html = ('<h2>Очередь выбранных групп</h2><p>На момент запуска панели ' +
+            checked_at.isoformat(timespec='seconds') + ' проверено порций по отчётам: ' +
+            str(result['completed_batches']) + ' из ' + str(len(result['batches'])) +
+            '.</p><p>' + labels[result['sequence_state']] + detail +
+            '.</p><p>Новые отчёты появятся после перезапуска панели. Удаление не разрешено.</p>')
+    return result['snapshot_fingerprint'], html
+
+
 class Dashboard(HTTPServer):
     def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None, fqdn_runtime_path=None, maintenance_stop_file=None):
         self.queue_path = Path(queue_path)
@@ -539,6 +558,7 @@ class Dashboard(HTTPServer):
         self.maintenance_report_path = Path(maintenance_report_path) if maintenance_report_path is not None else None
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
+        self.sequence_preview = None
         self.pending_pause = None
         self.maintenance_stop_file = Path(maintenance_stop_file) if maintenance_stop_file else None
         if self.maintenance_stop_file is not None:
@@ -827,6 +847,10 @@ class Handler(BaseHTTPRequestHandler):
                                  str(overview['duplicate_rows']) + '. Порций до 30 имён — ' +
                                  str(len(overview['batches'])) + '. До ' + str(overview['maximum_comparisons']) +
                                  ' сравнений с повторами. Это оценка, проверка не запущена.</p>')
+            if self.server.sequence_preview is not None:
+                fingerprint, preview_html = self.server.sequence_preview
+                sequence_html += (preview_html if fingerprint == snapshot['fingerprint'] else
+                                  '<p>Снимок изменён. Очередь при запуске панели устарела.</p>')
             recovery, recovery_message = None, ''
             batch, batch_message = None, ''
             removal_message = ''
@@ -1620,6 +1644,8 @@ def main():
     parser.add_argument('--fqdn-runtime', type=Path, help='optional saved runtime FQDN address matches')
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
+    parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
+    parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
     parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
     parser.add_argument('--dns-overlap-resolver', help='resolver shared by the two DNS answer reports')
@@ -1643,7 +1669,16 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
+    sequence = None
+    if args.sequence_group or args.sequence_report:
+        if not args.inventory_full or not args.sequence_group:
+            parser.error('sequence preview requires --inventory-full and --sequence-group')
+        try:
+            sequence = sequence_preview(args.inventory_full, args.sequence_group, args.sequence_report or [])
+        except (ValueError, TypeError, OSError, OverflowError, RecursionError):
+            parser.error('invalid review sequence or incompatible reports')
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
+    server.sequence_preview = sequence
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:

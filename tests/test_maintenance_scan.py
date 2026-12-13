@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from maintenance_scan import prepare, resume_plan, run, stop_marker
+from maintenance_scan import prepare, resume_plan, run, stop_marker, sequence_progress
 
 
 def snapshot(entries):
@@ -102,6 +102,39 @@ class MaintenanceScanTests(unittest.TestCase):
                     'observations': [{'interface': first, 'egress_stable': True, 'attempts': [{'http_status': 200}]},
                                      {'interface': second, 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
         return ticks, calls, base, probe
+
+    def test_sequence_requires_ordered_complete_reports_for_same_snapshot(self):
+        ticks, calls, base, probe = self.fixture()
+        data = snapshot(['a.example.com'])
+        data['groups'].append(dict(data['groups'][0], name='extra', entries=['b.example.com']))
+        now = lambda: base + timedelta(seconds=ticks[0])
+        names = ['vpn', 'extra']
+        with patch('maintenance_scan.validate_interfaces'):
+            reports = [run(prepare(data, name), 'wan', 'vpn', probe=probe, clock=lambda: ticks[0],
+                           sleep=lambda value: ticks.__setitem__(0, ticks[0] + value), utcnow=now)
+                       for name in names]
+        def progress(*items):
+            return sequence_progress(data, names, items, now())
+        self.assertEqual(progress()['current_batch']['group'], 'vpn')
+        self.assertEqual(progress(reports[0])['current_batch']['group'], 'extra')
+        final = progress(*reports)
+        self.assertEqual(final['sequence_state'], 'reports_complete')
+        self.assertIsNone(final['current_batch'])
+        self.assertFalse(final['automatic_removal_allowed'])
+        for bad in ([reports[1]], reports * 2, [reports[0], reports[0]],
+                    [dict(reports[0], snapshot_fingerprint='0' * 64)],
+                    [dict(reports[0], window_offset=None)], [dict(reports[0], interfaces=['vpn', 'wan'])]):
+            with self.assertRaises(ValueError):
+                progress(*bad)
+        partial = json.loads(json.dumps(reports[0]))
+        partial['results'][0]['comparisons'].pop()
+        self.assertEqual(progress(partial)['sequence_state'], 'review_required')
+        partial['reason'] = 'time_limit'
+        self.assertEqual(progress(partial)['sequence_state'], 'resume_batch')
+        with self.assertRaises(ValueError):
+            progress(partial, reports[1])
+        partial['results'][0]['error_type'] = 'RateLimited'
+        self.assertEqual(progress(partial)['sequence_state'], 'review_required')
 
     def test_probes_are_sequential_spaced_and_never_approve_removal(self):
         ticks, calls, base, probe = self.fixture()

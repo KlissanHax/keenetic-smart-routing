@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from dashboard import Dashboard, read_confirmation, read_recent_events, read_maintenance_report, serve_bounded
+from dashboard import sequence_preview, Dashboard, read_confirmation, read_recent_events, read_maintenance_report, serve_bounded
 from private_file import write_private_new
 from inventory_diff import snapshot_fingerprint
 
@@ -46,6 +46,22 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.request(path='/pause')[0], 409)
         with self.assertRaises(ValueError):
             Dashboard(self.queue, inventory_full_path=inventory, maintenance_stop_file=marker)
+
+    def test_sequence_preview_is_escaped_and_hidden_on_snapshot_change(self):
+        path = Path(self.temp.name) / 'snapshot.json'
+        data = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                'groups': [{'name': 'vpn<script>', 'entries': ['example.com'], 'excluded_entries': [], 'routes': []}]}
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.server.inventory_full_path = path
+        self.server.sequence_preview = sequence_preview(path, ['vpn<script>'], [])
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('Следующая порция · группа <code>vpn&lt;script&gt;</code>', page)
+        self.assertNotIn('vpn<script>', page)
+        data['groups'][0]['entries'].append('other.example')
+        path.write_text(json.dumps(data), encoding='utf-8')
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('Очередь при запуске панели устарела', page)
+        self.assertNotIn('Следующая порция', page)
 
     def test_pause_uses_separate_confirmation_and_fixed_marker(self):
         self.assertEqual(self.request(path='/pause')[0], 404)

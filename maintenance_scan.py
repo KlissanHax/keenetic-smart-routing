@@ -95,6 +95,10 @@ def resume_plan(snapshot, group, report, now):
     """Rebuild the original selection and validate samples before reusing them."""
     if not isinstance(report, dict) or report.get('reason') not in ('interrupted', 'time_limit'):
         raise ValueError('resume requires an interrupted or timed-out report')
+    return _validate_saved_batch(snapshot, group, report, now)
+
+
+def _validate_saved_batch(snapshot, group, report, now):
     if any(report.get(key) is not False for key in ('network_changes', 'automatically_approved',
            'automatic_removal_allowed', 'actual_route_verified', 'snapshot_freshness_verified')):
         raise ValueError('invalid report metadata')
@@ -152,6 +156,62 @@ def resume_plan(snapshot, group, report, now):
         raise ValueError('older report has no sample identifying the interfaces')
     return plan, {'interfaces': pair, 'histories': histories, 'errors': errors,
                   'created_at': created, 'spacing': spacing}
+
+
+def sequence_progress(snapshot, selected_groups, reports, now):
+    """Match an ordered prefix of complete reports. Never infer completion from labels."""
+    result = sequence_summary(normalize(snapshot), selected_groups)
+    batches = result['batches']
+    result['snapshot_fingerprint'] = snapshot_fingerprint(snapshot)
+    completed = 0
+    pair = previous_end = None
+    status = 'next_batch' if batches else 'no_eligible_domains'
+    for index, report in enumerate(reports):
+        if index >= len(batches) or status != 'next_batch' or not isinstance(report, dict):
+            raise ValueError('unexpected report after end of sequence')
+        batch = batches[index]
+        reason = report.get('reason')
+        if (reason not in ('completed', 'time_limit', 'interrupted')
+                or report.get('window_offset') != batch['offset']):
+            raise ValueError('wrong sequence position or outcome')
+        _, checked = _validate_saved_batch(snapshot, batch['group'], report, now)
+        if pair is not None and pair != checked['interfaces']:
+            raise ValueError('interface order changed across sequence')
+        pair = checked['interfaces']
+        if previous_end is not None and (checked['created_at'] < previous_end or any(
+                _time(item['started_at']) < previous_end
+                for items in checked['histories'].values() for item in items)):
+            raise ValueError('overlapping or reversed report times')
+        previous_end = checked['created_at']
+        if checked['errors']:
+            status = 'review_required'
+            continue
+        if reason != 'completed':
+            status = 'resume_batch'
+            continue
+        for items in checked['histories'].values():
+            series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+                      'review': {'network_changes': False, 'automatically_approved': False,
+                                 'blocking_confirmed': False}, 'comparisons': items}
+            if len(items) != 3 or not assess(series, now.isoformat(), checked['spacing'])['series_reviewable']:
+                status = 'review_required'
+                break
+        if status == 'next_batch':
+            completed += 1
+            if completed == len(batches):
+                status = 'reports_complete'
+    result.update(sequence_state=status, completed_batches=completed,
+                  current_batch=batches[completed] if completed < len(batches) else None,
+                  interfaces=pair, actual_route_verified=False)
+    return result
+
+
+def read_sequence_reports(paths):
+    if len(paths) > 32:
+        raise ValueError('at most 32 reports')
+    for path in paths:
+        raw = read_bounded_file(path, MAX_REPORT_BYTES, require_stable=True)
+        yield json.loads(raw.decode('utf-8-sig'))
 
 
 def has_rate_limit(item):
@@ -302,6 +362,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--group', required=True, action='append', dest='groups')
+    parser.add_argument('--report', action='append', type=Path, help='ordered batch report for --sequence')
     parser.add_argument('--sequence', action='store_true', help='preview batches for repeated --group values')
     parser.add_argument('--domain', action='append', dest='domains')
     parser.add_argument('--offset', type=int, help='start a later batch within the same saved snapshot')
@@ -326,10 +387,12 @@ def main():
                     or args.expect_snapshot or args.first_interface or args.second_interface or args.stop_file
                     or args.progress):
                 parser.error('sequence preview takes only snapshot and groups')
-            result = sequence_summary(normalize(snapshot), args.groups)
-            result['snapshot_fingerprint'] = snapshot_fingerprint(snapshot)
+            result = sequence_progress(snapshot, args.groups, read_sequence_reports(args.report or []),
+                                       datetime.now(timezone.utc))
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+        if args.report:
+            parser.error('--report requires --sequence')
         if len(args.groups) != 1:
             parser.error('multiple groups require --sequence preview')
         args.group = args.groups[0]
