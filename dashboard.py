@@ -34,7 +34,7 @@ from verify_import import verify as verify_import
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan
-from manual_apply import prepare as prepare_manual_apply
+from manual_apply import RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from stop_control import open_control_dir, request_stop, eligible_instance, instance_ended
@@ -1372,10 +1372,24 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     manual_plan = prepare_manual_apply(candidate_snapshot, declaration['group'],
                                                        declaration['interface'], selected[0])
+                    used = manual_plan['rows_used']
+                    projected = used if manual_plan['already_present'] else used + 1
+                    candidate_guard_html += ('<p>Группа <code>' + escape(manual_plan['group']) +
+                                             '</code>, интерфейс <code>' + escape(manual_plan['interface']) +
+                                             '</code>. Строк с учётом исключений сейчас ' + str(used) +
+                                             ', после операции ' + str(projected) + ' из 300.</p>')
                     candidate_guard_html += ('<p>Предварительный отпечаток DNS-полей сохранённого снимка: <code>' +
                                              escape(manual_plan['dns_configuration_revision']) + '</code>. ' +
                                              ('Точная запись уже присутствует. ' if manual_plan['already_present'] else '') +
                                              'Это не проверка действующей конфигурации и не запуск записи.</p>')
+                except RuleConflict as conflict:
+                    kind = 'исключение' if conflict.excluded else 'включение'
+                    candidate_guard_html += ('<p>Добавление остановлено. В группе <code>' +
+                                             escape(conflict.group) + '</code> найдено ' + kind +
+                                             ' <code>' + escape(conflict.entry) +
+                                             '</code>. Проверьте уже действующее правило и его поддомены.</p>')
+                except CapacityError:
+                    candidate_guard_html += '<p>Нет свободных строк. В лимит 300 входят и исключения.</p>'
                 except (ValueError, TypeError, KeyError):
                     candidate_guard_html += '<p>По сохранённому снимку план ручной записи подготовить не удалось.</p>'
             except (OSError, UnicodeError, ValueError, TypeError, OverflowError):

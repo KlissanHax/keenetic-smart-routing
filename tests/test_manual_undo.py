@@ -1,11 +1,14 @@
 from contextlib import nullcontext
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+from unittest.mock import patch
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from inventory_diff import dns_configuration_revision as revision
-from manual_apply import apply, undo, undo_plan
+from manual_apply import apply, undo, undo_plan, main
 
 
 class UndoTests(unittest.TestCase):
@@ -23,6 +26,35 @@ class UndoTests(unittest.TestCase):
         result = apply(*self.params, revision(self.original), self.directory / 'before',
                        read=lambda **_: next(states), command=lambda _: True, lock=nullcontext)
         self.receipt = result['receipt']
+        self.result = result
+        self.result_path = self.directory / 'addition.json'
+        self.result_path.write_text(json.dumps(result), encoding='utf-8')
+        self.argv = ['manual_apply.py', '--group', 'vpn', '--interface', 'WG', '--domain', 'added.example',
+                     '--undo', str(self.directory / 'before'), '--result', str(self.result_path)]
+
+    def test_cli_preview_has_no_side_effects(self):
+        output = StringIO()
+        with patch('sys.argv', self.argv), patch('manual_apply.stable_inventory', return_value=self.current), \
+                patch('manual_apply.undo') as write, redirect_stdout(output):
+            self.assertEqual(main(), 0)
+            write.assert_not_called()
+        plan = json.loads(output.getvalue())
+        self.assertEqual(plan['rows_used'], 2)
+        self.assertEqual(plan['operation'], 'remove')
+        self.assertEqual(plan['dns_configuration_revision'], revision(self.current))
+
+    def test_cli_rejects_unsuccessful_results(self):
+        args = self.argv + ['--apply', '--expected-revision', revision(self.current),
+                            '--backup', str(self.directory / 'backup')]
+        for field, value in [('status', 'save_result_unknown'), ('network_changes', False),
+                             ('saved_state_verified', False)]:
+            self.result_path.write_text(json.dumps(dict(self.result, **{field: value})), encoding='utf-8')
+            with self.subTest(field=field), patch('sys.argv', args), patch('manual_apply.undo') as write, \
+                    patch('manual_apply.os.geteuid', return_value=0, create=True), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    main()
+                self.assertEqual(exc.exception.code, 1)
+                write.assert_not_called()
 
     def test_round_trip(self):
         plan = undo_plan(self.original, self.current, self.receipt, *self.params)

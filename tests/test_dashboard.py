@@ -42,6 +42,14 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('обнаружены дополнительные ограничения группы', page)
         self.assertIn('Запись не выполняется и не разрешена', page)
         self.assertIn('Предварительный отпечаток DNS-полей', page)
+        self.assertIn('после операции 1 из 300', page)
+        for domain, expected in [('new.example', 'после операции 2 из 300'),
+                                 ('cdn.example.com', 'найдено включение <code>example.com</code>')]:
+            self.request(path='/manual')
+            code, _, page = self.request('POST', '/selection', headers=headers,
+                                         body='token=' + self.server.pending_selection + '&manual_domain=' + domain)
+            self.assertEqual(code, 200)
+            self.assertIn(expected, page)
         self.assertEqual([p.read_bytes() for p in (first, second, declaration)], before)
 
     def test_manual_domain_has_separate_preview_and_refuses_ru(self):

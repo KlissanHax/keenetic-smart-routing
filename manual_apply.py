@@ -16,6 +16,18 @@ from private_file import write_private_new
 IDENTIFIER = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
 
 
+class RuleConflict(ValueError):
+    def __init__(self, group, field, entry):
+        super().__init__('domain overlaps an existing inclusion or exclusion')
+        self.group = group
+        self.excluded = field == 'excluded_entries'
+        self.entry = entry
+
+
+class CapacityError(ValueError):
+    pass
+
+
 def prepare(snapshot, group, interface, domain):
     if not isinstance(group, str) or not IDENTIFIER.fullmatch(group):
         raise ValueError('invalid group')
@@ -32,16 +44,17 @@ def prepare(snapshot, group, interface, domain):
         raise ValueError('group is not routed through the selected interface')
     already_present = domain in target['entries']
     if not already_present:
-        for other in groups.values():
+        for name, other in groups.items():
             for field in ('entries', 'excluded_entries'):
-                for entry in other[field]:
+                for entry in sorted(other[field]):
                     existing = entry.lower().rstrip('.')
                     if (domain == existing or domain.endswith('.' + existing)
                             or existing.endswith('.' + domain)):
-                        raise ValueError('domain overlaps an existing inclusion or exclusion')
+                        raise RuleConflict(name, field, entry)
     if not already_present and len(target['entries']) + len(target['excluded_entries']) >= 300:
-        raise ValueError('group already has 300 entries')
+        raise CapacityError('group already has 300 entries')
     return {'group': group, 'domain': domain, 'interface': interface, 'routes': routes,
+            'rows_used': len(target['entries']) + len(target['excluded_entries']),
             'already_present': already_present, 'dns_configuration_revision': dns_configuration_revision(snapshot),
             'network_changes': False, 'actual_route_verified': False,
             'note': ('This changes a shared domain list, potentially affecting all clients and shared addresses. '
@@ -109,7 +122,8 @@ def undo_plan(original, current, receipt, group, interface, domain):
     expected[group]['entries'].add(domain)
     if normalize(current) != expected:
         raise ValueError('unexpected changes since addition')
-    return dict(plan, operation='remove', dns_configuration_revision=revision, already_present=True)
+    return dict(plan, operation='remove', dns_configuration_revision=revision,
+                rows_used=plan['rows_used'] + 1, already_present=True)
 
 
 def undo(original, receipt, group, interface, domain, expected_revision, backup_path, *,
