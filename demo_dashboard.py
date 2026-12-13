@@ -1,10 +1,11 @@
 """Ten-minute localhost UI demo with synthetic reports and no observer."""
 from datetime import datetime, timedelta, timezone
+import argparse
 import json
 from pathlib import Path
 import tempfile
 
-from dashboard import Dashboard, serve_bounded
+from dashboard import Dashboard, serve_bounded, read_maintenance_report
 from inventory_diff import snapshot_fingerprint
 from private_file import write_private_new
 
@@ -44,9 +45,20 @@ def demo_files(root, now):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='check demo data without starting the local server')
+    args = parser.parse_args()
     queue = Path(__file__).parent / 'examples' / 'demo-queue.json'
     with tempfile.TemporaryDirectory() as work:
         inventory, report = demo_files(Path(work), datetime.now(timezone.utc))
+        if args.check:
+            batch = read_maintenance_report(report, datetime.now(timezone.utc).isoformat())
+            if (json.loads(queue.read_text(encoding='utf-8')).get('demo') is not True
+                    or set(batch['states'].values()) != {'repeated_difference_review_manually',
+                                                        'rate_limited', 'repeated_root_responses_review_manually'}):
+                parser.error('demo data validation failed')
+            print('Demo check OK. No server started.')
+            return
         with Dashboard(queue, inventory_full_path=inventory, maintenance_report_path=report) as server:
             server.demo_mode = True
             print('Synthetic demo for 10 minutes. Ctrl+C to stop.')
