@@ -9,7 +9,7 @@ import subprocess
 import stat
 
 from export_selection import domain_name
-from inventory_diff import dns_configuration_revision, normalize
+from inventory_diff import dns_configuration_revision, normalize, load_snapshot
 from keenetic_inventory import stable_inventory
 from private_file import write_private_new
 
@@ -86,16 +86,53 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
         raise ValueError('DNS configuration changed since preview')
     if plan['already_present']:
         return {'status': 'already_present', 'network_changes': False, 'saved_state_verified': False}
+    expected = normalize(before)
+    expected[group]['entries'].add(domain)
+    result = _commit_change(before, expected, backup_path, read, command,
+                            'object-group fqdn ' + group + ' include ' + domain)
+    if result['saved_state_verified']:
+        result['receipt'] = {'kind': 'manual-add-v1', 'group': group, 'domain': domain,
+                             'interface': interface, 'before': expected_revision,
+                             'after': result.pop('verified_revision')}
+    return result
+
+
+def undo_plan(original, current, receipt, group, interface, domain):
+    plan = prepare(original, group, interface, domain)
+    if plan['already_present']:
+        raise ValueError('cannot undo a pre-existing entry')
+    revision = dns_configuration_revision(current)
+    if receipt != {'kind': 'manual-add-v1', 'group': group, 'domain': domain,
+                   'interface': interface, 'before': plan['dns_configuration_revision'], 'after': revision}:
+        raise ValueError('receipt mismatch')
+    expected = normalize(original)
+    expected[group]['entries'].add(domain)
+    if normalize(current) != expected:
+        raise ValueError('unexpected changes since addition')
+    return dict(plan, operation='remove', dns_configuration_revision=revision, already_present=True)
+
+
+def undo(original, receipt, group, interface, domain, expected_revision, backup_path, *,
+         read=stable_inventory, command=ndmc, lock=scanner_write_lock):
+    with lock():
+        current = read(source='rc')
+        plan = undo_plan(original, current, receipt, group, interface, domain)
+        if expected_revision != plan['dns_configuration_revision']:
+            raise ValueError('stale undo preview')
+        return _commit_change(current, normalize(original), backup_path, read, command,
+                              'object-group fqdn ' + group + ' no include ' + domain)
+
+
+def _commit_change(before, expected, backup_path, read, command, change):
+    expected_revision = dns_configuration_revision(before)
     if normalize(read(source='sc')) != normalize(before):
         raise ValueError('unsaved DNS changes exist')
     write_private_new(backup_path, json.dumps(before, ensure_ascii=False, indent=2) + '\n')
     latest = read(source='rc')
     if dns_configuration_revision(latest) != expected_revision:
         raise ValueError('DNS configuration changed after backup')
-    expected = normalize(before)
-    expected[group]['entries'].add(domain)
     try:
-        command_ok = command('object-group fqdn ' + group + ' include ' + domain)
+        command_ok = command(change)
     except (OSError, subprocess.TimeoutExpired):
         command_ok = False
     try:
@@ -124,7 +161,8 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
         verified = normalize(saved) == expected and normalize(current) == expected
     except (OSError, ValueError, UnicodeError, TypeError, OverflowError, subprocess.TimeoutExpired):
         return {'status': 'save_result_unknown', 'network_changes': True, 'saved_state_verified': False}
-    return {'status': 'saved_dns_fields_match' if verified else 'save_result_unknown',
+    return {'verified_revision': dns_configuration_revision(current) if verified else None,
+            'status': 'saved_dns_fields_match' if verified else 'save_result_unknown',
             'network_changes': True, 'saved_state_verified': verified,
             'actual_route_verified': False}
 
@@ -137,18 +175,32 @@ def main():
     parser.add_argument('--apply', action='store_true', help='explicitly perform the one-domain change')
     parser.add_argument('--expected-revision', help='DNS configuration revision from the preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
+    parser.add_argument('--undo', type=Path, help='original backup from the successful addition')
+    parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
     args = parser.parse_args()
     try:
+        if bool(args.undo) != bool(args.result):
+            raise ValueError('undo requires both original backup and result')
+        if args.undo:
+            original = load_snapshot(args.undo)
+            result = load_snapshot(args.result)
+            if (not isinstance(result, dict) or result.get('status') != 'saved_dns_fields_match'
+                    or result.get('saved_state_verified') is not True or result.get('network_changes') is not True):
+                raise ValueError('missing successful addition result')
+            receipt = result.get('receipt')
         if args.apply:
             if not args.expected_revision or args.backup is None:
                 raise ValueError('apply requires the preview revision and a new backup path')
             if not hasattr(os, 'geteuid') or os.geteuid() != 0:
                 raise ValueError('applying requires router administrator access')
-            result = apply(args.group, args.interface, args.domain, args.expected_revision, args.backup)
+            params = (args.group, args.interface, args.domain, args.expected_revision, args.backup)
+            result = undo(original, receipt, *params) if args.undo else apply(*params)
         else:
             if args.expected_revision or args.backup is not None:
                 raise ValueError('revision and backup are only used with apply')
-            result = prepare(stable_inventory(source='rc'), args.group, args.interface, args.domain)
+            current = stable_inventory(source='rc')
+            params = (args.group, args.interface, args.domain)
+            result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if not args.apply or result['status'] in ('already_present', 'saved_dns_fields_match') else 2
     except (OSError, UnicodeError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
