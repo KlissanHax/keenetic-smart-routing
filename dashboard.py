@@ -35,7 +35,7 @@ from verify_import import verify as verify_import, snapshot_source, timestamps_o
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
-from manual_apply import undo_plan, read_receipt, proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
+from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from private_file import write_private_new
@@ -1797,6 +1797,8 @@ class Handler(BaseHTTPRequestHandler):
             candidate_guard_html += (
                 '<h2>Сверка с роутером</h2><p>Файл содержит выбранный домен и параметры группы. '
                 'Ссылка действует две минуты, один раз. Храните файл локально.</p>'
+                '<p>SHA-256 заявки для сравнения с результатом предварительной проверки на роутере</p>'
+                '<code style="overflow-wrap:anywhere">' + proposal_digest(json.loads(proposal_text)) + '</code>'
                 '<form method="post" action="/proposal"><input type="hidden" name="token" value="' +
                 download_token + '"><button style="background:#126654" type="submit">Скачать proposal.json</button></form>'
                 '<details><summary>Посмотреть данные и команду</summary>'

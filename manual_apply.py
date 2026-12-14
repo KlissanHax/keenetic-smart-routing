@@ -1,5 +1,6 @@
 """Explicitly add one selected domain to an existing Keenetic DNS route list."""
 import argparse
+import hashlib
 from contextlib import contextmanager
 import json
 import os
@@ -72,6 +73,12 @@ def proposal(plan):
             'network_changes': False, 'automatically_approved': False}
 
 
+def proposal_digest(data):
+    """Compare with the separately displayed preview. This is not a signature."""
+    canonical = json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(canonical.encode('ascii')).hexdigest()
+
+
 def check_proposal(snapshot, data):
     if (not isinstance(data, dict) or data.get('network_changes') is not False
             or data.get('automatically_approved') is not False):
@@ -125,6 +132,8 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
         raise ValueError('DNS configuration changed since preview')
     if plan['already_present']:
         return {'status': 'already_present', 'network_changes': False, 'saved_state_verified': False}
+    if len(plan['routes']) != 1:
+        raise ValueError('ambiguous group routes')
     expected = normalize(before)
     expected[group]['entries'].add(domain)
     result = _commit_change(before, expected, backup_path, read, command,
@@ -254,12 +263,16 @@ def main():
     parser.add_argument('--proposal', type=Path, help='preview a single dashboard proposal against running DNS')
     parser.add_argument('--apply', action='store_true', help='explicitly perform the one-domain change')
     parser.add_argument('--expected-revision', help='DNS configuration revision from the preview')
+    parser.add_argument('--expected-proposal-sha256', help='bind a manual addition to an independently reviewed preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
     parser.add_argument('--undo', type=Path, help='original backup from the successful addition')
     parser.add_argument('--result-out', type=Path, help='new private JSON operation result for later review or undo')
     parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
     args = parser.parse_args()
     try:
+        if args.expected_proposal_sha256 is not None and (
+                not args.apply or args.undo or args.proposal or args.result_out is None):
+            parser.error('proposal digest requires a manual addition with a result file')
         if args.result_out is not None:
             if not args.apply or args.backup is None or args.result_out.resolve() == args.backup.resolve():
                 parser.error('result output requires apply and a separate backup path')
@@ -270,6 +283,7 @@ def main():
             raw = read_bounded_file(args.proposal, 4096, require_stable=True)
             data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
             result = check_proposal(stable_inventory(source='rc'), data)
+            result['proposal_sha256'] = proposal_digest(data)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if not (args.group and args.interface and args.domain):
@@ -285,6 +299,11 @@ def main():
             if not hasattr(os, 'geteuid') or os.geteuid() != 0:
                 raise ValueError('applying requires router administrator access')
             params = (args.group, args.interface, args.domain, args.expected_revision, args.backup)
+            if args.expected_proposal_sha256 is not None:
+                preview = prepare(stable_inventory(source='rc'), args.group, args.interface, args.domain)
+                if (preview['dns_configuration_revision'] != args.expected_revision
+                        or proposal_digest(proposal(preview)) != args.expected_proposal_sha256):
+                    raise ValueError('reviewed proposal does not match')
             def operation():
                 return undo(original, receipt, *params) if args.undo else apply(*params)
             result, recorded = run_with_result_file(args.result_out, operation)

@@ -276,3 +276,35 @@ class ManualApplyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReviewedActionTests(unittest.TestCase):
+    def test_multiple_routes_abort_before_backup(self):
+        data = snapshot()
+        data['groups'][0]['routes'].append({'interface': 'Wireguard1'})
+        with tempfile.TemporaryDirectory() as work:
+            with self.assertRaisesRegex(ValueError, 'ambiguous'):
+                apply('vpn', 'Wireguard0', 'new.example', dns_configuration_revision(data),
+                      Path(work) / 'backup', read=lambda **_: data, command=self.fail, lock=nullcontext)
+            self.assertEqual(list(Path(work).iterdir()), [])
+
+    def test_cli_matches_separately_reviewed_proposal(self):
+        from manual_apply import proposal_digest
+        data = snapshot()
+        original = proposal(prepare(data, 'vpn', 'Wireguard0', 'new.example'))
+        digest = proposal_digest(original)
+        self.assertEqual(digest, proposal_digest(dict(reversed(list(original.items())))))
+        with tempfile.TemporaryDirectory() as work, patch('manual_apply.stable_inventory', return_value=data), \
+                patch('manual_apply.os.geteuid', return_value=0, create=True), patch('manual_apply.apply') as write, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            argv = ['manual_apply.py', '--apply', '--interface', 'Wireguard0', '--group', 'vpn',
+                    '--backup', str(Path(work) / 'backup'), '--result-out', str(Path(work) / 'result'),
+                    '--expected-revision', original['revision'], '--expected-proposal-sha256', digest, '--domain']
+            with patch.object(sys, 'argv', argv + ['other.example']), self.assertRaises(SystemExit):
+                main()
+            write.assert_not_called()
+            self.assertEqual(list(Path(work).iterdir()), [])
+            write.return_value = {'status': 'saved_dns_fields_match'}
+            with patch.object(sys, 'argv', argv + ['new.example']):
+                self.assertEqual(main(), 0)
+            write.assert_called_once()
