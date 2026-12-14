@@ -341,3 +341,6 @@ class ControlledRunTests(unittest.TestCase):
             self.assertEqual(data['error_type'], 'ControlUnavailable')
             self.assertIsNone(data['review'])
             self.assertEqual(self.calls, ['example.com', 'check.example'])
+            self.assertEqual(len(data['comparisons']), 1)
+            self.assertEqual(data['comparisons'][0]['domain'], 'example.com')
+            self.assertEqual(data['control_series']['error_type'], 'ControlUnavailable')

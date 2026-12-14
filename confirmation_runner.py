@@ -124,12 +124,14 @@ def run_controlled(domain, first, second, *, control, context_label, probe=bound
         raise ValueError('use a context label and separate reference site')
     reference = dict(comparisons=[], context_label=context_label, error_type=None,
                      network_changes=False, automatically_approved=False)
+    observed = []
 
     def paired(name, one, two):
         item = probe(name, one, two)
         single = evaluate([item], 300, utcnow().isoformat(), 3600)
         if (single['domain'], single['first_interface'], single['second_interface']) != (name, one, two):
             raise ValueError('unexpected target')
+        observed.append(item)
         if single['state'] != 'waiting_for_spacing':
             return item
         other = probe(control, one, two)
@@ -137,6 +139,8 @@ def run_controlled(domain, first, second, *, control, context_label, probe=bound
         if (report['domain'], report['first_interface'], report['second_interface']) != (control, one, two):
             raise ValueError('unexpected reference')
         reference['comparisons'].append(other)
+        if report['state'] != 'first_interface_root_responded_latest':
+            raise ControlUnavailable()
         row = report['evidence'][0]
         if (row['first_outcome'] != 'root_2xx' or row['egress_distinct'] is not True
                 or not row['second_statuses'] or any(not 200 <= code < 300 for code in row['second_statuses'])):
@@ -152,6 +156,10 @@ def run_controlled(domain, first, second, *, control, context_label, probe=bound
             result['error_type'] = 'incompatible_control'
     if result['error_type'] is not None:
         result['review'] = None
+        # A failed reference can interrupt paired() before run() gets its target.
+        # Retain the observation for diagnosis, never as a complete review.
+        result['comparisons'] = observed
+        reference['error_type'] = result['error_type']
     result['control_series'] = reference
     return result
 
