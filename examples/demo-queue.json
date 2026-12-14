@@ -7,7 +7,14 @@
       "issue_count": 2,
       "signals": {"http_access_denied": 2},
       "all_results": {"http_access_denied": 2},
-      "last_observed": "пример",
+      "first_observed": "2026-01-01 00:00:00",
+      "last_observed": "2026-01-01 00:05:00",
+      "last_result": "http_access_denied",
+      "last_attempt_http_status": 403,
+      "log_time_order_uncertain": false,
+      "phases": [
+        {"result": "http_access_denied", "status": 403, "start": "2026-01-01 00:00:00", "end": "2026-01-01 00:05:00", "count": 2}
+      ],
       "comparison": {
         "source": "saved_file_not_independently_verified",
         "review_hint": "repeated_difference_review_manually",

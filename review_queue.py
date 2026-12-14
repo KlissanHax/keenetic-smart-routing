@@ -38,6 +38,13 @@ def make_queue(summary, minimum=2):
                           "passive_dns_replies": item.get("passive_dns_replies", {}),
                           "decision": "manual_review_only"})
     queue.sort(key=lambda row: (-row["issue_count"], row["domain"]))
+    # Bound extra detail independently from the number of domains in the log.
+    by_name = {item['domain']: item for item in summary['domains']}
+    for row in queue[:250]:
+        source = by_name[row['domain']]
+        if source.get('phases'):
+            row['phases'] = source['phases']
+            row['phases_truncated'] = source.get('phases_truncated', False)
     return {"candidates": queue, "invalid_results": summary["invalid_results"],
             "omitted_result_records": summary.get("omitted_result_records", 0),
             "invalid_passive_replies": summary.get("invalid_passive_replies", 0),

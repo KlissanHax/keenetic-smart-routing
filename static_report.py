@@ -86,6 +86,32 @@ def comparison_text(comparison):
     return "; ".join(lines)
 
 
+def history_html(candidate):
+    phases = candidate.get('phases')
+    if not isinstance(phases, list) or not 1 <= len(phases) <= 5:
+        return ''
+    lines = []
+    for row in phases:
+        if not isinstance(row, dict):
+            return ''
+        start, end = row.get('start'), row.get('end')
+        outcome, status, count = row.get('result'), row.get('status'), row.get('count')
+        if (not isinstance(outcome, str) or outcome not in SIGNAL_LABELS
+                or not all(isinstance(t, str) and 1 <= len(t) <= 40 for t in (start, end))
+                or type(count) is not int or not 1 <= count <= 1000000
+                or status is not None and (type(status) is not int or not 100 <= status <= 599)):
+            return ''
+        when = start if start == end else start + ' — ' + end
+        lines.append('<li><small>' + text(when) + '</small><br>' + text(SIGNAL_LABELS[outcome]) +
+                     (' · HTTP ' + str(status) if status else '') +
+                     (' × ' + str(count) if count > 1 else '') + '</li>')
+    note = 'Ранние изменения скрыты. ' if candidate.get('phases_truncated') else ''
+    if candidate.get('log_time_order_uncertain') is not False:
+        note += 'Показан порядок строк файла. Время ненадёжно. '
+    return ('<details><summary>История ответов</summary><ol>' + ''.join(lines) +
+            '</ol><small>' + note + 'Код HTTP относится к последней основной попытке. Маршрут не проверен.</small></details>')
+
+
 def persistence_message(confirmation):
     if confirmation.get('display_stale') or confirmation.get('evidence_unavailable'):
         return ''
@@ -167,7 +193,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
             order_warning += '; сбои нескольких доменов за 2 минуты — сначала проверить сеть'
         cells = [candidate.get("domain", ""), signals, comparison_text(comparison),
                  latest_text + str(candidate.get("last_observed", "")) + order_warning]
-        rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells) + "</tr>")
+        rows.append("<tr>" + "".join("<td>" + text(cell) + "</td>" for cell in cells[:-1]) +
+                    "<td>" + text(cells[-1]) + history_html(candidate) + "</td></tr>")
     body = "\n".join(rows) if rows else '<tr><td colspan="4">Нет случаев для просмотра</td></tr>'
     if live:
         state = process_status or "Состояние процесса сканера не определяется."

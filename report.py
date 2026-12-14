@@ -8,6 +8,7 @@ from pathlib import Path
 from inventory_diff import read_bounded_file
 
 MAX_LOG_BYTES = 5 * 1024 * 1024
+MAX_PHASES = 5
 
 
 def load_log(path):
@@ -180,10 +181,21 @@ def summarize(lines):
         last_status = attempts[-1].get('http_status') if attempts and isinstance(attempts[-1], dict) else None
         item['last_attempt_http_status'] = (last_status if isinstance(last_status, int) and not isinstance(last_status, bool)
                                             and 100 <= last_status <= 599 else None)
+        phases = item.setdefault('phases', [])
+        status = item['last_attempt_http_status']
+        if phases and phases[-1]['result'] == group and phases[-1]['status'] == status:
+            phases[-1]['count'] += 1
+            phases[-1]['end'] = timestamp
+        else:
+            phases.append(dict(result=group, status=status, start=timestamp, end=timestamp, count=1))
+            if len(phases) > MAX_PHASES:
+                phases.pop(0)
+                item['phases_truncated'] = True
     clustered = set() if global_time_order_uncertain else clustered_failures(domains)
     return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
                          "last_attempt_http_status": item.get('last_attempt_http_status'),
                          "latest_includes_2xx": item.get('latest_includes_2xx', False),
+                         "phases": item['phases'], "phases_truncated": item.get('phases_truncated', False),
                          "log_time_order_uncertain": global_time_order_uncertain,
                          "clustered_failure": name in clustered,
                          "passive_dns_replies": dict(passive.get(name, {}))}

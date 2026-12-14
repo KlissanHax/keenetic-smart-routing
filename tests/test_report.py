@@ -12,6 +12,33 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_history_keeps_latest_changes_and_groups_retries(self):
+        from review_queue import make_queue
+        from static_report import render
+        lines = [line('a.example', [{'code': 'ok', 'http_status': status}])
+                 for status in (200, 403, 451, 403, 503, 200, 200)]
+        summary = report.summarize(lines)
+        queue = make_queue(summary)
+        row = queue['candidates'][0]
+        self.assertTrue(row['phases_truncated'])
+        self.assertEqual([phase['status'] for phase in row['phases']], [403, 451, 403, 503, 200])
+        self.assertEqual(row['phases'][-1]['count'], 2)
+        page = render(queue)
+        self.assertIn('Ранние изменения скрыты', page)
+        self.assertIn('HTTP 200 × 2', page)
+        self.assertNotIn('a.example', json.dumps(report.totals(summary)))
+        row['phases'][0]['start'] = '<script>alert(1)</script>'
+        self.assertNotIn('<script>', render(queue))
+        row['phases'][0]['count'] = True
+        self.assertNotIn('История ответов', render(queue))
+
+    def test_history_detail_limit_preserves_queue_counts(self):
+        from review_queue import make_queue
+        lines = [line('domain%d.example' % n, [{'code': 'tcp_timeout'}]) for n in range(251)]
+        queue = make_queue(report.summarize(lines), minimum=1)
+        self.assertEqual(len(queue['candidates']), 251)
+        self.assertEqual(sum('phases' in row for row in queue['candidates']), 250)
+
     def test_partial_success_in_latest_record_stays_visible_to_strict_review(self):
         from review_queue import make_queue
         bad = line('a.example', [{'code': 'tcp_timeout'}])
