@@ -3,6 +3,7 @@ import base64
 import html
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 import re
 import secrets
 import sys
@@ -88,12 +89,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():
             return
         view = self.server.view
+        if view.get('kind') == 'batch':
+            rows = '<dt>Группа</dt><dd>' + html.escape(view['group']) + '</dd>'
+            rows += '<dt>Интерфейсы</dt><dd>' + html.escape(view['first']) + ' и ' + html.escape(view['second']) + '</dd>'
+            rows += '<dt>Лимит времени проверки</dt><dd>' + str(view['seconds']) + ' с</dd>'
+            rows += '<dt>Домены</dt><dd><ol>' + ''.join('<li>' + html.escape(name) + '</li>'
+                                                    for name in view['selected']) + '</ol></dd>'
+            return self.show_choice('Запустить ревизию?', rows,
+                                    'Будут отправлены реальные сетевые запросы. До трёх последовательных сравнений '
+                                    'на домен. Записи в списках останутся без изменений. Остановка через Ctrl+C в терминале.',
+                                    'Начать проверку')
         fields = [('Домен', view['domain']), ('Группа', view['group']), ('Интерфейс', view['interface']),
                   ('Строк с исключениями', str(view['rows_used']) + ' → ' + str(view['rows_used'] + 1))]
         rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(value) + '</dd>' for label, value in fields)
         heading = 'Проверить добавление на копии?'
         warning = 'Создаются только временные локальные файлы. Настройки роутера останутся прежними.'
         button = 'Проверить на копии'
+        self.show_choice(heading, rows, warning, button)
+
+    def show_choice(self, heading, rows, warning, button):
         self.reply(200, '<h1>' + heading + '</h1><dl>' + rows + '</dl><p><strong>' + warning +
                    '</strong></p><p>Блокировка и фактический маршрут не подтверждены. Время на ответ — две минуты '
                    'с запуска панели. Итог смотрите в терминале.</p>'
@@ -127,16 +141,31 @@ class Handler(BaseHTTPRequestHandler):
                    'Подтверждение принято. Результат операции проверьте в терминале.')
 
 
-def main():
-    raw = sys.stdin.buffer.read(4097)
-    if len(raw) > 4096:
+def parse_view(raw):
+    if len(raw) > 16384:
         raise ValueError('oversized view')
     data = json.loads(raw.decode('utf-8'))
+    if isinstance(data, dict) and data.get('kind') == 'batch':
+        if (set(data) != {'kind', 'first', 'second', 'group', 'seconds', 'selected'}
+                or not isinstance(data['selected'], list) or not 1 <= len(data['selected']) <= 30
+                or not all(isinstance(s, str) and 1 <= len(s) <= 253 and s.isprintable()
+                           for s in [data['first'], data['second'], data['group'], *data['selected']])
+                or type(data['seconds']) is not int or not 60 <= data['seconds'] <= 1800):
+            raise ValueError('invalid batch')
+        return data
     if (not isinstance(data, dict) or data.get('simulation') is not True
             or set(data) != {'simulation', 'domain', 'group', 'interface', 'rows_used'}
             or type(data['rows_used']) is not int or not 0 <= data['rows_used'] < 300
             or not all(isinstance(data[k], str) for k in ('domain', 'group', 'interface'))):
         raise ValueError('invalid view')
+    return data
+
+
+def main():
+    data = parse_view(sys.stdin.buffer.read(16385))
+    if data.get('kind') == 'batch' and (os.name != 'posix' or os.geteuid() == 0
+                                        or os.getegid() == 0 or 0 in os.getgroups()):
+        raise PermissionError('non-root panel required')
     with Panel(data) as server:
         print('http://' + server.host + '/  Login: viewer  Password: ' + server.password, file=sys.stderr, flush=True)
         decision = server.wait()

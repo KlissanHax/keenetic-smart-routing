@@ -420,3 +420,41 @@ class MaintenanceScanTests(unittest.TestCase):
             run(plan, 'wan', 'vpn', checkpoint=failed, probe=probe, clock=lambda: ticks[0],
                 sleep=lambda v: ticks.__setitem__(0, ticks[0]+v), utcnow=lambda: base + timedelta(seconds=ticks[0]))
         self.assertEqual(len(calls), 1)
+
+    def test_browser_consent_bound_to_batch_before_any_probes(self):
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from maintenance_scan import main, batch_digest
+        data = snapshot(['a.example.com', 'b.example.com'])
+        digest = batch_digest(prepare(data, 'vpn'))
+        with tempfile.TemporaryDirectory() as work, patch('maintenance_scan.validate_interfaces'), \
+                patch('maintenance_scan.run') as start, patch('confirm_change.ask_batch') as ask, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            path = Path(work) / 'snapshot.json'
+            path.write_text(json.dumps(data))
+            out = Path(work) / 'result.json'
+            argv = ['maintenance_scan.py', str(path), '--group', 'vpn', '--out', str(out),
+                    '--first-interface', 'wan', '--second-interface', 'vpn', '--execute', '--browser-confirm']
+            with patch.object(sys, 'argv', argv), self.assertRaises(SystemExit):
+                main()
+            ask.assert_not_called()
+            argv += ['--expect-batch', digest]
+            with patch.object(sys, 'argv', argv):
+                for answer in ('cancel', 'expired', 'invalid'):
+                    ask.return_value = answer
+                    self.assertEqual(main(), 2)
+                def change(*args):
+                    path.write_text(json.dumps(snapshot(['other.example'])))
+                    return 'confirm'
+                ask.side_effect = change
+                with self.assertRaises(SystemExit):
+                    main()
+                start.assert_not_called()
+                self.assertFalse(out.exists())
+                path.write_text(json.dumps(data))
+                ask.side_effect = None
+                ask.return_value = 'confirm'
+                start.return_value = {'reason': 'completed', 'results': []}
+                self.assertEqual(main(), 0)
+                start.assert_called_once()
+                self.assertEqual(start.call_args.args[0]['selected'], ['a.example.com', 'b.example.com'])

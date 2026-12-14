@@ -417,11 +417,14 @@ def main():
     parser.add_argument('--second-interface')
     parser.add_argument('--seconds', type=int, default=1200)
     parser.add_argument('--execute', action='store_true', help='explicitly send active network probes')
+    parser.add_argument('--browser-confirm', action='store_true', help='wait for a one-time decision on the reviewed batch before probing')
     parser.add_argument('--out', type=Path, help='new local result file; required for execution')
     parser.add_argument('--stop-file', type=Path, help='pause before another comparison if this path appears')
     parser.add_argument('--checkpoints', action='store_true', help='save new .round-1.json and .round-2.json partial files alongside output')
     parser.add_argument('--progress', action='store_true', help='print aggregate counts to stderr')
     args = parser.parse_args()
+    if args.browser_confirm and (not args.execute or not args.expect_batch or args.resume_from or args.domains):
+        parser.error('browser confirmation requires a new whole batch with --execute and --expect-batch')
     if args.checkpoints and not args.execute:
         parser.error('--checkpoints requires --execute')
     previous_handler = signal.getsignal(signal.SIGTERM)
@@ -484,6 +487,18 @@ def main():
         def checkpoint(data):
             save_report(checkpoints[data['checkpoint_round']], data)
 
+        if args.browser_confirm:
+            from confirm_change import ask_batch
+            validate_interfaces(args.first_interface, args.second_interface)
+            if not plan['selected'] or not 60 <= args.seconds <= MAX_SECONDS:
+                raise ValueError('invalid batch or duration')
+            decision = ask_batch(plan, args.first_interface, args.second_interface, args.seconds)
+            if decision != 'confirm':
+                print('No confirmation. No probes started.')
+                return 2
+            latest = prepare(load_snapshot(args.snapshot), args.group, offset=args.offset or 0)
+            if batch_digest(latest) != args.expect_batch or os.path.lexists(args.out):
+                raise ValueError('batch or output changed while waiting')
         result = run(plan, args.first_interface, args.second_interface, seconds=args.seconds,
                      spacing=resumed['spacing'] if resumed is not None else MIN_SPACING, resumed=resumed,
                      stop_requested=(lambda: stop_marker(args.stop_file, parent_identity)) if args.stop_file else None,

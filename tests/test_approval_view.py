@@ -143,3 +143,30 @@ class DecisionTests(unittest.TestCase):
                 finally:
                     if parent.poll() is None:
                         parent.kill()
+
+
+class BatchViewTests(unittest.TestCase):
+    def test_active_batch_has_explicit_warning_and_only_two_choices(self):
+        from approval_view import parse_view
+        view = dict(kind='batch', group='vpn', selected=['one.example', 'two.example'],
+                    first='wan', second='vpn', seconds=900)
+        for invalid in (dict(view, selected=[]), dict(view, seconds=True), dict(view, command='anything')):
+            with self.assertRaises(ValueError):
+                parse_view(json.dumps(invalid).encode())
+        with Panel(parse_view(json.dumps(view).encode())) as server:
+            server.timeout = 3
+            thread = threading.Thread(target=server.handle_request)
+            thread.start()
+            connection = http.client.HTTPConnection(server.host, timeout=3)
+            try:
+                auth = 'Basic ' + base64.b64encode(('viewer:' + server.password).encode()).decode()
+                connection.request('GET', '/', headers={'Authorization': auth})
+                page = connection.getresponse().read().decode()
+                self.assertIn('реальные сетевые запросы', page)
+                self.assertIn('one.example', page)
+                self.assertIn('two.example', page)
+                self.assertEqual(page.count('<button'), 2)
+                self.assertNotIn('name="domain"', page)
+            finally:
+                connection.close()
+                thread.join(4)

@@ -1,6 +1,7 @@
 """Run an isolated, single-use browser confirmation for an offline rehearsal."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +15,21 @@ from rehearsal import rehearse
 def ask(plan, *, clock=time.monotonic):
     view = {key: plan[key] for key in ('domain', 'group', 'interface', 'rows_used')}
     view['simulation'] = True
+    return prompt(view, clock=clock)
+
+
+def ask_batch(plan, first, second, seconds):
+    if (os.name != 'posix' or os.geteuid() == 0 or os.getuid() == 0 or os.getegid() == 0
+            or 0 in os.getgroups() or not sys.stderr.isatty()):
+        raise ValueError('batch panel requires a non-root account and an interactive terminal')
+    return prompt(dict(kind='batch', group=plan['group'], selected=plan['selected'],
+                       first=first, second=second, seconds=seconds))
+
+
+def prompt(view, *, clock=time.monotonic):
     payload = json.dumps(view, ensure_ascii=True).encode('ascii')
+    if len(payload) > 16384:
+        raise ValueError('oversized panel request')
     command = [sys.executable, '-I', '-B', '-X', 'utf8',
                str(Path(__file__).resolve().with_name('approval_view.py'))]
     deadline = clock() + 120
