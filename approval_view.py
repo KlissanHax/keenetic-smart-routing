@@ -80,7 +80,9 @@ class Handler(BaseHTTPRequestHandler):
         if len(values) != 1 or not secrets.compare_digest(values[0].encode('latin1'), expected):
             self.reply(401, 'Authentication required')
             return False
-        if server.decision is not None or server.clock() >= server.deadline:
+        # A framed POST is drained below before returning a stale-token error.
+        # Closing a socket with an unread body can reset the response on Windows.
+        if self.command == 'GET' and (server.decision is not None or server.clock() >= server.deadline):
             self.reply(409, 'Сеанс завершён.')
             return False
         return True
@@ -120,12 +122,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         lengths = self.headers.get_all('Content-Length', [])
         if (len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,3}', lengths[0]) or not 1 <= int(lengths[0]) <= 256
-                or self.headers.get_all('Transfer-Encoding', [])
-                or self.headers.get_all('Origin', []) != ['http://' + self.server.host]
-                or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
+                or self.headers.get_all('Transfer-Encoding', [])):
             return self.reply(403, 'Invalid request')
         try:
             raw = self.rfile.read(int(lengths[0]))
+            if (self.headers.get_all('Origin', []) != ['http://' + self.server.host]
+                    or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
+                return self.reply(403, 'Invalid request')
             pairs = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=2)
             fields = dict(pairs)
             if (len(raw) != int(lengths[0]) or set(fields) != {'token', 'choice'}
