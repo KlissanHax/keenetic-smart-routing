@@ -60,8 +60,10 @@ def main():
         inventory, report = demo_files(Path(work), datetime.now(timezone.utc))
         paired = Path(work) / 'paired.json'
         if args.check:
+            from demo_cases import CASES, example
             batch = read_maintenance_report(report, datetime.now(timezone.utc).isoformat())
             if (json.loads(queue.read_text(encoding='utf-8')).get('demo') is not True
+                    or [key for key in CASES if example(key)[2]] != ['persistent']
                     or read_confirmation(paired).get('control_state') != 'http_policy_review'
                     or set(batch['states'].values()) != {'repeated_difference_review_manually',
                                                         'rate_limited', 'repeated_root_responses_review_manually'}):

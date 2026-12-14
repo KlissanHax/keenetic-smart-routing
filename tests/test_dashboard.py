@@ -17,6 +17,20 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_examples_are_local_and_only_visible_in_demo(self):
+        from demo_cases import CASES
+        self.assertEqual(self.request(path='/examples/recovery')[0], 404)
+        self.server.demo_mode = True
+        with patch('subprocess.Popen', side_effect=AssertionError):
+            for key, (title, _, _) in CASES.items():
+                status, _, page = self.request(path='/examples/' + key)
+                self.assertEqual(status, 200)
+                self.assertIn('<h2>' + title + '</h2>', page)
+                self.assertEqual('Перейти к ручной сверке' in page, key == 'persistent')
+                self.assertNotIn('<form', page)
+                self.assertEqual(self.request('POST', '/examples/' + key)[0], 405)
+            self.assertEqual(self.request(path='/examples/recovery?name=example.com')[0], 404)
+
     @unittest.skipUnless(os.name == 'posix', 'requires secure directory operations')
     def test_real_pause_marker_interrupts_scan_without_network(self):
         from maintenance_scan import prepare, run, stop_marker

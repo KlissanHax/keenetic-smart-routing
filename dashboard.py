@@ -1177,7 +1177,7 @@ class Handler(BaseHTTPRequestHandler):
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
                               '</p>' + plan_link + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
-            action = ('<strong>Демонстрация · вымышленные данные</strong>' if self.server.demo_mode
+            action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Пять примеров проверки</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action + '</nav>'
                     '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + escape(snapshot['created_at']) +
@@ -1238,6 +1238,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
+        if self.server.demo_mode and self.path.startswith('/examples/'):
+            from demo_cases import CASES, render_case
+            key = self.path[len('/examples/'):]
+            if key not in CASES:
+                return self.reply(404, 'Not found')
+            return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + render_case(key))
         batch = re.fullmatch(r'/batch/([0-9]{1,5})/([0-9]{1,5})/([0-9a-f]{64})', self.path)
         if batch:
             return self.batch_page(int(batch[1]), int(batch[2]), batch[3])
