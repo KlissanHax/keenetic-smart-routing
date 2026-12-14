@@ -1,0 +1,145 @@
+import base64
+import http.client
+import json
+import re
+import subprocess
+import threading
+import unittest
+from unittest.mock import patch
+
+from approval_view import Panel
+from confirm_change import ask, review
+from manual_apply import prepare, proposal
+
+
+class PanelTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.view = dict(domain='new.example', group='<vpn>', interface='WG', rows_used=299, simulation=True)
+        self.server = Panel(self.view, clock=lambda: self.now)
+        self.addCleanup(self.server.server_close)
+        self.auth = 'Basic ' + base64.b64encode(('viewer:' + self.server.password).encode()).decode()
+        self.headers = {'Authorization': self.auth, 'Origin': 'http://' + self.server.host,
+                        'Content-Type': 'application/x-www-form-urlencoded'}
+        self.body = 'token=' + self.server.token + '&choice=confirm'
+
+    def request(self, method='GET', body=None, **headers):
+        server = self.server
+        server.timeout = 3
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        connection = http.client.HTTPConnection(server.host, timeout=3)
+        try:
+            connection.request(method, '/', body, {**self.headers, **headers})
+            response = connection.getresponse()
+            return response.status, response.read().decode()
+        finally:
+            connection.close()
+            thread.join(4)
+            self.assertFalse(thread.is_alive())
+
+    def test_single_use_and_cancel(self):
+        status, page = self.request()
+        self.assertEqual(status, 200)
+        self.assertIn('&lt;vpn&gt;', page)
+        self.assertIn('299 → 300', page)
+        self.assertIn(self.server.token, page)
+        self.assertNotIn(self.server.password, page)
+        self.assertEqual(self.request('POST', self.body.replace('confirm', 'cancel'))[0], 200)
+        self.assertEqual(self.server.wait(), 'cancel')
+        self.assertEqual(self.request('POST', self.body)[0], 409)
+        self.assertEqual(self.server.decision, 'cancel')
+
+    def test_reject_foreign_requests_and_modified_fields(self):
+        self.assertEqual(self.request(Authorization='')[0], 401)
+        self.assertEqual(self.request(Host='example.org')[0], 400)
+        self.assertEqual(self.request('POST', self.body, Origin='null')[0], 403)
+        for body in (self.body + '&domain=other.example', self.body + '&choice=cancel',
+                     self.body.replace(self.server.token, 'wrong'), 'choice=confirm'):
+            self.assertEqual(self.request('POST', body)[0], 403)
+        self.assertIsNone(self.server.decision)
+        self.assertEqual(self.request('POST', self.body)[0], 200)
+        self.assertEqual(self.server.wait(), 'confirm')
+
+    def test_expired(self):
+        self.now = 120
+        self.assertEqual(self.request('POST', self.body)[0], 409)
+        self.assertEqual(self.server.wait(), 'expired')
+
+
+class DecisionTests(unittest.TestCase):
+    def setUp(self):
+        self.snapshot = {'network_changes': False, 'groups': [
+            {'name': 'vpn', 'entries': [], 'excluded_entries': [], 'routes': [{'interface': 'WG'}]}]}
+        self.plan = prepare(self.snapshot, 'vpn', 'WG', 'new.example')
+        self.data = proposal(self.plan)
+
+    def test_stale_and_cancel(self):
+        with patch('confirm_change.ask', return_value='cancel') as prompt, patch('confirm_change.rehearse') as run:
+            with self.assertRaises(ValueError):
+                review(self.snapshot, dict(self.data, revision='stale'))
+            prompt.assert_not_called()
+            self.assertFalse(review(self.snapshot, self.data)['simulated'])
+            run.assert_not_called()
+
+    def test_only_exact_success_in_time(self):
+        with patch('confirm_change.subprocess.Popen') as popen:
+            child = popen.return_value.__enter__.return_value
+            child.returncode = 0
+            child.communicate.return_value = (b'confirm\r\n', None)
+            self.assertTrue(review(self.snapshot, self.data)['simulated'])
+            self.assertEqual(ask(self.plan, clock=iter([0, 0, 120]).__next__), 'expired')
+            for code, output in [(1, b'confirm\n'), (0, b'confirm\nconfirm\n'), (0, b'')]:
+                child.returncode = code
+                child.communicate.return_value = (output, None)
+                with self.assertRaises(ValueError):
+                    ask(self.plan)
+            child.communicate.side_effect = [subprocess.TimeoutExpired('panel', 120), (b'', None)]
+            self.assertEqual(ask(self.plan), 'expired')
+            child.kill.assert_called_once()
+
+    def test_real_child_and_cli(self):
+        from pathlib import Path
+        import sys
+        import tempfile
+        from urllib.parse import urlsplit
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as work:
+            snapshot = Path(work) / 'snapshot.json'
+            proposal_file = Path(work) / 'proposal.json'
+            snapshot.write_text(json.dumps(self.snapshot))
+            proposal_file.write_text(json.dumps(self.data))
+            cmd = [sys.executable, '-X', 'utf8', str(Path(__file__).resolve().parents[1] / 'confirm_change.py'),
+                   '--snapshot', str(snapshot), '--proposal', str(proposal_file)]
+            with ThreadPoolExecutor(1) as pool, subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=work) as parent:
+                try:
+                    line = pool.submit(parent.stderr.readline).result(timeout=10).decode()
+                    url, _, password = line.strip().partition('  Login: viewer  Password: ')
+                    host = urlsplit(url).netloc
+                    self.assertRegex(host, r'^127\.0\.0\.1:[0-9]+$')
+                    auth = 'Basic ' + base64.b64encode(('viewer:' + password).encode()).decode()
+                    client = http.client.HTTPConnection(host, timeout=5)
+                    try:
+                        client.request('GET', '/', headers={'Authorization': auth})
+                        page = client.getresponse().read().decode()
+                        token = re.search('name="token" value="([^"]+)"', page).group(1)
+                        self.assertIn('new.example', page)
+                        client.request('POST', '/', 'token=' + token + '&choice=confirm',
+                                       {'Authorization': auth, 'Origin': 'http://' + host,
+                                        'Content-Type': 'application/x-www-form-urlencoded'})
+                        self.assertEqual(client.getresponse().status, 200)
+                    finally:
+                        client.close()
+                    output, err = parent.communicate(timeout=10)
+                    self.assertEqual(parent.returncode, 0)
+                    self.assertEqual(err, b'')
+                    result = json.loads(output)
+                    self.assertTrue(result['simulated'])
+                    self.assertFalse(result['network_changes'])
+                    self.assertEqual(result['restored_rows'], 0)
+                    self.assertNotIn(password.encode(), output)
+                finally:
+                    if parent.poll() is None:
+                        parent.kill()

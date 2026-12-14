@@ -1,0 +1,147 @@
+"""Single-decision loopback UI. Standard library only, no router control or disk writes."""
+import base64
+import html
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import re
+import secrets
+import sys
+import time
+from urllib.parse import parse_qsl
+
+
+class Panel(HTTPServer):
+    def __init__(self, view, *, clock=time.monotonic):
+        self.view = view
+        self.clock = clock
+        self.deadline = clock() + 120
+        self.password = secrets.token_urlsafe(24)
+        self.token = secrets.token_urlsafe(32)
+        self.decision = None
+        super().__init__(('127.0.0.1', 0), Handler)
+        self.host = '127.0.0.1:' + str(self.server_port)
+
+    def wait(self):
+        while self.decision is None:
+            remaining = self.deadline - self.clock()
+            if remaining <= 0:
+                return 'expired'
+            self.timeout = min(remaining, 1)
+            self.handle_request()
+        return self.decision
+
+    def handle_error(self, request, client_address):
+        # Never output headers, password, request path or form fields.
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(3)
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, message):
+        body = ('<!doctype html><html lang="ru"><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<title>Проверка изменения DNS</title><style>'
+                'body{font:16px/1.5 system-ui;background:#101820;color:#eef6fa;max-width:620px;'
+                'margin:2rem auto;padding:0 1rem;overflow-wrap:anywhere}h1{font-size:1.55rem}'
+                'dl{background:#19303b;border-radius:1rem;padding:1rem}dt{font-size:.85rem;color:#bed3df}'
+                'dd{margin:0 0 .6rem;color:#93efdd;font-weight:600}strong{color:#ffd590}'
+                'button{background:#24516a;color:white;font:inherit;border:0;border-radius:.5rem;'
+                'padding:.7rem 1rem;cursor:pointer;margin:.4rem}button:last-child{background:#9e363b}'
+                '</style><main>' + message + '</main></html>').encode('utf-8')
+        self.send_response(status)
+        if status == 401:
+            self.send_header('WWW-Authenticate', 'Basic realm="DNS review"')
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'same-origin')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def valid(self):
+        server = self.server
+        if self.path != '/' or self.headers.get_all('Host', []) != [server.host]:
+            self.reply(400, 'Invalid request')
+            return False
+        expected = b'Basic ' + base64.b64encode(('viewer:' + server.password).encode('ascii'))
+        values = self.headers.get_all('Authorization', [])
+        if len(values) != 1 or not secrets.compare_digest(values[0].encode('latin1'), expected):
+            self.reply(401, 'Authentication required')
+            return False
+        if server.decision is not None or server.clock() >= server.deadline:
+            self.reply(409, 'Сеанс завершён.')
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.valid():
+            return
+        view = self.server.view
+        fields = [('Домен', view['domain']), ('Группа', view['group']), ('Интерфейс', view['interface']),
+                  ('Строк с исключениями', str(view['rows_used']) + ' → ' + str(view['rows_used'] + 1))]
+        rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(value) + '</dd>' for label, value in fields)
+        heading = 'Проверить добавление на копии?'
+        warning = 'Создаются только временные локальные файлы. Настройки роутера останутся прежними.'
+        button = 'Проверить на копии'
+        self.reply(200, '<h1>' + heading + '</h1><dl>' + rows + '</dl><p><strong>' + warning +
+                   '</strong></p><p>Блокировка и фактический маршрут не подтверждены. Время на ответ — две минуты '
+                   'с запуска панели. Итог смотрите в терминале.</p>'
+                   '<form method="post" action="/"><input type="hidden" name="token" value="' +
+                   self.server.token + '"><button name="choice" value="cancel">Отмена</button>'
+                   '<button name="choice" value="confirm">' + button + '</button></form>')
+
+    def do_POST(self):
+        if not self.valid():
+            return
+        lengths = self.headers.get_all('Content-Length', [])
+        if (len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,3}', lengths[0]) or not 1 <= int(lengths[0]) <= 256
+                or self.headers.get_all('Transfer-Encoding', [])
+                or self.headers.get_all('Origin', []) != ['http://' + self.server.host]
+                or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
+            return self.reply(403, 'Invalid request')
+        try:
+            raw = self.rfile.read(int(lengths[0]))
+            pairs = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=2)
+            fields = dict(pairs)
+            if (len(raw) != int(lengths[0]) or set(fields) != {'token', 'choice'}
+                    or fields['choice'] not in ('confirm', 'cancel')
+                    or not secrets.compare_digest(fields['token'].encode(), self.server.token.encode())):
+                raise ValueError('invalid confirmation')
+        except (ValueError, OSError):
+            return self.reply(403, 'Invalid confirmation')
+        if self.server.clock() >= self.server.deadline or self.server.decision is not None:
+            return self.reply(409, 'Сеанс завершён.')
+        self.server.decision = fields['choice']
+        self.reply(200, 'Отменено.' if fields['choice'] == 'cancel' else
+                   'Подтверждение принято. Результат операции проверьте в терминале.')
+
+
+def main():
+    raw = sys.stdin.buffer.read(4097)
+    if len(raw) > 4096:
+        raise ValueError('oversized view')
+    data = json.loads(raw.decode('utf-8'))
+    if (not isinstance(data, dict) or data.get('simulation') is not True
+            or set(data) != {'simulation', 'domain', 'group', 'interface', 'rows_used'}
+            or type(data['rows_used']) is not int or not 0 <= data['rows_used'] < 300
+            or not all(isinstance(data[k], str) for k in ('domain', 'group', 'interface'))):
+        raise ValueError('invalid view')
+    with Panel(data) as server:
+        print('http://' + server.host + '/  Login: viewer  Password: ' + server.password, file=sys.stderr, flush=True)
+        decision = server.wait()
+    print(decision, flush=True)
+
+
+if __name__ == '__main__':
+    main()
