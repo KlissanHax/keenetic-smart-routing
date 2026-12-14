@@ -98,6 +98,20 @@ def resume_plan(snapshot, group, report, now):
     return _validate_saved_batch(snapshot, group, report, now)
 
 
+def checkpoint_round(report):
+    if 'checkpoint_round' not in report:
+        return None
+    number = report['checkpoint_round']
+    if type(number) is not int or number not in (1, 2) or report.get('reason') != 'interrupted':
+        raise ValueError('invalid checkpoint')
+    for row in report['results']:
+        if (not isinstance(row, dict) or not isinstance(row.get('comparisons'), list)
+                or len(row['comparisons']) > number
+                or (row.get('error_type') is None and len(row['comparisons']) != number)):
+            raise ValueError('inconsistent checkpoint round')
+    return number
+
+
 def _validate_saved_batch(snapshot, group, report, now):
     if any(report.get(key) is not False for key in ('network_changes', 'automatically_approved',
            'automatic_removal_allowed', 'actual_route_verified', 'snapshot_freshness_verified')):
@@ -107,6 +121,7 @@ def _validate_saved_batch(snapshot, group, report, now):
     rows = report.get('results')
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_DOMAINS or not all(isinstance(r, dict) for r in rows):
         raise ValueError('invalid saved batch')
+    checkpoint_round(report)
     names = [row.get('domain') for row in rows]
     if 'window_offset' not in report or 'next_offset' not in report:
         raise ValueError('report lacks batch position')
@@ -221,7 +236,7 @@ def has_rate_limit(item):
 
 def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
         clock=time.monotonic, sleep=time.sleep, utcnow=lambda: datetime.now(timezone.utc),
-        spacing=MIN_SPACING, pace_seconds=2, resumed=None, stop_requested=None, progress=None):
+        spacing=MIN_SPACING, pace_seconds=2, resumed=None, stop_requested=None, progress=None, checkpoint=None):
     """Explicit active probes, one at a time; partial data never authorizes changes."""
     if (not isinstance(seconds, int) or isinstance(seconds, bool) or not 60 <= seconds <= MAX_SECONDS
             or not isinstance(spacing, int) or isinstance(spacing, bool) or not MIN_SPACING <= spacing <= 600
@@ -257,9 +272,37 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
             if items:
                 starts[name] = start - (now - _time(items[-1]['started_at'])).total_seconds()
         next_probe = max(start, start + pace_seconds - (now - resumed['created_at']).total_seconds())
+    def report(reason):
+        results = []
+        for name in names:
+            items = histories[name]
+            state = 'probe_failed' if name in errors else 'incomplete'
+            if reason == 'completed' and name not in errors and items:
+                series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+                          'review': {'network_changes': False, 'automatically_approved': False,
+                                     'blocking_confirmed': False}, 'comparisons': items}
+                try:
+                    state = assess(series, utcnow().isoformat(), spacing_seconds=spacing)['state']
+                except (ValueError, TypeError, OverflowError):
+                    state = 'incomparable'
+            results.append({'domain': name, 'state': state, 'error_type': errors.get(name),
+                            'comparisons': list(items)})
+        return {'source_group': plan['group'], 'created_at': utcnow().isoformat(),
+                'interfaces': [first, second], 'spacing_seconds': spacing,
+                'eligible_total': plan['eligible_total'], 'not_selected': plan['not_selected'],
+                'skipped_special_or_invalid': plan['skipped_special_or_invalid'],
+                'window_offset': plan.get('window_offset'), 'next_offset': plan.get('next_offset'),
+                'snapshot_fingerprint': plan.get('snapshot_fingerprint'),
+                'reason': reason, 'results': results, 'network_changes': False,
+                'automatically_approved': False, 'automatic_removal_allowed': False,
+                'actual_route_verified': False, 'snapshot_freshness_verified': False,
+                'note': ('Explicit active checks only. Saved group, target route, service content and history are not verified. '
+                         'No route or list is changed; results require manual review.')}
+
     reason = 'completed'
     try:
         for _round in range(3):
+            probed = False
             for name in names:
                 if name in errors or len(histories[name]) > _round:
                     continue
@@ -282,6 +325,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                     sleep(min(wait, deadline - current, 5))
                 if reason != 'completed':
                     break
+                probed = True
                 starts[name] = current
                 try:
                     item = probe(name, first, second, timeout_seconds=min(45, deadline - current))
@@ -309,34 +353,23 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                     break
             if reason != 'completed':
                 break
+            if (checkpoint is not None and probed and _round < 2
+                    and any(name not in errors and len(histories[name]) < 3 for name in names)):
+                partial = report('interrupted')
+                partial['checkpoint_round'] = _round + 1
+                checkpoint(partial)
     except KeyboardInterrupt:
         # bounded_measure terminates its child before propagating interruption.
         reason = 'interrupted'
-    results = []
-    for name in names:
-        items = histories[name]
-        state = 'probe_failed' if name in errors else 'incomplete'
-        if reason == 'completed' and name not in errors and items:
-            series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
-                      'review': {'network_changes': False, 'automatically_approved': False,
-                                 'blocking_confirmed': False}, 'comparisons': items}
-            try:
-                state = assess(series, utcnow().isoformat(), spacing_seconds=spacing)['state']
-            except (ValueError, TypeError, OverflowError):
-                state = 'incomparable'
-        results.append({'domain': name, 'state': state, 'error_type': errors.get(name),
-                        'comparisons': items})
-    return {'source_group': plan['group'], 'created_at': utcnow().isoformat(),
-            'interfaces': [first, second], 'spacing_seconds': spacing,
-            'eligible_total': plan['eligible_total'], 'not_selected': plan['not_selected'],
-            'skipped_special_or_invalid': plan['skipped_special_or_invalid'],
-            'window_offset': plan.get('window_offset'), 'next_offset': plan.get('next_offset'),
-            'snapshot_fingerprint': plan.get('snapshot_fingerprint'),
-            'reason': reason, 'results': results, 'network_changes': False,
-            'automatically_approved': False, 'automatic_removal_allowed': False,
-            'actual_route_verified': False, 'snapshot_freshness_verified': False,
-            'note': ('Explicit active checks only. Saved group, target route, service content and history are not verified. '
-                     'No route or list is changed; results require manual review.')}
+    return report(reason)
+
+
+def save_report(path, data):
+    checkpoint_round(data)
+    output = json.dumps(data, ensure_ascii=False, separators=(',', ':')) + '\n'
+    if len(output.encode('utf-8')) > MAX_REPORT_BYTES:
+        raise ValueError('maintenance report exceeds local limit')
+    write_private_new(path, output, sync=True)
 
 
 def stop_marker(path, parent_identity=None):
@@ -377,8 +410,11 @@ def main():
     parser.add_argument('--execute', action='store_true', help='explicitly send active network probes')
     parser.add_argument('--out', type=Path, help='new local result file; required for execution')
     parser.add_argument('--stop-file', type=Path, help='pause before another comparison if this path appears')
+    parser.add_argument('--checkpoints', action='store_true', help='save new .round-1.json and .round-2.json partial files alongside output')
     parser.add_argument('--progress', action='store_true', help='print aggregate counts to stderr')
     args = parser.parse_args()
+    if args.checkpoints and not args.execute:
+        parser.error('--checkpoints requires --execute')
     previous_handler = signal.getsignal(signal.SIGTERM)
     def stop_on_signal(_signum, _frame):
         raise KeyboardInterrupt
@@ -425,14 +461,23 @@ def main():
         parent_identity = args.stop_file.parent.stat() if args.stop_file else None
         if args.stop_file and (stop_marker(args.stop_file, parent_identity) or args.stop_file.resolve() == args.out.resolve()):
             raise ValueError('stop path must be unused and distinct from report')
+        checkpoints = {}
+        if args.checkpoints:
+            for index in (1, 2):
+                path = Path(str(args.out) + '.round-' + str(index) + '.json')
+                if os.path.lexists(path) or (args.stop_file and args.stop_file.resolve() == path.resolve()):
+                    raise ValueError('checkpoint paths must be unused and distinct from stop marker')
+                checkpoints[index] = path
+
+        def checkpoint(data):
+            save_report(checkpoints[data['checkpoint_round']], data)
+
         result = run(plan, args.first_interface, args.second_interface, seconds=args.seconds,
                      spacing=resumed['spacing'] if resumed is not None else MIN_SPACING, resumed=resumed,
                      stop_requested=(lambda: stop_marker(args.stop_file, parent_identity)) if args.stop_file else None,
-                     progress=print_progress if args.progress else None)
-        output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
-        if len(output.encode('utf-8')) > MAX_REPORT_BYTES:
-            raise ValueError('maintenance report exceeds local limit')
-        write_private_new(args.out, output)
+                     progress=print_progress if args.progress else None,
+                     checkpoint=checkpoint if args.checkpoints else None)
+        save_report(args.out, result)
         print('Local report saved; no router settings changed.' if result['reason'] == 'completed' else
               'Partial local report saved; no router settings changed.')
         return 0 if result['reason'] == 'completed' and not any(

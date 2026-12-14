@@ -34,7 +34,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
-from maintenance_scan import resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
+from maintenance_scan import checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
 from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
@@ -255,6 +255,7 @@ def read_maintenance_report(path, now, data=None):
                                   'first_started_at': review['first_started_at'],
                                   'last_started_at': review['last_started_at']}
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
+            'checkpoint_round': checkpoint_round(data),
             'not_selected': data['not_selected'], 'skipped_special_or_invalid': data['skipped_special_or_invalid'],
             'next_offset': next_offset if all_samples_recorded else None, 'details': details,
             'recorded_count': sum(len(row['comparisons']) for row in data['results']),
@@ -1022,6 +1023,9 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         reason = {'completed': 'цикл завершён', 'time_limit': 'истекло время',
                                   'interrupted': 'прервано', 'clock_changed': 'изменились часы'}[batch['reason']]
+                        if batch.get('checkpoint_round'):
+                            reason = ('сохранена промежуточная копия после раунда ' + str(batch['checkpoint_round']) +
+                                      ' из 3. Сначала убедитесь, что исходная проверка уже завершилась')
                         counts = list(batch['states'].values())
                         batch_message += (
                             '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +

@@ -372,3 +372,45 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(result['results'][0]['state'], 'probe_failed')
         self.assertEqual(result['results'][0]['comparisons'], [])
+
+    def test_round_checkpoints_resume_only_remaining_requests(self):
+        from maintenance_scan import save_report
+        ticks, calls, base, probe = self.fixture()
+        data = snapshot(['a.example.com', 'b.example.com'])
+        plan = prepare(data, 'vpn')
+        now = lambda: base + timedelta(seconds=ticks[0])
+        options = dict(probe=probe, clock=lambda: ticks[0], sleep=lambda v: ticks.__setitem__(0, ticks[0]+v),
+                       utcnow=now)
+        marks = []
+        with patch('maintenance_scan.validate_interfaces'), tempfile.TemporaryDirectory() as work:
+            finished = run(plan, 'wan', 'vpn', checkpoint=marks.append, **options)
+            self.assertEqual(finished['reason'], 'completed')
+            self.assertEqual([x['checkpoint_round'] for x in marks], [1, 2])
+            for index, mark in enumerate(marks, 1):
+                self.assertEqual(mark['reason'], 'interrupted')
+                self.assertTrue(all(len(row['comparisons']) == index for row in mark['results']))
+                self.assertFalse(mark['automatic_removal_allowed'])
+            path = Path(work) / 'round2.json'
+            save_report(path, marks[1])
+            with self.assertRaises(FileExistsError):
+                save_report(path, marks[0])
+            selected, saved = resume_plan(data, 'vpn', json.loads(path.read_bytes()), now())
+            from dashboard import read_maintenance_report
+            self.assertEqual(read_maintenance_report(path, now().isoformat())['checkpoint_round'], 2)
+            for number in (1, True, 3):
+                with self.assertRaises(ValueError):
+                    resume_plan(data, 'vpn', dict(marks[1], checkpoint_round=number), now())
+            calls.clear()
+            result = run(selected, 'wan', 'vpn', resumed=saved, checkpoint=self.fail, **options)
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(len(row['comparisons']) == 3 for row in result['results']))
+
+    def test_checkpoint_disk_failure_stops_before_next_round(self):
+        ticks, calls, base, probe = self.fixture()
+        plan = prepare(snapshot(['a.example.com']), 'vpn')
+        def failed(data):
+            raise OSError('disk full')
+        with patch('maintenance_scan.validate_interfaces'), self.assertRaises(OSError):
+            run(plan, 'wan', 'vpn', checkpoint=failed, probe=probe, clock=lambda: ticks[0],
+                sleep=lambda v: ticks.__setitem__(0, ticks[0]+v), utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual(len(calls), 1)
