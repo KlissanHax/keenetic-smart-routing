@@ -227,6 +227,13 @@ class DashboardTests(unittest.TestCase):
             if name != 'new.example':
                 self.assertIsNone(self.server.pending_proposal)
                 continue
+            trial = self.server.pending_rehearsal[0]
+            self.assertIn('action="/rehearse"', page)
+            status, _, result = self.request('POST', '/rehearse', headers=headers, body='token=' + trial)
+            self.assertEqual(status, 200)
+            self.assertIn('Откат на копии проверен', result)
+            self.assertIn('После отмены — 0', result)
+            self.assertEqual(self.request('POST', '/rehearse', headers=headers, body='token=' + trial)[0], 403)
             token = self.server.pending_proposal[0]
             self.assertIn('action="/proposal"', page)
             self.assertIn(token, page)

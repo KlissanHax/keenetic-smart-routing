@@ -28,6 +28,7 @@ from managed_group_guard import inspect as inspect_managed_group
 from managed_group_guard import inspect_candidate as inspect_managed_candidate
 from mutation_audit import audit as audit_mutation
 from recovery_review import assess as assess_recovery
+from rehearsal import rehearse
 from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name
 from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
@@ -634,6 +635,7 @@ class Dashboard(HTTPServer):
         self.addition_result_path = None
         self.sequence_preview = None
         self.demo_mode = False
+        self.pending_rehearsal = None
         self.pending_proposal = None
         self.pending_pause = None
         self.pause_parent_identity = None
@@ -1335,7 +1337,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(405, 'Read-only demo')
         if self.path == '/selection':
             return self.do_selection()
-        if self.path not in ('/stop', '/pause', '/proposal'):
+        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -1357,7 +1359,9 @@ class Handler(BaseHTTPRequestHandler):
             form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=1)
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
-        if self.path == '/proposal':
+        if self.path == '/rehearse':
+            pending, self.server.pending_rehearsal = self.server.pending_rehearsal, None
+        elif self.path == '/proposal':
             pending, self.server.pending_proposal = self.server.pending_proposal, None
         elif self.path == '/pause':
             pending, self.server.pending_pause = self.server.pending_pause, None
@@ -1367,6 +1371,23 @@ class Handler(BaseHTTPRequestHandler):
                 or not re.fullmatch(r'[A-Za-z0-9_-]{43}', form[0][1])
                 or not secrets.compare_digest(form[0][1], pending[0])):
             return self.reply(403, 'Invalid confirmation')
+        if self.path == '/rehearse':
+            _, payload, issued = pending
+            if not 0 <= time.monotonic() - issued <= 120:
+                return self.reply(409, CONTROL_STYLE + '<p>Повторите предпросмотр.</p>')
+            try:
+                result = rehearse(load_snapshot(self.server.inventory_full_path), json.loads(payload))
+            except (OSError, ValueError, UnicodeError, TypeError, RecursionError, OverflowError):
+                return self.reply(409, CONTROL_STYLE + '<h1>Проверка не завершена</h1>'
+                                  '<p>Проверьте снимок и доступ к временной папке. Роутер не изменён.</p>')
+            return self.reply(200, CONTROL_STYLE + '<h1>Откат на копии проверен</h1><p>Домен <code>' +
+                              escape(result['domain']) + '</code>, группа <code>' + escape(result['group']) +
+                              '</code>.</p><ol><li>Строк до изменения — ' + str(result['before_rows']) +
+                              '</li><li>После добавления — ' + str(result['added_rows']) +
+                              '</li><li>После отмены — ' + str(result['restored_rows']) +
+                              '</li></ol><p>Поля DNS совпали с исходными. Это локальная имитация. '
+                              'Связь с роутером, работу прошивки и доступность сайта она не проверяет.</p>'
+                              '<a href="/manual">Ввести другой домен</a>')
         if self.path == '/proposal':
             _, payload, issued = pending
             if not 0 <= time.monotonic() - issued <= 120:
@@ -1600,6 +1621,7 @@ class Handler(BaseHTTPRequestHandler):
                                escape(json.dumps(comparison_queue, ensure_ascii=False, indent=2)) + '</textarea></details>')
         else:
             comparison_html = '<p>Для подготовки ручного сравнения выбери не более трёх доменов.</p>'
+        self.server.pending_rehearsal = None
         self.server.pending_proposal = None
         proposal_text = None
         candidate_guard_html = ''
@@ -1745,6 +1767,13 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, UnicodeError, ValueError, TypeError):
                 verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
         if proposal_text and not dns_overlap_html and not runtime_overlap_html:
+            rehearsal_token = secrets.token_urlsafe(32)
+            self.server.pending_rehearsal = (rehearsal_token, proposal_text, time.monotonic())
+            candidate_guard_html += (
+                '<h2>Проверка на копии списка</h2><p>Будут созданы и удалены временные файлы со снимками DNS. '
+                'Команды на роутер не отправляются.</p>'
+                '<form method="post" action="/rehearse"><input type="hidden" name="token" value="' +
+                rehearsal_token + '"><button style="background:#126654" type="submit">Проверить добавление и откат</button></form>')
             download_token = secrets.token_urlsafe(32)
             self.server.pending_proposal = (download_token, proposal_text, time.monotonic())
             candidate_guard_html += (
