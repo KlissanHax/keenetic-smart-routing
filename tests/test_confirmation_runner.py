@@ -328,6 +328,10 @@ class ControlledRunTests(unittest.TestCase):
             path.write_text(json.dumps(data))
             review = read_confirmation(path)
             self.assertIn('Контрольный сайт тоже', persistence_message(review))
+            from static_report import render
+            page = render({'candidates': []}, confirmation=review)
+            self.assertIn('Контрольный сайт · check.example', page)
+            self.assertIn('первый путь — 500', page)
         with self.assertRaises(ValueError):
             combine([data], 300, 3600, now.isoformat())
 

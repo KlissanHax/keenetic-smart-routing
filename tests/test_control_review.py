@@ -7,7 +7,7 @@ def series(control=False, minutes=(0, 5, 10)):
     rows = []
     for minute in minutes:
         rows.append(dict(domain='control.example' if control else 'target.example',
-                         started_at='2026-12-03T10:%02d:00Z' % minute,
+                         started_at='2026-12-03T10:%02d:00+00:00' % minute,
                          target_address='1.1.1.1' if control else '8.8.8.8',
                          automatic_route_change=False, egress_distinct=True,
                          observations=[dict(interface='wan', egress_stable=True,

@@ -430,22 +430,27 @@ def read_confirmation(path):
         review = data['review']
         now = datetime.now(timezone.utc).isoformat()
         control_state = None
+        references = []
         if 'control_series' in data or 'control_review' in data:
             from control_review import assess
             ref = data.get('control_series')
             if not isinstance(ref, dict):
                 raise ValueError('missing reference series')
             if ref.get('comparisons') != []:
-                control_state = assess(data, [ref], now)['state']
+                assessment = assess(data, [ref], now)
+                control_state = assessment['state']
+                references = assessment['references']
             else:
                 control_state = 'missing_paired_controls'
         data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),
                                      now, review.get('max_age_seconds'))
         if control_state:
             data['control_state'] = control_state
+            data['references'] = references
         data['context_label'] = context
     elif isinstance(data, dict):
         data.pop('control_state', None)
+        data.pop('references', None)
         data.pop('persistence_hint', None)
         data.pop('context_label', None)  # A summary alone cannot bind a series to a context.
     states = ('first_interface_root_responded_latest', 'repeated_difference_manual_review',

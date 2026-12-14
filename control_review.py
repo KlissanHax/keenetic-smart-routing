@@ -41,6 +41,7 @@ def assess(target, controls, now):
     primary = reviews[0]
     def outcome(state):
         return dict(state=state, domain=primary['domain'], persistence_hint=primary['persistence_hint'],
+                    references=[{'domain': r['domain'], 'evidence': r['evidence']} for r in reviews[1:]],
                     control_count=len(controls), blocking_confirmed=False, automatically_approved=False,
                     network_changes=False, target_route_verified=False)
     if primary['state'] == 'first_interface_root_responded_latest':

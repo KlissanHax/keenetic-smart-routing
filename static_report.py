@@ -299,6 +299,16 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                             '; контрольные выходы — ' + text(egress) + '</li>')
             confirmation_section += ('<details><summary>Отдельные проверки</summary><ul>' + ''.join(rows) + '</ul>' +
                                      ('<p>Показаны только первые 20 записей.</p>' if len(evidence) > 20 else '') + '</details>')
+        for reference in confirmation.get('references', [])[:2]:
+            controls = []
+            for item in reference['evidence'][-3:]:
+                values = [', '.join(map(str, item[key])) if item[key] else 'нет сопоставимого ответа'
+                          for key in ('first_statuses', 'second_statuses')]
+                controls.append('<li>' + text(item['started_at']) + ' · первый путь — ' + text(values[0]) +
+                                ' · второй — ' + text(values[1]) + '</li>')
+            confirmation_section += ('<details><summary>Контрольный сайт · ' + text(reference['domain']) +
+                                     '</summary><p>До трёх последних замеров. Указаны коды HTTP.</p><ul>' +
+                                     ''.join(controls) + '</ul></details>')
         confirmation_section += '</section>'
     if connection_hint is False:
         connection_section = '<section><h2>Сводка соединений</h2><p>Не удалось прочитать сводку.</p></section>'
