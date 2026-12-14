@@ -237,6 +237,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     confirmation_section = ''
     if confirmation_error is not None:
         reasons = {'IncomparableComparisons': 'адрес назначения или интерфейсы изменились',
+                   'ControlUnavailable': 'контрольная проверка не прошла по обоим путям. Проверьте сеть и доступность контрольного сайта',
+                   'incompatible_control': 'контрольные замеры несопоставимы с основной серией',
                    'TimeoutExpired': 'сравнение превысило ограничение времени',
                    'monotonic_clock_changed': 'часы ожидания изменились',
                    'OSError': 'ошибка запуска или выполнения проверки',

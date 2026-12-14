@@ -318,8 +318,8 @@ class ControlledRunTests(unittest.TestCase):
         from dashboard import read_confirmation
         from static_report import persistence_message
         from confirmation_history import combine
-        data = self.controlled(ref=500)
-        self.assertEqual(data['control_review']['state'], 'control_unhealthy')
+        data = self.controlled()
+        data['control_series']['comparisons'][1]['observations'][0]['attempts'] = [{'http_status': 500}]
         data['control_review']['state'] = 'transport_review'
         now = datetime(2026, 12, 3, 10, 11, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as work, patch('dashboard.datetime', wraps=datetime) as dt:
@@ -330,3 +330,10 @@ class ControlledRunTests(unittest.TestCase):
             self.assertIn('Контрольный сайт тоже', persistence_message(review))
         with self.assertRaises(ValueError):
             combine([data], 300, 3600, now.isoformat())
+
+    def test_reference_failure_stops_remaining_requests(self):
+        for status in (403, 429, 500):
+            data = self.controlled(ref=status)
+            self.assertEqual(data['error_type'], 'ControlUnavailable')
+            self.assertIsNone(data['review'])
+            self.assertEqual(self.calls, ['example.com', 'check.example'])

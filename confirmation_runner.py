@@ -110,6 +110,10 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
                      'operating-system delays can still extend total time.')}
 
 
+class ControlUnavailable(ValueError):
+    """Reference failed or requested that checks stop."""
+
+
 def run_controlled(domain, first, second, *, control, context_label, probe=bounded_measure,
                    utcnow=lambda: datetime.now(timezone.utc), **timing):
     """Interleave a named reference site with each failed target check."""
@@ -133,6 +137,10 @@ def run_controlled(domain, first, second, *, control, context_label, probe=bound
         if (report['domain'], report['first_interface'], report['second_interface']) != (control, one, two):
             raise ValueError('unexpected reference')
         reference['comparisons'].append(other)
+        row = report['evidence'][0]
+        if (row['first_outcome'] != 'root_2xx' or row['egress_distinct'] is not True
+                or not row['second_statuses'] or any(not 200 <= code < 300 for code in row['second_statuses'])):
+            raise ControlUnavailable()
         return item
 
     result = run(domain, first, second, 300, 3600, 3, context_label=context_label,

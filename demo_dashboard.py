@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 import tempfile
 
-from dashboard import Dashboard, serve_bounded, read_maintenance_report
+from dashboard import Dashboard, serve_bounded, read_maintenance_report, read_confirmation
+from confirmation import evaluate
 from inventory_diff import snapshot_fingerprint
 from private_file import write_private_new
 
@@ -41,6 +42,12 @@ def demo_files(root, now):
               'window_offset': 0, 'next_offset': None, 'spacing_seconds': 300}
     for path, data in [('inventory.json', snapshot), ('report.json', report)]:
         write_private_new(root / path, json.dumps(data))
+    target = [dict(row, domain='example.com') for row in rows[0]['comparisons']]
+    control = [dict(row, domain='reference.example', target_address='8.8.8.8') for row in rows[2]['comparisons']]
+    metadata = dict(context_label='demo', network_changes=False, automatically_approved=False, error_type=None)
+    series = dict(metadata, comparisons=target, review=evaluate(target, 300, stamp, 3600),
+                  control_series=dict(metadata, comparisons=control))
+    write_private_new(root / 'paired.json', json.dumps(series))
     return root / 'inventory.json', root / 'report.json'
 
 
@@ -51,15 +58,18 @@ def main():
     queue = Path(__file__).parent / 'examples' / 'demo-queue.json'
     with tempfile.TemporaryDirectory() as work:
         inventory, report = demo_files(Path(work), datetime.now(timezone.utc))
+        paired = Path(work) / 'paired.json'
         if args.check:
             batch = read_maintenance_report(report, datetime.now(timezone.utc).isoformat())
             if (json.loads(queue.read_text(encoding='utf-8')).get('demo') is not True
+                    or read_confirmation(paired).get('control_state') != 'http_policy_review'
                     or set(batch['states'].values()) != {'repeated_difference_review_manually',
                                                         'rate_limited', 'repeated_root_responses_review_manually'}):
                 parser.error('demo data validation failed')
             print('Demo check OK. No server started.')
             return
-        with Dashboard(queue, inventory_full_path=inventory, maintenance_report_path=report) as server:
+        with Dashboard(queue, inventory_full_path=inventory, maintenance_report_path=report,
+                       confirmation_path=paired) as server:
             server.demo_mode = True
             print('Synthetic demo for 10 minutes. Ctrl+C to stop.')
             print('http://127.0.0.1:%d/maintenance' % server.server_port)

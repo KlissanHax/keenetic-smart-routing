@@ -415,7 +415,8 @@ def read_confirmation(path):
         if error is not None:
             if not isinstance(error, str) or not 1 <= len(error) <= 80 or data['review'] is not None:
                 raise ValueError('invalid incomplete confirmation run')
-            known = ('IncomparableComparisons', 'TimeoutExpired', 'monotonic_clock_changed', 'OSError', 'ValueError')
+            known = ('IncomparableComparisons', 'TimeoutExpired', 'monotonic_clock_changed', 'OSError', 'ValueError',
+                     'ControlUnavailable', 'incompatible_control')
             return {'run_incomplete': True, 'reason': error if error in known else 'other'}
         if (not isinstance(data['review'], dict)
                 or data['review'].get('network_changes') is not False
@@ -982,8 +983,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.confirmation_path is not None:
                 try:
                     raw = read_bounded_file(self.server.confirmation_path, 65536, require_stable=True)
-                    recovery = assess_recovery(json.loads(raw.decode('utf-8-sig')),
-                                               datetime.now(timezone.utc).isoformat())
+                    series = json.loads(raw.decode('utf-8-sig'))
+                    if isinstance(series, dict) and 'control_series' in series:
+                        recovery_message = '<p>Парную проверку смотрите на главной странице. Для удаления правил она не используется.</p>'
+                    else:
+                        recovery = assess_recovery(series, datetime.now(timezone.utc).isoformat())
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
                     recovery_message = '<p>Сохранённую серию для ревизии прочитать или проверить не удалось.</p>'
             if self.server.maintenance_report_path is not None:
