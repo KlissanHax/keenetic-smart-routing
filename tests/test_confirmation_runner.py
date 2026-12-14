@@ -288,3 +288,45 @@ class ConfirmationRunnerTests(unittest.TestCase):
         output = self.call(lambda *_: bad, clock)
         self.assertIsNone(output['review'])
         self.assertEqual(output['error_type'], 'ValueError')
+
+
+class ControlledRunTests(unittest.TestCase):
+    @patch("confirmation_runner.validate_interfaces", lambda *_: None)
+    def controlled(self, direct=403, ref=200):
+        from confirmation_runner import run_controlled
+        clock = FakeClock()
+        self.calls = []
+        def check(name, first, second):
+            self.calls.append(name)
+            if name == 'example.com':
+                return result(clock, direct)
+            return dict(result(clock, ref, target='1.1.1.1'), domain=name)
+        return run_controlled('example.com', 'wan', 'vpn', control='check.example', context_label='home',
+                              probe=check, utcnow=clock.utcnow, clock=clock.monotonic, sleep=clock.sleep)
+
+    def test_paired_in_order(self):
+        data = self.controlled()
+        self.assertEqual(self.calls, ['example.com', 'check.example'] * 3)
+        self.assertEqual(data['control_review']['state'], 'http_policy_review')
+        self.assertFalse(data['network_changes'])
+
+    def test_no_extra_check_on_success(self):
+        self.controlled(direct=200)
+        self.assertEqual(self.calls, ['example.com'])
+
+    def test_control_failure_recomputed_in_dashboard(self):
+        from dashboard import read_confirmation
+        from static_report import persistence_message
+        from confirmation_history import combine
+        data = self.controlled(ref=500)
+        self.assertEqual(data['control_review']['state'], 'control_unhealthy')
+        data['control_review']['state'] = 'transport_review'
+        now = datetime(2026, 12, 3, 10, 11, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as work, patch('dashboard.datetime', wraps=datetime) as dt:
+            dt.now.return_value = now
+            path = Path(work) / 'controlled.json'
+            path.write_text(json.dumps(data))
+            review = read_confirmation(path)
+            self.assertIn('Контрольный сайт тоже', persistence_message(review))
+        with self.assertRaises(ValueError):
+            combine([data], 300, 3600, now.isoformat())

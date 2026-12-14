@@ -110,6 +110,44 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
                      'operating-system delays can still extend total time.')}
 
 
+def run_controlled(domain, first, second, *, control, context_label, probe=bounded_measure,
+                   utcnow=lambda: datetime.now(timezone.utc), **timing):
+    """Interleave a named reference site with each failed target check."""
+    from control_review import assess
+
+    domain, control = domain_name(domain), domain_name(control)
+    if not context_label or domain.split('.')[-2:] == control.split('.')[-2:]:
+        raise ValueError('use a context label and separate reference site')
+    reference = dict(comparisons=[], context_label=context_label, error_type=None,
+                     network_changes=False, automatically_approved=False)
+
+    def paired(name, one, two):
+        item = probe(name, one, two)
+        single = evaluate([item], 300, utcnow().isoformat(), 3600)
+        if (single['domain'], single['first_interface'], single['second_interface']) != (name, one, two):
+            raise ValueError('unexpected target')
+        if single['state'] != 'waiting_for_spacing':
+            return item
+        other = probe(control, one, two)
+        report = evaluate([other], 300, utcnow().isoformat(), 3600)
+        if (report['domain'], report['first_interface'], report['second_interface']) != (control, one, two):
+            raise ValueError('unexpected reference')
+        reference['comparisons'].append(other)
+        return item
+
+    result = run(domain, first, second, 300, 3600, 3, context_label=context_label,
+                 probe=paired, utcnow=utcnow, **timing)
+    if result['error_type'] is None and reference['comparisons']:
+        try:
+            result['control_review'] = assess(result, [reference], utcnow().isoformat())
+        except (ValueError, TypeError, OverflowError):
+            result['error_type'] = 'incompatible_control'
+    if result['error_type'] is not None:
+        result['review'] = None
+    result['control_series'] = reference
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('domain')
@@ -121,7 +159,10 @@ def main():
     parser.add_argument('--rounds', type=int, choices=(2, 3))
     parser.add_argument('--out', type=Path, help='optional new local report, never overwritten')
     parser.add_argument('--context', help='optional local network label, not a verified identity')
+    parser.add_argument('--control', help='also check this reference site after each suspected failure')
     args = parser.parse_args()
+    if args.control is not None and not (args.persistence and args.context):
+        parser.error('--control requires --persistence and --context')
     if args.persistence:
         if any(value is not None for value in (args.gap_seconds, args.max_age_seconds, args.rounds)):
             parser.error('choose --persistence or explicit timing, not both')
@@ -145,9 +186,13 @@ def main():
                 print(message % (index, total), file=sys.stderr, flush=True)
             except OSError:
                 pass
-        result = run(args.domain, args.first_interface, args.second_interface,
-                     args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress,
-                     context_label=args.context)
+        if args.control is not None:
+            result = run_controlled(args.domain, args.first_interface, args.second_interface,
+                                    control=args.control, context_label=args.context, progress=progress)
+        else:
+            result = run(args.domain, args.first_interface, args.second_interface,
+                         args.gap_seconds, args.max_age_seconds, args.rounds, progress=progress,
+                         context_label=args.context)
         output = json.dumps(result, ensure_ascii=False, indent=2) + '\n'
         if args.out is None:
             print(output, end='')

@@ -89,6 +89,18 @@ def comparison_text(comparison):
 def persistence_message(confirmation):
     if confirmation.get('display_stale') or confirmation.get('evidence_unavailable'):
         return ''
+    control = confirmation.get('control_state')
+    if control:
+        return {
+            'control_unhealthy': 'Отложите изменение. Контрольный сайт тоже дал сбой. Проверьте сеть и VPN.',
+            'missing_paired_controls': 'Не хватает контрольных замеров рядом с каждой попыткой. Отложите изменение.',
+            'invalid_control_time': 'Проверьте часы устройства. Контрольный замер датирован будущим.',
+            'sensitive_scope_review': 'Проверьте назначение адреса вручную. Возможен общий хостинг или игровой трафик.',
+            'transport_review': 'Контрольный сайт отвечал по обоим путям. Повторяется сетевая ошибка у проверяемого сайта. Причина неизвестна.',
+            'http_policy_review': 'Контрольный сайт отвечал. Повторяется HTTP-отказ у проверяемого сайта. Возможны ограничения самого сервиса.',
+            'first_interface_responded': 'Первый интерфейс снова получил ответ. Изменение отложено.',
+            'insufficient_target_evidence': 'Для вывода недостаточно сопоставимых свежих проверок.',
+        }.get(control, 'Проверьте контрольные замеры вручную.')
     labels = {
         'insufficient_samples': 'Для оценки устойчивости нужны три сравнения.',
         'too_close': 'Попытки слишком близки. Нужен интервал не менее пяти минут и не короче выбранного.',

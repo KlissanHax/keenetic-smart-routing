@@ -20,7 +20,8 @@ def combine(series, minimum_gap_seconds, max_age_seconds, now):
     comparisons = []
     contexts = []
     for entry in series:
-        if (not isinstance(entry, dict) or entry.get('network_changes') is not False
+        if (not isinstance(entry, dict) or 'control_series' in entry or 'control_review' in entry
+                or entry.get('network_changes') is not False
                 or entry.get('automatically_approved') is not False
                 or 'error_type' not in entry or entry.get('error_type') is not None
                 or not isinstance(entry.get('review'), dict)
