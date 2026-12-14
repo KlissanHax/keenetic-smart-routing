@@ -35,6 +35,18 @@ def series(latest_status=403):
 
 
 class ImportPlanTests(unittest.TestCase):
+    def test_control_context_is_recomputed_and_partial_success_visible(self):
+        target = dict(series(), context_label='home')
+        reference = dict(series(), context_label='home')
+        for row in reference['comparisons']:
+            row.update(domain='other.example', target_address='1.1.1.1')
+        target.update(control_series=reference, control_review={'state': 'transport_review'})
+        source = queue()
+        source['candidates'][2]['latest_includes_2xx'] = True
+        result = plan(source, snapshot(), 'vpn', ['new.example'], 300, target, '2026-12-04T10:06:00+00:00')
+        self.assertEqual(result['confirmation_review']['control_state'], 'insufficient_target_evidence')
+        self.assertEqual(result['latest_record_includes_2xx'], ['new.example'])
+
     def test_possible_network_outage_survives_import_preview(self):
         data = queue()
         data['candidates'][2]['clustered_failure'] = True

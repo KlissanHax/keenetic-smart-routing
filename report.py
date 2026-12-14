@@ -144,12 +144,14 @@ def summarize(lines):
             else:
                 result = json.loads(parts[4])
                 legacy = False
-            if not isinstance(result, dict) or result.get("domain") != parts[3]:
+            if (not isinstance(result, dict) or result.get("domain") != parts[3]
+                    or not isinstance(result.get("attempts", []), list)
+                    or not isinstance(result.get("http", []), list)):
                 raise ValueError("inconsistent record")
             group = verdict(result)
             if legacy and group == "response_status_unknown":
                 group = "legacy_ok_http_status_unknown"
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, RecursionError):
             invalid += 1
             continue
         if parts[3] not in domains and len(domains) >= 5000:
@@ -171,12 +173,17 @@ def summarize(lines):
         item["last"] = timestamp
         item["last_result"] = group
         attempts = result.get('attempts', [])
+        item['latest_includes_2xx'] = any(
+            type(status) is int and 200 <= status < 300
+            for status in ([attempt.get('http_status') for attempt in attempts] +
+                           [hop.get('status') for hop in result.get('http', [])]))
         last_status = attempts[-1].get('http_status') if attempts and isinstance(attempts[-1], dict) else None
         item['last_attempt_http_status'] = (last_status if isinstance(last_status, int) and not isinstance(last_status, bool)
                                             and 100 <= last_status <= 599 else None)
     clustered = set() if global_time_order_uncertain else clustered_failures(domains)
     return {"domains": [{"domain": name, "counts": dict(item["counts"]), "first": item["first"], "last": item["last"], "last_result": item["last_result"],
                          "last_attempt_http_status": item.get('last_attempt_http_status'),
+                         "latest_includes_2xx": item.get('latest_includes_2xx', False),
                          "log_time_order_uncertain": global_time_order_uncertain,
                          "clustered_failure": name in clustered,
                          "passive_dns_replies": dict(passive.get(name, {}))}

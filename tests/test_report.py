@@ -12,6 +12,17 @@ def line(name, attempts, http=None):
 
 
 class ReportTests(unittest.TestCase):
+    def test_partial_success_in_latest_record_stays_visible_to_strict_review(self):
+        from review_queue import make_queue
+        bad = line('a.example', [{'code': 'tcp_timeout'}])
+        for mixed in (line('a.example', [{'code': 'ok', 'http_status': 200}, {'code': 'tcp_timeout'}]),
+                      line('a.example', [{'code': 'tcp_timeout'}], [{'status': 204}])):
+            result = make_queue(report.summarize([bad, mixed]))
+            self.assertTrue(result['candidates'][0]['latest_includes_2xx'])
+            result = make_queue(report.summarize([mixed, bad]))
+            self.assertFalse(result['candidates'][0]['latest_includes_2xx'])
+        self.assertEqual(report.summarize([line('a.example', {})])['invalid_results'], 1)
+
     def test_cluster_uses_latest_failures_and_exact_two_minute_window(self):
         from review_queue import make_queue
         def event(name, at, code='tcp_timeout'):

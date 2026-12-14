@@ -246,6 +246,19 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(self.server.pending_proposal)
         paired = dict(series(False), control_series=series(True))
         path.write_text(json.dumps(paired))
+        def line(attempts):
+            return '2026-12-03 10:11:12 result new.example ' + json.dumps(
+                dict(domain='new.example', attempts=attempts))
+        self.log.write_text(line([{'code': 'ok', 'http_status': 200}]))
+        self.assertIn('отложила заявку', preview())
+        self.log.write_text(line([{'code': 'ok', 'http_status': 200}, {'code': 'tcp_timeout'}]))
+        self.assertIn('отложила заявку', preview())
+        self.log.write_text(line([{'code': 'tcp_timeout'}]))
+        self.assertIn('Строгая проверка пройдена', preview())
+        self.log.write_text(line([{'code': 'ok', 'http_status': 204}]))
+        trial = self.server.pending_rehearsal[0]
+        self.assertEqual(self.request('POST', '/rehearse', headers=headers, body='token=' + trial)[0], 409)
+        self.log.write_text('')
         self.assertIn('Строгая проверка пройдена', preview())
         token = self.server.pending_proposal[0]
         paired['comparisons'][-1]['observations'][0]['attempts'] = [{'http_status': 200}]

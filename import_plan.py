@@ -81,6 +81,8 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
                                 current_time, source_review.get('max_age_seconds'))
         if confirmation['domain'] != selected[0]:
             raise ValueError('confirmation targets a different domain')
+        from control_review import paired_context
+        confirmation.update(paired_context(confirmation_run, current_time))
     return {'snapshot_created_at': created, 'target_group': group_name,
             'configured_routes': [dict(route) for route in sorted(group['routes'])],
             **capacity(group, selected, limit),
@@ -92,6 +94,9 @@ def plan(queue, snapshot, group_name, names, limit, confirmation_run=None, now=N
             'possible_network_outage': clustered_domains(queue, selected),
             'last_log_record_http_response': last_responses,
             'mixed_last_attempt_2xx': mixed_last_2xx,
+            'latest_record_includes_2xx': [name for name in selected if any(
+                isinstance(row, dict) and row.get('domain') == name and row.get('latest_includes_2xx') is True
+                for row in queue['candidates'])],
             'log_time_order_unverified': uncertain_order,
             'confirmation_review': confirmation,
             'network_changes': False, 'automatically_approved': False,

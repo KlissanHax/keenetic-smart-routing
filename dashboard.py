@@ -430,24 +430,11 @@ def read_confirmation(path):
             raise ValueError('incomplete confirmation run')
         review = data['review']
         now = datetime.now(timezone.utc).isoformat()
-        control_state = None
-        references = []
-        if 'control_series' in data or 'control_review' in data:
-            from control_review import assess
-            ref = data.get('control_series')
-            if not isinstance(ref, dict):
-                raise ValueError('missing reference series')
-            if ref.get('comparisons') != []:
-                assessment = assess(data, [ref], now)
-                control_state = assessment['state']
-                references = assessment['references']
-            else:
-                control_state = 'missing_paired_controls'
+        from control_review import paired_context
+        evidence_context = paired_context(data, now)
         data = evaluate_confirmation(data['comparisons'], review.get('minimum_gap_seconds'),
                                      now, review.get('max_age_seconds'))
-        if control_state:
-            data['control_state'] = control_state
-            data['references'] = references
+        data.update(evidence_context)
         data['context_label'] = context
     elif isinstance(data, dict):
         data.pop('control_state', None)
@@ -1444,13 +1431,26 @@ class Handler(BaseHTTPRequestHandler):
                    'automatic_write_not_implemented'}
         if set(inspection['blockers']) - allowed:
             raise ValueError('candidate requires additional checks')
-        queue = self.selection_queue()
-        if clustered_domains(queue, [name]):
-            raise ValueError('multiple failures in the same interval')
-        for row in queue['candidates']:
-            if row.get('domain') == name and (row.get('log_time_order_uncertain') is not False
-                    or row.get('last_result') == 'responded' or row.get('last_result') == 'http_mixed_results'):
-                raise ValueError('possible recovery or uncertain ordering')
+        sources = []
+        if not server.queue_from_log:
+            queue = self.selection_queue()
+            sources.append((queue, queue['candidates']))
+        log_path = server.queue_path if server.queue_from_log else server.log_path
+        if log_path is not None:
+            raw = read_bounded_file(log_path, MAX_QUEUE_BYTES, require_stable=True)
+            summary = summarize(raw.decode('utf-8').splitlines())
+            sources.append((summary, summary['domains']))
+        for source, rows in sources:
+            if (source.get('invalid_results') or source.get('omitted_result_records')
+                    or source.get('demo') or not isinstance(rows, list)):
+                raise ValueError('incomplete history')
+            for row in rows:
+                if row['domain'].lower().rstrip('.') == name and (
+                        row.get('log_time_order_uncertain') is not False
+                        or row.get('clustered_failure') is not False
+                        or row.get('latest_includes_2xx') is not False
+                        or row.get('last_result') not in ('tcp_error', 'tls_error', 'http_issue_needs_review')):
+                    raise ValueError('inconclusive history')
         return proposal_digest([series, manifest, first, current, data])
 
     def do_POST(self):
@@ -1623,6 +1623,12 @@ class Handler(BaseHTTPRequestHandler):
         if mixed_last_2xx:
             response_warning += (' В последней записи были разные ответы, а последняя основная попытка получила заголовок 2xx: ' +
                                  ', '.join(mixed_last_2xx) + '. Это не подтверждает текущий доступ; проверьте снова.')
+        partial = [name for name in selected if name not in responded + mixed_last_2xx and any(
+            isinstance(entry, dict) and entry.get('domain') == name and entry.get('latest_includes_2xx') is True
+            for entry in queue['candidates'])]
+        if partial:
+            response_warning += (' Среди попыток в последней записи есть ответ 2xx. Проверьте повторно до добавления — ' +
+                                 ', '.join(partial) + '.')
         uncertain_order = [name for name in selected if any(
             isinstance(entry, dict) and entry.get('domain') == name and entry.get('log_time_order_uncertain') is not False
             for entry in queue['candidates'])]

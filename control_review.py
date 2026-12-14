@@ -74,6 +74,19 @@ def assess(target, controls, now):
     return outcome('transport_review')
 
 
+def paired_context(series, now):
+    """Rebuild the control summary without trusting stored verdicts."""
+    if 'control_series' not in series and 'control_review' not in series:
+        return {}
+    ref = series.get('control_series')
+    if not isinstance(ref, dict):
+        raise ValueError('missing reference series')
+    if ref.get('comparisons') == []:
+        return {'control_state': 'missing_paired_controls', 'references': []}
+    assessment = assess(series, [ref], now)
+    return {'control_state': assessment['state'], 'references': assessment['references']}
+
+
 def review_candidate(series, domain, context, first, second, now):
     """Conservative eligibility for a manual preview. Never issue write authority."""
     if (not isinstance(series, dict) or series.get('context_label') != context
