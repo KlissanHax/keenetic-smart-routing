@@ -35,7 +35,7 @@ from verify_import import verify as verify_import, snapshot_source, timestamps_o
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
-from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, RuleConflict, CapacityError, prepare as prepare_manual_apply
+from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, unique_fields, check_proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
 from private_file import write_private_new
@@ -658,6 +658,8 @@ class Dashboard(HTTPServer):
         self.demo_mode = False
         self.pending_rehearsal = None
         self.pending_proposal = None
+        self.required_controls = None
+        self.control_stamp = None
         self.pending_pause = None
         self.pause_parent_identity = None
         self.maintenance_stop_file = Path(maintenance_stop_file) if maintenance_stop_file else None
@@ -842,6 +844,15 @@ class Handler(BaseHTTPRequestHandler):
                           '<p><button type="submit">Показать выбранные</button></p></form><a href="/">Назад</a>',
                           referrer_policy='same-origin')
 
+    def control_notice(self):
+        if not self.server.required_controls:
+            return ''
+        context, first, second = map(escape, self.server.required_controls)
+        return ('<aside><strong>Строгая проверка заявки включена</strong><p>Метка сети <code>' +
+                context + '</code>. Порядок интерфейсов <code>' + first + '</code> → <code>' + second +
+                '</code>. Для выдачи файла нужны три парных замера. Текст выбранных имён ниже '
+                'не означает прохождение проверки.</p></aside>')
+
     def manual_page(self):
         """Offer a single manual candidate using the existing preview flow."""
         self.server.pending_selection = None
@@ -855,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, CONTROL_STYLE + '<h1>Очередь недоступна</h1><a href="/">К панели</a>')
         nonce = secrets.token_urlsafe(32)
         self.server.pending_selection = nonce
-        return self.reply(200, CONTROL_STYLE + '<h1>Ввести домен вручную</h1>'
+        return self.reply(200, CONTROL_STYLE + '<h1>Ввести домен вручную</h1>' + self.control_notice() +
                           '<p>Пока доступен только предварительный просмотр. Проверка по сети и добавление '
                           'в роутер этой формой не выполняются. .ru и .onion исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">'
@@ -1411,6 +1422,37 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
         self.reply(200, page)
 
+    def checked_evidence(self, payload):
+        from control_review import review_candidate
+        server = self.server
+        data = json.loads(payload)
+        name = data['domain']
+        series = json.loads(read_bounded_file(server.confirmation_path, 65536, require_stable=True)
+                            .decode('utf-8-sig'), object_pairs_hook=unique_fields)
+        review_candidate(series, name, *server.required_controls, datetime.now(timezone.utc).isoformat())
+        manifest = json.loads(read_bounded_file(server.managed_declaration_path, 65536, require_stable=True)
+                              .decode('utf-8-sig'), object_pairs_hook=unique_fields)
+        first = load_snapshot(server.inventory_before_path)
+        current = load_snapshot(server.inventory_full_path)
+        check_proposal(current, data)
+        if manifest.get('group') != data['group'] or manifest.get('interface') != data['interface']:
+            raise ValueError('managed group mismatch')
+        inspection = inspect_managed_candidate(manifest, first, current, name)
+        allowed = {'candidate_shared_ip_effects_not_verified', 'declaration_ownership_not_verified',
+                   'snapshot_authenticity_and_freshness_not_verified', 'snapshot_device_identity_not_verified',
+                   'route_order_and_packet_path_not_verified', 'backup_and_rollback_not_verified',
+                   'automatic_write_not_implemented'}
+        if set(inspection['blockers']) - allowed:
+            raise ValueError('candidate requires additional checks')
+        queue = self.selection_queue()
+        if clustered_domains(queue, [name]):
+            raise ValueError('multiple failures in the same interval')
+        for row in queue['candidates']:
+            if row.get('domain') == name and (row.get('log_time_order_uncertain') is not False
+                    or row.get('last_result') == 'responded' or row.get('last_result') == 'http_mixed_results'):
+                raise ValueError('possible recovery or uncertain ordering')
+        return proposal_digest([series, manifest, first, current, data])
+
     def do_POST(self):
         if self.server.demo_mode:
             return self.reply(405, 'Read-only demo')
@@ -1450,6 +1492,12 @@ class Handler(BaseHTTPRequestHandler):
                 or not re.fullmatch(r'[A-Za-z0-9_-]{43}', form[0][1])
                 or not secrets.compare_digest(form[0][1], pending[0])):
             return self.reply(403, 'Invalid confirmation')
+        if self.path in ('/proposal', '/rehearse') and self.server.required_controls:
+            try:
+                if self.checked_evidence(pending[1]) != self.server.control_stamp:
+                    raise ValueError('evidence changed')
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+                return self.reply(409, CONTROL_STYLE + '<p>Повторите сверку. Замеры или снимки изменились либо устарели.</p>')
         if self.path == '/rehearse':
             _, payload, issued = pending
             if not 0 <= time.monotonic() - issued <= 120:
@@ -1845,6 +1893,16 @@ class Handler(BaseHTTPRequestHandler):
                         verification_html += '<p>Не удалось разобрать операцию; повтор команды и автоматический откат не разрешены.</p>'
             except (OSError, UnicodeError, ValueError, TypeError):
                 verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
+        if proposal_text and self.server.required_controls:
+            self.server.control_stamp = None
+            try:
+                self.server.control_stamp = self.checked_evidence(proposal_text)
+                candidate_guard_html += '<p>Строгая проверка пройдена для ручного просмотра. Причина отказа пока неизвестна.</p>'
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+                proposal_text = None
+                candidate_guard_html += ('<p>Строгая проверка отложила заявку. Проверьте свежесть трёх парных замеров, '
+                                         'интерфейсы, метку сети и признаки восстановления в журнале. HTTP-отказ '
+                                         'разбирается вручную.</p>')
         if proposal_text and not dns_overlap_html and not runtime_overlap_html:
             rehearsal_token = secrets.token_urlsafe(32)
             self.server.pending_rehearsal = (rehearsal_token, proposal_text, time.monotonic())
@@ -1873,7 +1931,7 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>' + escape(response_warning) + '</p>' if response_warning else '')
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
-                          '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
+                          self.control_notice() + '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
                           '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + dns_overlap_html + runtime_overlap_html + verification_html +
                           '<p><a href="/selection">Назад</a></p>', referrer_policy='same-origin')
 
@@ -1908,6 +1966,8 @@ def main():
     parser.add_argument('--connection-delta', type=Path, help='optional saved, unverified conntrack delta')
     parser.add_argument('--fqdn-runtime', type=Path, help='optional saved runtime FQDN address matches')
     parser.add_argument("--confirmation", type=Path, help="optional saved, unverified confirmation review")
+    parser.add_argument('--require-controls', nargs=3, metavar=('CONTEXT', 'FIRST', 'SECOND'),
+                        help='restrict single proposal downloads to a recent controlled transport comparison')
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
     parser.add_argument('--addition-result', type=Path, help='trusted successful addition result for offline undo preview')
     parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
@@ -1919,6 +1979,12 @@ def main():
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
+    if args.require_controls:
+        context, first, second = args.require_controls
+        if (not all((args.confirmation, args.managed_declaration, args.inventory_before, args.inventory_full))
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context) or first == second
+                or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', value) for value in (first, second))):
+            parser.error('strict proposals require a confirmation, managed declaration, both snapshots, context and distinct interfaces')
     if bool(args.dns_overlap) != bool(args.dns_overlap_resolver):
         parser.error('DNS overlap requires two reports and a resolver')
     if not 0 <= args.port <= 65535:
@@ -1946,6 +2012,7 @@ def main():
         except (ValueError, TypeError, OSError, OverflowError, RecursionError):
             parser.error('invalid review sequence or incompatible reports')
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
+    server.required_controls = args.require_controls
     server.addition_result_path = args.addition_result
     server.sequence_preview = sequence
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)

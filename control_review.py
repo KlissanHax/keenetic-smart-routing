@@ -74,6 +74,31 @@ def assess(target, controls, now):
     return outcome('transport_review')
 
 
+def review_candidate(series, domain, context, first, second, now):
+    """Conservative eligibility for a manual preview. Never issue write authority."""
+    if (not isinstance(series, dict) or series.get('context_label') != context
+            or not isinstance(series.get('control_series'), dict)):
+        raise ValueError('missing or mismatched context')
+    reference = series['control_series']
+    for data in (series, reference):
+        if (not isinstance(data.get('comparisons'), list) or len(data['comparisons']) != 3
+                or 'error_type' not in data or data['error_type'] is not None):
+            raise ValueError('need two complete three-round series')
+    result = assess(series, [reference], now)
+    if result['domain'] != domain or result['state'] != 'transport_review':
+        raise ValueError('not a matching persistent transport failure')
+    for data in (series, reference):
+        report = evaluate(data['comparisons'], 300, now, 3600)
+        if (report['first_interface'], report['second_interface']) != (first, second):
+            raise ValueError('unexpected interface order')
+        times = [_time(item['started_at']) for item in report['evidence']]
+        if (not 0 <= (_time(now) - times[-1]).total_seconds() <= 600
+                or (_time(now) - times[0]).total_seconds() > 3600
+                or any(b <= a for a, b in zip(times, times[1:]))):
+            raise ValueError('stale or invalid series')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target', type=Path)

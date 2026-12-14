@@ -68,3 +68,32 @@ class ControlTests(unittest.TestCase):
             for row in self.target['comparisons']:
                 row['domain'] = name
             self.assertEqual(self.state(), 'sensitive_scope_review')
+
+
+class StrictPreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.target = dict(series(), control_series=series(True))
+        self.now = '2026-12-03T10:15:00+00:00'
+        for row in self.target['comparisons']:
+            row['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+
+    def check(self, domain='target.example', label='home', first='wan', second='vpn'):
+        from control_review import review_candidate
+        return review_candidate(self.target, domain, label, first, second, self.now)
+
+    def test_strict_context_and_time(self):
+        self.assertFalse(self.check()['automatically_approved'])
+        for options in (dict(domain='other.example'), dict(label='office'), dict(first='vpn', second='wan')):
+            with self.assertRaises(ValueError):
+                self.check(**options)
+        self.now = '2026-12-03T10:20:01+00:00'
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_http_and_unhealthy_control_suppress_proposal(self):
+        self.target['control_series']['comparisons'][1]['observations'][0]['attempts'] = [{'http_status': 429}]
+        with self.assertRaises(ValueError):
+            self.check()
+        self.target = dict(series(), control_series=series(True))
+        with self.assertRaises(ValueError):
+            self.check()

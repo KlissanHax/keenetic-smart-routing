@@ -202,6 +202,58 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(expected, page)
         self.assertEqual([p.read_bytes() for p in (first, second, declaration)], before)
 
+    def test_strict_proposal_rechecks_evidence_on_download(self):
+        root = Path(self.temp.name)
+        first, second, declaration = root / 'first', root / 'second', root / 'manifest'
+        data = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                'source_commands': ['show rc object-group fqdn', 'show rc dns-proxy route'],
+                'groups': [{'name': 'scanner', 'entries': [], 'excluded_entries': [],
+                            'routes': [{'interface': 'Wireguard0'}]}]}
+        first.write_text(json.dumps(data), encoding='utf-8')
+        data['created_at'] = '2026-12-04T10:01:00+00:00'
+        second.write_text(json.dumps(data), encoding='utf-8')
+        declaration.write_text(json.dumps({'version': 1, 'group': 'scanner', 'interface': 'Wireguard0',
+                                           'entries': []}), encoding='utf-8')
+        self.server.inventory_before_path, self.server.inventory_full_path = first, second
+        self.server.managed_declaration_path = declaration
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        from confirmation import evaluate
+        now = datetime.now(timezone.utc)
+        self.server.required_controls = ('home', 'wan', 'vpn')
+        path = root / 'paired.json'
+        self.server.confirmation_path = path
+
+        def series(control):
+            rows = []
+            for minutes in (11, 6, 1):
+                rows.append(dict(domain='control.example' if control else 'new.example',
+                                 target_address='1.1.1.1' if control else '8.8.8.8',
+                                 started_at=(now - timedelta(minutes=minutes)).isoformat(),
+                                 egress_distinct=True, automatic_route_change=False, observations=[
+                                     dict(interface='wan', egress_stable=True, attempts=[
+                                         {'http_status': 200} if control else {'error': 'ConnectionResetError'}]),
+                                     dict(interface='vpn', egress_stable=True, attempts=[{'http_status': 200}])]))
+            return dict(comparisons=rows, context_label='home', automatically_approved=False, network_changes=False,
+                        error_type=None, review=evaluate(rows, 300, now.isoformat(), 3600))
+
+        def preview():
+            self.request(path='/manual')
+            return self.request('POST', '/selection', headers=headers,
+                                body='token=' + self.server.pending_selection + '&manual_domain=new.example')[2]
+
+        self.assertIn('отложила заявку', preview())
+        self.assertIsNone(self.server.pending_proposal)
+        paired = dict(series(False), control_series=series(True))
+        path.write_text(json.dumps(paired))
+        self.assertIn('Строгая проверка пройдена', preview())
+        token = self.server.pending_proposal[0]
+        paired['comparisons'][-1]['observations'][0]['attempts'] = [{'http_status': 200}]
+        path.write_text(json.dumps(paired))
+        self.assertEqual(self.request('POST', '/proposal', headers=headers, body='token=' + token)[0], 409)
+        self.assertIn('отложила заявку', preview())
+        self.assertIsNone(self.server.pending_proposal)
+
     def test_proposal_offered_only_for_consistent_declared_group(self):
         root = Path(self.temp.name)
         first, second, declaration = root / 'first', root / 'second', root / 'manifest'
