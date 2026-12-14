@@ -274,6 +274,32 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertEqual(self.queue.read_bytes(), before)
 
+    def test_saved_batch_preview_binds_selection_to_snapshot(self):
+        path = Path(self.temp.name) / 'inventory.json'
+        names = ['site%02d.example' % n for n in range(31)]
+        snapshot = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,
+                    'groups': [{'name': 'vpn<script>', 'entries': names + ['skip.ru', 'secret.onion'],
+                                'excluded_entries': ['private.example'], 'routes': []}]}
+        path.write_text(json.dumps(snapshot))
+        self.server.inventory_full_path = path
+        url = '/batch/0/0/' + snapshot_fingerprint(snapshot)
+        with patch('subprocess.Popen', side_effect=AssertionError):
+            self.assertIn(url, self.request(path='/maintenance')[2])
+            code, _, page = self.request(path=url)
+            self.assertEqual(code, 200)
+            self.assertIn('vpn&lt;script&gt;', page)
+            self.assertIn('До 90', page)
+            self.assertIn('site29.example', page)
+            for name in ('site30.example', 'skip.ru', 'secret.onion', 'private.example'):
+                self.assertNotIn(name, page)
+            second = url.replace('/0/0/', '/0/30/')
+            self.assertIn(second, page)
+            self.assertIn('site30.example', self.request(path=second)[2])
+            self.assertEqual(self.request(path=url.replace('/0/0/', '/0/1/'))[0], 400)
+            snapshot['groups'][0]['entries'].append('added.example')
+            path.write_text(json.dumps(snapshot))
+            self.assertEqual(self.request(path=second)[0], 409)
+
     def test_list_maintenance_is_only_an_unchecked_saved_snapshot(self):
         path = Path(self.temp.name) / 'inventory.json'
         snapshot = {'created_at': '2026-12-04T10:00:00+00:00', 'network_changes': False,

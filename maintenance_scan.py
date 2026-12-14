@@ -1,5 +1,6 @@
 """Explicit, bounded comparison of part of a saved list; never change routes."""
 import argparse
+import hashlib
 from datetime import datetime, timezone
 import json
 import os
@@ -89,6 +90,13 @@ def prepare(snapshot, group, names=None, offset=0):
             'snapshot_fingerprint': snapshot_fingerprint(snapshot),
             'network_changes': False, 'snapshot_freshness_verified': False,
             'note': 'Saved configuration only; group, route and current state are not verified.'}
+
+
+def batch_digest(plan):
+    payload = {'kind': 'maintenance-batch-v1', **{key: plan[key] for key in
+               ('group', 'selected', 'snapshot_fingerprint', 'window_offset')}}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=True,
+                                     separators=(',', ':')).encode('ascii')).hexdigest()
 
 
 def resume_plan(snapshot, group, report, now):
@@ -404,6 +412,7 @@ def main():
     parser.add_argument('--offset', type=int, help='start a later batch within the same saved snapshot')
     parser.add_argument('--resume-from', type=Path, help='continue the same partial batch from a saved report')
     parser.add_argument('--expect-snapshot', help='fingerprint from the prior batch, required for later offsets')
+    parser.add_argument('--expect-batch', help='bind a single batch to the digest from the dashboard')
     parser.add_argument('--first-interface')
     parser.add_argument('--second-interface')
     parser.add_argument('--seconds', type=int, default=1200)
@@ -424,7 +433,7 @@ def main():
         if args.sequence:
             if (args.execute or args.out or args.domains or args.offset is not None or args.resume_from
                     or args.expect_snapshot or args.first_interface or args.second_interface or args.stop_file
-                    or args.progress):
+                    or args.progress or args.expect_batch is not None):
                 parser.error('sequence preview takes only snapshot and groups')
             result = sequence_progress(snapshot, args.groups, read_sequence_reports(args.report or []),
                                        datetime.now(timezone.utc))
@@ -446,9 +455,12 @@ def main():
                 parser.error('resume requires the original interface pair in its original order')
         else:
             plan = prepare(snapshot, args.group, args.domains, args.offset or 0)
-        if (args.offset or args.expect_snapshot is not None) and args.expect_snapshot != plan['snapshot_fingerprint']:
+        if args.expect_batch is not None and batch_digest(plan) != args.expect_batch:
+            raise ValueError('selected batch differs from the preview')
+        if ((args.offset and args.expect_batch is None) or args.expect_snapshot is not None) and args.expect_snapshot != plan['snapshot_fingerprint']:
             raise ValueError('later batch requires matching saved-snapshot fingerprint')
         if not args.execute:
+            plan['batch_sha256'] = batch_digest(plan)
             if resumed is not None:
                 plan['remaining_comparisons'] = {name: 3 - len(items) for name, items in resumed['histories'].items()
                                                  if name not in resumed['errors'] and len(items) < 3}

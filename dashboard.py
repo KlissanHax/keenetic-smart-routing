@@ -34,7 +34,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
-from maintenance_scan import checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
+from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
 from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
@@ -944,6 +944,51 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, CONTROL_STYLE + '<p>Запрос паузы создан. Дождитесь отчёта со статусом interrupted.</p>'
                           '<a href="/maintenance">К ревизии</a>')
 
+    def batch_page(self, group_number, offset, fingerprint):
+        """Only show a bounded slice of an existing local snapshot."""
+        if self.server.inventory_full_path is None:
+            return self.reply(503, 'Snapshot unavailable')
+        try:
+            source = load_snapshot(self.server.inventory_full_path)
+            if snapshot_fingerprint(source) != fingerprint:
+                return self.reply(409, CONTROL_STYLE + '<p>Снимок изменился. Откройте список заново.</p>'
+                                  '<a href="/maintenance">К ревизии</a>')
+            groups = normalize(source)
+            name = sorted(groups)[group_number]
+            plan = prepare_batch(source, name, offset=offset)
+            if not plan['selected'] or offset % MAX_DOMAINS:
+                raise ValueError('invalid batch')
+        except (ValueError, IndexError, TypeError, OSError, OverflowError, RecursionError):
+            return self.reply(400, 'Invalid batch')
+        links = ['<a href="/maintenance#group-' + str(group_number) + '">К группе</a>']
+        for label, start in [('Назад', offset - MAX_DOMAINS), ('Далее', plan['next_offset'])]:
+            if start is not None and start >= 0:
+                links.append('<a href="/batch/' + str(group_number) + '/' + str(start) + '/' +
+                             fingerprint + '">' + label + '</a>')
+        items = []
+        for entry in plan['selected']:
+            notes = []
+            if shared_platform_scope(entry):
+                notes.append('общая платформа')
+            if gaming_platform_scope(entry):
+                notes.append('игровой сервис')
+            if any(entry in other['entries'] for key, other in groups.items() if key != name):
+                notes.append('повтор в другой группе')
+            items.append('<li><code>' + escape(entry) + '</code> ' + ' · '.join(notes) + '</li>')
+        navigation = '<nav class="review">' + ''.join(links) + '</nav>'
+        badge = '<strong>Демонстрация · вымышленные данные</strong>' if self.server.demo_mode else ''
+        body = (REVIEW_STYLE + navigation + badge + '<h1>План проверки · ' + escape(name) + '</h1>'
+                '<p>Строки ' + str(offset + 1) + '–' + str(offset + len(items)) + ' из ' +
+                str(plan['eligible_total']) + ' подходящих. Пропущено в группе по правилам отбора — ' +
+                str(plan['skipped_special_or_invalid']) + '.</p><p>До ' + str(len(items) * 3) +
+                ' последовательных сравнений. Для трёх раундов потребуется минимум 10 минут. '
+                'Это предварительный просмотр. Запросы к доменам не отправлялись.</p>'
+                '<section><ol start="' + str(offset + 1) + '">' + ''.join(items) + '</ol></section>' +
+                navigation + '<details><summary>Параметры для сверки</summary><p>Смещение ' + str(offset) +
+                '</p><p>SHA-256 порции для параметра <code>--expect-batch</code></p><code>' +
+                batch_digest(plan) + '</code><p>Отпечаток снимка</p><code>' + fingerprint + '</code></details>')
+        return self.reply(200, CONTROL_STYLE + body)
+
     def maintenance_page(self):
         """List saved entries for later review; never probe or change routes."""
         if self.server.inventory_full_path is None:
@@ -1124,11 +1169,15 @@ class Handler(BaseHTTPRequestHandler):
                 excluded = len(group['excluded_entries'])
                 count = len(group['entries'])
                 free = max(0, 300 - count - excluded)
+                plan_link = ''
+                if overview['groups'][len(groups)]['eligible']:
+                    plan_link = ('<nav class="review"><a href="/batch/' + str(len(groups)) + '/0/' +
+                                 snapshot['fingerprint'] + '">Посмотреть план проверки</a></nav>')
                 groups.append('<section class="review-group" id="' + anchor + '"><h2>' + escape(name) +
                               '</h2><p>Записей: ' + str(count) + '; исключений: ' + str(excluded) +
                               '; свободных строк по оценке сканера: ' + str(free) +
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
-                              '</p>' + review_sections(buckets) + '</section>')
+                              '</p>' + plan_link + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
             action = ('<strong>Демонстрация · вымышленные данные</strong>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
@@ -1191,6 +1240,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
+        batch = re.fullmatch(r'/batch/([0-9]{1,5})/([0-9]{1,5})/([0-9a-f]{64})', self.path)
+        if batch:
+            return self.batch_page(int(batch[1]), int(batch[2]), batch[3])
         if parsed.path == '/dns-overlap' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.dns_overlap_page()
         if parsed.path != "/" or parsed.scheme or parsed.netloc or parsed.fragment:

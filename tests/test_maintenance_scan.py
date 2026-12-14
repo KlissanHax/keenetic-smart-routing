@@ -51,8 +51,14 @@ class MaintenanceScanTests(unittest.TestCase):
             allowed = subprocess.run(base + ['--offset', '30', '--expect-snapshot', initial['snapshot_fingerprint']],
                                      capture_output=True, text=True, encoding='utf-8', check=True)
             self.assertEqual(len(json.loads(allowed.stdout)['selected']), 5)
+            digest = json.loads(allowed.stdout)['batch_sha256']
+            args = base + ['--offset', '30', '--expect-batch', digest]
+            verified = subprocess.run(args, capture_output=True, check=True)
+            self.assertEqual(json.loads(verified.stdout), json.loads(allowed.stdout))
+            self.assertNotEqual(subprocess.run(base + ['--expect-batch', digest], capture_output=True).returncode, 0)
             names.append('new.example.com')
             path.write_text(json.dumps(snapshot(names)), encoding='utf-8')
+            self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
             changed = subprocess.run(base + ['--offset', '30', '--expect-snapshot', initial['snapshot_fingerprint']],
                                      capture_output=True)
             self.assertNotEqual(changed.returncode, 0)
