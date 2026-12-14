@@ -28,6 +28,9 @@ def run():
     from conntrack_hint import summarize as conntrack_summary
     from confirmation import evaluate as evaluate_history
     from confirmation_history import combine as combine_history
+    from control_review import review_candidate
+    from declaration_review import reconcile
+    from inventory_diff import dns_configuration_revision
     import interface_compare
     import confirmation_runner
     import diagnose as diagnosis
@@ -68,6 +71,23 @@ def run():
     failure = evaluate_history(failure_history, 300, '2026-01-01T00:06:00+00:00', 3600)
     results['transport_failure_not_confirmed'] = (failure['state'] == 'repeated_difference_manual_review'
                                                     and failure['blocking_confirmed'] is False)
+    third = historical('2026-01-01T00:10:00+00:00', 403)
+    third['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+    paired = envelope(failure_history + [third])
+    paired['control_series'] = envelope([dict(historical(row['started_at'], 200),
+                                              target_address='1.1.1.1', domain='reference.example')
+                                         for row in paired['comparisons']])
+    params = ('example.com', 'home', 'wan', 'vpn', '2026-01-01T00:11:00+00:00')
+    checked = review_candidate(paired, *params)
+    results['controlled_transport_manual_only'] = (checked['state'] == 'transport_review'
+                                                   and checked['automatically_approved'] is False)
+    paired['control_series']['comparisons'][1]['observations'][0]['attempts'] = [{'http_status': 503}]
+    try:
+        review_candidate(paired, *params)
+    except ValueError:
+        results['unhealthy_control_defers_proposal'] = True
+    else:
+        results['unhealthy_control_defers_proposal'] = False
     original_validate = confirmation_runner.validate_interfaces
     ticks, calls = [0], []
     from datetime import datetime, timedelta, timezone
@@ -175,6 +195,14 @@ def run():
     results['managed_group_never_authorizes_change'] = (guard['ready_to_apply'] is False
                                                         and guard['network_changes'] is False
                                                         and 'automatic_write_not_implemented' in guard['blockers'])
+    changed = dict(guard_after, created_at='2026-01-01T10:02:00+00:00',
+                   groups=[dict(guard_after['groups'][0], entries=['new.example'])])
+    saved = dict(changed, source_commands=['show sc object-group fqdn', 'show sc dns-proxy route'])
+    receipt = dict(kind='manual-add-v1', group='managed', interface='Wireguard0', domain='new.example',
+                   before=dns_configuration_revision(guard_after), after=dns_configuration_revision(changed))
+    declaration = dict(version=1, group='managed', interface='Wireguard0', entries=[])
+    refreshed = reconcile(declaration, guard_before, guard_after, receipt, changed, saved)
+    results['refresh_declaration_on_copy'] = refreshed['entries'] == ['new.example'] and not declaration['entries']
     passive = passive_choices({'passive_dns_observations': [
         {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
         {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})

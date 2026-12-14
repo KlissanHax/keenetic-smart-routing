@@ -16,6 +16,14 @@ MAX_ENTRIES = 300
 MAX_OVERLAP_COMPARISONS = 50000
 MAX_OTHER_ENTRIES = 5000
 
+# These limitations still apply to every local preview, even when no conflict was found.
+REVIEW_LIMITATIONS = frozenset({
+    'candidate_shared_ip_effects_not_verified', 'declaration_ownership_not_verified',
+    'snapshot_authenticity_and_freshness_not_verified', 'snapshot_device_identity_not_verified',
+    'route_order_and_packet_path_not_verified', 'backup_and_rollback_not_verified',
+    'automatic_write_not_implemented',
+})
+
 
 def inspect(manifest, first, second):
     """Return blockers and counts, not authority to change or own a group."""

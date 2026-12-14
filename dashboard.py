@@ -24,7 +24,7 @@ from rule_review import at_or_below, review_groups
 from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity, clustered_domains
-from managed_group_guard import inspect as inspect_managed_group
+from managed_group_guard import inspect as inspect_managed_group, REVIEW_LIMITATIONS
 from managed_group_guard import inspect_candidate as inspect_managed_candidate
 from mutation_audit import audit as audit_mutation
 from recovery_review import assess as assess_recovery
@@ -1425,11 +1425,7 @@ class Handler(BaseHTTPRequestHandler):
         if manifest.get('group') != data['group'] or manifest.get('interface') != data['interface']:
             raise ValueError('managed group mismatch')
         inspection = inspect_managed_candidate(manifest, first, current, name)
-        allowed = {'candidate_shared_ip_effects_not_verified', 'declaration_ownership_not_verified',
-                   'snapshot_authenticity_and_freshness_not_verified', 'snapshot_device_identity_not_verified',
-                   'route_order_and_packet_path_not_verified', 'backup_and_rollback_not_verified',
-                   'automatic_write_not_implemented'}
-        if set(inspection['blockers']) - allowed:
+        if set(inspection['blockers']) - REVIEW_LIMITATIONS:
             raise ValueError('candidate requires additional checks')
         sources = []
         if not server.queue_from_log:
@@ -1774,10 +1770,7 @@ class Handler(BaseHTTPRequestHandler):
                           'candidate_game_scope_requires_review': 'игровые функции могут использовать общий домен',
                           'candidate_shared_ip_effects_not_verified': 'общие IP не проверены'}
                 findings = [labels[code] for code in candidate_check['blockers'] if code in labels]
-                base_findings = set(candidate_check['blockers']) - set(labels) - {
-                    'declaration_ownership_not_verified', 'snapshot_authenticity_and_freshness_not_verified',
-                    'snapshot_device_identity_not_verified', 'route_order_and_packet_path_not_verified',
-                    'backup_and_rollback_not_verified', 'automatic_write_not_implemented'}
+                base_findings = set(candidate_check['blockers']) - set(labels) - REVIEW_LIMITATIONS
                 if base_findings:
                     findings.append('обнаружены дополнительные ограничения группы; нужна ручная проверка снимков и правил')
                 candidate_guard_html = ('<h2>Проверка выбранного домена для предполагаемой группы</h2><p>' +
