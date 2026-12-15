@@ -346,10 +346,16 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                     histories[name].append(item)
                     if has_rate_limit(item):
                         errors[name] = 'RateLimited'
+                    elif item.get('egress_distinct') is not True or any(
+                            path.get('egress_stable') is not True or path.get('error')
+                            for path in item['observations']):
+                        reason = 'paths_unverified'
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__
                 if progress is not None:
                     progress(_round + 1, sum(map(len, histories.values())), len(errors), len(names))
+                if reason == 'paths_unverified':
+                    break
                 finished = clock()
                 if finished < current:
                     reason = 'clock_changed'
@@ -510,6 +516,8 @@ def main():
                      progress=print_progress if args.progress else None,
                      checkpoint=checkpoint if args.checkpoints else None)
         save_report(args.out, result)
+        if result['reason'] == 'paths_unverified':
+            print('Cannot verify separate stable exits. Check interfaces and restart this batch.', file=sys.stderr)
         print('Local report saved; no router settings changed.' if result['reason'] == 'completed' else
               'Partial local report saved; no router settings changed.')
         return 0 if result['reason'] == 'completed' and not any(

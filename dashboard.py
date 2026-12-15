@@ -178,7 +178,7 @@ def read_maintenance_report(path, now, data=None):
             or data.get('automatic_removal_allowed') is not False
             or data.get('actual_route_verified') is not False
             or data.get('snapshot_freshness_verified') is not False
-            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed', 'interrupted')
+            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed', 'interrupted', 'paths_unverified')
             or not isinstance(data.get('source_group'), str) or not 1 <= len(data['source_group']) <= 253
             or not isinstance(data.get('results'), list) or not 1 <= len(data['results']) <= 30):
         raise ValueError('invalid maintenance report')
@@ -1079,6 +1079,7 @@ class Handler(BaseHTTPRequestHandler):
                         batch_message += '<p>Снимок в отчёте не совпал или не указан; результаты к списку не привязаны.</p>'
                     else:
                         reason = {'completed': 'цикл завершён', 'time_limit': 'истекло время',
+                                  'paths_unverified': 'не удалось подтвердить два разных стабильных выхода. Проверьте подключения и запустите порцию заново',
                                   'interrupted': 'прервано', 'clock_changed': 'изменились часы'}[batch['reason']]
                         if batch.get('checkpoint_round'):
                             reason = ('сохранена промежуточная копия после раунда ' + str(batch['checkpoint_round']) +

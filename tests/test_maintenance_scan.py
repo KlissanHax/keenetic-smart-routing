@@ -109,6 +109,31 @@ class MaintenanceScanTests(unittest.TestCase):
                                      {'interface': second, 'egress_stable': True, 'attempts': [{'http_status': 200}]}]}
         return ticks, calls, base, probe
 
+    @patch('maintenance_scan.validate_interfaces')
+    def test_path_failure_stops_batch_without_reusing_evidence(self, _interfaces):
+        from dashboard import read_maintenance_report
+        data = snapshot(['a.example.com', 'b.example.com'])
+        for fault in ('same', 'unknown', 'changed', 'binding'):
+            ticks, calls, base, probe = self.fixture()
+            def faulty(*args, **kwargs):
+                item = probe(*args, **kwargs)
+                if fault in ('same', 'unknown'):
+                    item['egress_distinct'] = False if fault == 'same' else None
+                elif fault == 'changed':
+                    item['observations'][0]['egress_stable'] = False
+                else:
+                    item['observations'][1]['error'] = 'BindingUnverified'
+                return item
+            result = run(prepare(data, 'vpn'), 'wan', 'vpn', probe=faulty, utcnow=lambda: base,
+                         sleep=lambda n: ticks.__setitem__(0, ticks[0] + n), clock=lambda: ticks[0])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(result['reason'], 'paths_unverified')
+            panel = read_maintenance_report(None, base, data=result)
+            self.assertEqual(panel['reason'], 'paths_unverified')
+            self.assertEqual([r['state'] for r in result['results']], ['incomplete'] * 2)
+            with self.assertRaises(ValueError):
+                resume_plan(data, 'vpn', result, base)
+
     def test_sequence_requires_ordered_complete_reports_for_same_snapshot(self):
         ticks, calls, base, probe = self.fixture()
         data = snapshot(['a.example.com'])

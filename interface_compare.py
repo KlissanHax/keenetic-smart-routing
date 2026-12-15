@@ -60,6 +60,30 @@ def verify_binding(raw, interface):
         raise BindingUnverified('socket interface mismatch')
 
 
+def primary_ipv4(raw, interface):
+    """Linux SIOCGIFADDR. Keep the local address out of diagnostics."""
+    import fcntl
+    import struct
+    name = interface.encode('ascii')
+    if not 1 <= len(name) <= 15 or b'\0' in name:
+        raise BindingUnverified('invalid device name')
+    reply = fcntl.ioctl(raw.fileno(), 0x8915, struct.pack('256s', name))
+    if struct.unpack_from('=H', reply, 16)[0] != socket.AF_INET:
+        raise BindingUnverified('missing interface IPv4')
+    return socket.inet_ntoa(reply[20:24])
+
+
+def verify_source(raw, interface):
+    """Conservatively decline aliases and sockets with no assigned source."""
+    try:
+        source = raw.getsockname()[0]
+        if source != '0.0.0.0' and source == primary_ipv4(raw, interface):
+            return
+    except (OSError, ImportError, ValueError) as exc:
+        raise BindingUnverified('cannot verify socket source') from exc
+    raise BindingUnverified('socket source mismatch')
+
+
 def request(interface, host, address, read_body=False):
     target = ipaddress.ip_address(address)
     if target.version != 4 or not target.is_global or target.is_multicast:
@@ -75,6 +99,7 @@ def request(interface, host, address, read_body=False):
         finally:
             # Even a timeout must not become evidence if binding was lost.
             verify_binding(raw, interface)
+            verify_source(raw, interface)
         with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as tls:
             request_bytes = ("GET / HTTP/1.1\r\nHost: " + host +
                              "\r\nUser-Agent: network-observer/0.1\r\nConnection: close\r\n\r\n").encode("ascii")

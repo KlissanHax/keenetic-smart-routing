@@ -30,8 +30,10 @@ class InterfaceComparisonTests(unittest.TestCase):
     @patch("interface_compare.http.client.HTTPResponse")
     @patch("interface_compare.ssl.create_default_context")
     @patch("interface_compare.socket.socket")
-    def test_socket_is_bound_before_connect(self, socket_factory, context, http_response):
+    @patch('interface_compare.primary_ipv4', return_value='192.0.2.1')
+    def test_socket_is_bound_before_connect(self, primary, socket_factory, context, http_response):
         raw = socket_factory.return_value.__enter__.return_value
+        raw.getsockname.return_value = ('192.0.2.1', 12345)
         raw.getsockopt.return_value = b"eth3\0"
         tls = MagicMock()
         context.return_value.wrap_socket.return_value.__enter__.return_value = tls
@@ -66,8 +68,10 @@ class InterfaceComparisonTests(unittest.TestCase):
 
     @patch.object(comparison.socket, "SO_BINDTODEVICE", 25, create=True)
     @patch("interface_compare.socket.socket")
-    def test_lost_binding_invalidates_timeout(self, factory):
+    @patch('interface_compare.primary_ipv4', return_value='192.0.2.1')
+    def test_lost_binding_invalidates_timeout(self, primary, factory):
         raw = factory.return_value.__enter__.return_value
+        raw.getsockname.return_value = ('192.0.2.1', 12345)
         raw.getsockopt.side_effect = [b'eth3', b'']
         raw.connect.side_effect = TimeoutError()
         with self.assertRaises(comparison.BindingUnverified):
@@ -75,6 +79,23 @@ class InterfaceComparisonTests(unittest.TestCase):
         raw.getsockopt.side_effect = [b'eth3', b'eth3']
         with self.assertRaises(TimeoutError):
             comparison.request('eth3', 'example.com', '1.1.1.1')
+
+    @patch.object(comparison.socket, 'SO_BINDTODEVICE', 25, create=True)
+    @patch('interface_compare.socket.socket')
+    @patch('interface_compare.primary_ipv4', return_value='192.0.2.1')
+    def test_unverified_source_invalidates_success_and_timeout(self, primary, factory):
+        raw = factory.return_value.__enter__.return_value
+        raw.getsockopt.return_value = b'wan'
+        for source in ('0.0.0.0', '192.0.2.2'):
+            raw.getsockname.return_value = (source, 12345)
+            for error in (None, TimeoutError()):
+                raw.connect.side_effect = error
+                with self.assertRaises(comparison.BindingUnverified) as caught:
+                    comparison.request('wan', 'example.com', '1.1.1.1')
+                self.assertNotIn(source, str(caught.exception))
+        primary.side_effect = OSError()
+        with self.assertRaises(comparison.BindingUnverified):
+            comparison.verify_source(raw, 'wan')
 
     def test_redirect_extracts_only_hostname(self):
         self.assertEqual(comparison.redirect_host("last.fm", "https://www.last.fm/music?private=value"), "www.last.fm")
