@@ -14,7 +14,7 @@ from audit_report import export
 from compare_selected import validate_interfaces
 from inventory_diff import load_snapshot, snapshot_fingerprint
 from maintenance_scan import (prepare, print_progress, run, save_report, sequence_progress,
-                              stop_marker, read_sequence_reports, MAX_REPORT_BYTES)
+                              stop_marker, check_step, MAX_REPORT_BYTES)
 
 
 def notice(result):
@@ -109,6 +109,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             result.update(outcome='archive_full')
             return
         reports = []
+        digests = []
+        previous_end = None
         output = Path(tempfile.mkdtemp(dir=directory, prefix='audit-'))
         result.update(folder=output.name, outcome='stopped')
         for index, batch in enumerate(result['batches'], 1):
@@ -126,25 +128,26 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             report = worker(plan, first, second, stop_requested=stopping,
                             progress=print_progress)
             path = output / f'batch-{index:02}.json'
-            save_report(path, report)
+            digests.append(save_report(path, report))
             reports.append(path)
             if report['reason'] != 'completed':
                 result['outcome'] = report['reason']
                 break
-            state = sequence_progress(snapshot, groups, read_sequence_reports(reports), clock(),
-                                      allow_inconclusive=True)
-            if state['interfaces'] != [first, second]:
-                raise ValueError('unexpected interface order')
-            result['completed_rows'] = state['completed_rows']
-            result['inconclusive_rows'] = state['inconclusive_rows']
-            if state['sequence_state'] != 'next_batch':
-                result['outcome'] = state['sequence_state']
+            status, _, previous_end, unclear = check_step(
+                snapshot, batch, report, clock(), [first, second], previous_end, allow_inconclusive=True)
+            result['inconclusive_rows'] = result.get('inconclusive_rows', 0) + unclear
+            if status != 'next_batch':
+                result['outcome'] = status
                 break
+            result['completed_rows'] += batch['count']
+        else:
+            result['outcome'] = 'reports_complete'
         if reports:
             if snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
                 result['outcome'] = 'snapshot_changed'
                 return
-            export(source, reports, output / 'report.html', clock(), queue_notice=notice(result))
+            export(source, reports, output / 'report.html', clock(), queue_notice=notice(result),
+                   expected_hashes=digests)
             result['summary_available'] = True
 
     result.update(dispatch(schedule, directory, task, manual=manual, clock=clock))

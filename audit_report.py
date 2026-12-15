@@ -14,21 +14,25 @@ from manual_apply import unique_fields
 from private_file import write_private_new
 
 
-def collect(snapshot, reports, now, *, expected_hash=None):
+def collect(snapshot, reports, now, *, expected_hash=None, expected_hashes=None):
     """Keep only derived rows in memory. Partial reports are allowed, duplicates are not."""
     import hashlib
     from dashboard import read_maintenance_report
     if not 1 <= len(reports) <= 32 or expected_hash is not None and len(reports) != 1:
         raise ValueError('expected one to 32 reports')
+    if expected_hashes is not None and len(expected_hashes) != len(reports):
+        raise ValueError('incomplete report fingerprints')
     inventory = load_snapshot(snapshot)
     batches = []
     seen = set()
     memberships = {}
     pair = previous = None
-    for path in reports:
+    for index, path in enumerate(reports):
         raw = read_bounded_file(path, MAX_REPORT_BYTES, require_stable=True)
         if expected_hash is not None and hashlib.sha256(raw).hexdigest() != expected_hash:
             raise ValueError('report changed since preview')
+        if expected_hashes is not None and hashlib.sha256(raw).hexdigest() != expected_hashes[index]:
+            raise ValueError('report changed during queue processing')
         data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
         batch = read_maintenance_report(path, now.isoformat(), data)
         group = batch['source_group']
@@ -78,10 +82,11 @@ def overview(batches, memberships, conflicts):
     return html
 
 
-def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queue_notice=None):
+def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queue_notice=None, expected_hashes=None):
     from dashboard import maintenance_summary
     paths = report if isinstance(report, list) else [report]
-    batches, memberships, conflicts, coverage = collect(snapshot, paths, now, expected_hash=expected_hash)
+    batches, memberships, conflicts, coverage = collect(snapshot, paths, now, expected_hash=expected_hash,
+                                                        expected_hashes=expected_hashes)
     stamp = batches[-1]['stamp']
     page = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -109,8 +114,9 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     return page
 
 
-def export(snapshot, report, output, now, *, queue_notice=None):
-    write_private_new(output, render_report(snapshot, report, now, queue_notice=queue_notice))
+def export(snapshot, report, output, now, *, queue_notice=None, expected_hashes=None):
+    write_private_new(output, render_report(snapshot, report, now, queue_notice=queue_notice,
+                                            expected_hashes=expected_hashes), sync=True)
 
 
 def main():

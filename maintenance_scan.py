@@ -221,6 +221,42 @@ def _validate_saved_batch(snapshot, group, report, now):
                   'created_at': created, 'spacing': spacing}
 
 
+def check_step(snapshot, batch, report, now, pair, previous_end, *, allow_inconclusive=False):
+    """Check one new batch against the cursor without rereading completed batches."""
+    status, inconclusive = 'next_batch', 0
+    reason = report.get('reason')
+    if (reason not in ('completed', 'time_limit', 'interrupted', 'paths_unverified', 'probe_failures')
+            or report.get('window_offset') != batch['offset']):
+        raise ValueError('wrong sequence position or outcome')
+    _, checked = _validate_saved_batch(snapshot, batch['group'], report, now)
+    if pair is not None and pair != checked['interfaces']:
+        raise ValueError('interface order changed across sequence')
+    pair = checked['interfaces']
+    if previous_end is not None and (checked['created_at'] < previous_end or any(
+            _time(item['started_at']) < previous_end
+            for items in checked['histories'].values() for item in items)):
+        raise ValueError('overlapping or reversed report times')
+    previous_end = checked['created_at']
+    if reason == 'probe_failures' or checked['errors']:
+        return 'review_required', pair, previous_end, 0
+    if reason == 'paths_unverified' or checked['paths_unverified']:
+        return 'restart_batch', pair, previous_end, 0
+    if reason != 'completed':
+        return 'resume_batch', pair, previous_end, 0
+    for items in checked['histories'].values():
+        series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
+                  'review': {'network_changes': False, 'automatically_approved': False,
+                             'blocking_confirmed': False}, 'comparisons': items}
+        review = assess(series, now.isoformat(), checked['spacing']) if len(items) == 3 else None
+        if review and allow_inconclusive and review['state'] == 'inconclusive':
+            inconclusive += 1
+            continue
+        if not review or not review['series_reviewable']:
+            status = 'review_required'
+            break
+    return status, pair, previous_end, inconclusive
+
+
 def sequence_progress(snapshot, selected_groups, reports, now, *, allow_inconclusive=False):
     """Match an ordered prefix of complete reports. Never infer completion from labels."""
     result = sequence_summary(normalize(snapshot), selected_groups)
@@ -234,39 +270,9 @@ def sequence_progress(snapshot, selected_groups, reports, now, *, allow_inconclu
         if index >= len(batches) or status != 'next_batch' or not isinstance(report, dict):
             raise ValueError('unexpected report after end of sequence')
         batch = batches[index]
-        reason = report.get('reason')
-        if (reason not in ('completed', 'time_limit', 'interrupted', 'paths_unverified', 'probe_failures')
-                or report.get('window_offset') != batch['offset']):
-            raise ValueError('wrong sequence position or outcome')
-        _, checked = _validate_saved_batch(snapshot, batch['group'], report, now)
-        if pair is not None and pair != checked['interfaces']:
-            raise ValueError('interface order changed across sequence')
-        pair = checked['interfaces']
-        if previous_end is not None and (checked['created_at'] < previous_end or any(
-                _time(item['started_at']) < previous_end
-                for items in checked['histories'].values() for item in items)):
-            raise ValueError('overlapping or reversed report times')
-        previous_end = checked['created_at']
-        if reason == 'probe_failures' or checked['errors']:
-            status = 'review_required'
-            continue
-        if reason == 'paths_unverified' or checked['paths_unverified']:
-            status = 'restart_batch'
-            continue
-        if reason != 'completed':
-            status = 'resume_batch'
-            continue
-        for items in checked['histories'].values():
-            series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
-                      'review': {'network_changes': False, 'automatically_approved': False,
-                                 'blocking_confirmed': False}, 'comparisons': items}
-            review = assess(series, now.isoformat(), checked['spacing']) if len(items) == 3 else None
-            if review and allow_inconclusive and review['state'] == 'inconclusive':
-                inconclusive += 1
-                continue
-            if not review or not review['series_reviewable']:
-                status = 'review_required'
-                break
+        status, pair, previous_end, unclear = check_step(snapshot, batch, report, now, pair, previous_end,
+                                                         allow_inconclusive=allow_inconclusive)
+        inconclusive += unclear
         if status == 'next_batch':
             completed += 1
             if completed == len(batches):
@@ -449,6 +455,7 @@ def save_report(path, data):
     if len(output.encode('utf-8')) > MAX_REPORT_BYTES:
         raise ValueError('maintenance report exceeds local limit')
     write_private_new(path, output, sync=True)
+    return hashlib.sha256(output.encode('utf-8')).hexdigest()
 
 
 def stop_marker(path, parent_identity=None):

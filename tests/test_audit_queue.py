@@ -168,6 +168,17 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(result['outcome'], 'snapshot_changed')
         self.assertEqual(len(self.calls), 3)
 
+    def test_edit_to_earlier_report_blocks_publication(self):
+        def tamper(plan, *args, **kwargs):
+            if plan['group'] == 'second':
+                first = next(self.root.glob('audit-*/batch-01.json'))
+                first.write_bytes(first.read_bytes() + b' ')
+            return self.worker(plan, *args, **kwargs)
+        with self.assertRaisesRegex(ValueError, 'report changed'):
+            self.job(self.job()['digest'], worker=tamper)
+        self.assertFalse(list(self.root.glob('audit-*/report.html')))
+        self.assertEqual(json.loads((self.root / 'queue-status.json').read_text())['state'], 'failed')
+
     def test_manual_when_off_and_busy(self):
         self.schedule = Schedule()
         digest = self.job(manual=True)['digest']
