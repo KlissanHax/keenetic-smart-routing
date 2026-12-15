@@ -2,6 +2,7 @@
 import argparse
 import base64
 import binascii
+import hashlib
 from datetime import datetime, timedelta, timezone
 import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1468,9 +1469,9 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         data = json.loads(payload)
         name = data['domain']
-        series = json.loads(read_bounded_file(server.confirmation_path, 65536, require_stable=True)
-                            .decode('utf-8-sig'), object_pairs_hook=unique_fields)
-        review_candidate(series, name, *server.required_controls, datetime.now(timezone.utc).isoformat())
+        raw_series = read_bounded_file(server.confirmation_path, 65536, require_stable=True)
+        series = json.loads(raw_series.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+        verdict = review_candidate(series, name, *server.required_controls, datetime.now(timezone.utc).isoformat())
         manifest = json.loads(read_bounded_file(server.managed_declaration_path, 65536, require_stable=True)
                               .decode('utf-8-sig'), object_pairs_hook=unique_fields)
         first = load_snapshot(server.inventory_before_path)
@@ -1501,7 +1502,8 @@ class Handler(BaseHTTPRequestHandler):
                         or row.get('latest_includes_2xx') is not False
                         or row.get('last_result') not in ('tcp_error', 'tls_error', 'http_issue_needs_review')):
                     raise ValueError('inconclusive history')
-        return proposal_digest([series, manifest, first, current, data])
+        return (proposal_digest([manifest, first, current, data]), hashlib.sha256(raw_series).hexdigest(),
+                verdict['evidence_deadline_utc'])
 
     def do_POST(self):
         if self.server.demo_mode:
@@ -1950,7 +1952,14 @@ class Handler(BaseHTTPRequestHandler):
             self.server.control_stamp = None
             try:
                 self.server.control_stamp = self.checked_evidence(proposal_text)
-                candidate_guard_html += '<p>Строгая проверка пройдена для ручного просмотра. Причина отказа пока неизвестна.</p>'
+                _, digest, deadline = self.server.control_stamp
+                candidate_guard_html += (
+                    '<p>Строгая проверка пройдена для ручного просмотра. Причина отказа пока неизвестна.</p>'
+                    '<p>Замеры действительны до <time datetime="' + deadline + '">' +
+                    deadline[:19].replace('T', ' ') + ' UTC</time>. При скачивании проверим их заново.</p>'
+                    '<p>SHA-256 файла парных замеров</p><code style="overflow-wrap:anywhere">' + digest + '</code>'
+                    '<p>Для строгой сверки сохраните исходный файл замеров без изменений. '
+                    'В команде ниже замените paired.json именем этого файла.</p>')
             except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
                 proposal_text = None
                 candidate_guard_html += ('<p>Строгая проверка отложила заявку. Проверьте свежесть трёх парных замеров, '
@@ -1965,6 +1974,9 @@ class Handler(BaseHTTPRequestHandler):
                 '<form method="post" action="/rehearse"><input type="hidden" name="token" value="' +
                 rehearsal_token + '"><button style="background:#126654" type="submit">Проверить добавление и откат</button></form>')
             download_token = secrets.token_urlsafe(32)
+            preview_command = 'python3 manual_apply.py --proposal proposal.json'
+            if self.server.required_controls:
+                preview_command += ' --require-controls paired.json ' + ' '.join(self.server.required_controls)
             self.server.pending_proposal = (download_token, proposal_text, time.monotonic())
             candidate_guard_html += (
                 '<h2>Сверка с роутером</h2><p>Файл содержит выбранный домен и параметры группы. '
@@ -1974,7 +1986,7 @@ class Handler(BaseHTTPRequestHandler):
                 '<form method="post" action="/proposal"><input type="hidden" name="token" value="' +
                 download_token + '"><button style="background:#126654" type="submit">Скачать proposal.json</button></form>'
                 '<details><summary>Посмотреть данные и команду</summary>'
-                '<p>На роутере команда <code>python3 manual_apply.py --proposal proposal.json</code> '
+                '<p>На роутере команда <code>' + escape(preview_command) + '</code> '
                 'сверит текущие поля DNS. Она не добавит домен и не подтвердит блокировку.</p>'
                 '<textarea readonly rows="10" style="width:100%;box-sizing:border-box" '
                 'aria-label="Данные для сверки">' + escape(proposal_text) + '</textarea></details>')

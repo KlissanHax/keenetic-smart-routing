@@ -135,6 +135,9 @@ class StrictPreviewTests(unittest.TestCase):
 
     def test_strict_context_and_time(self):
         self.assertFalse(self.check()['automatically_approved'])
+        self.assertEqual(self.check()['evidence_deadline_utc'], '2026-12-03T10:20:00+00:00')
+        self.target['control_series']['comparisons'][-1]['started_at'] = '2026-12-03T11:09:10+01:00'
+        self.assertEqual(self.check()['evidence_deadline_utc'], '2026-12-03T10:19:10+00:00')
         for options in (dict(domain='other.example'), dict(label='office'), dict(first='vpn', second='wan')):
             with self.assertRaises(ValueError):
                 self.check(**options)

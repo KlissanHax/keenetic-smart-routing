@@ -1,6 +1,6 @@
 """Check an offline target series against contemporaneous independent control probes."""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
 from pathlib import Path
@@ -100,6 +100,7 @@ def review_candidate(series, domain, context, first, second, now):
     result = assess(series, [reference], now)
     if result['domain'] != domain or result['state'] != 'transport_review':
         raise ValueError('not a matching persistent transport failure')
+    deadlines = []
     for data in (series, reference):
         report = evaluate(data['comparisons'], 300, now, 3600)
         if (report['first_interface'], report['second_interface']) != (first, second):
@@ -109,6 +110,8 @@ def review_candidate(series, domain, context, first, second, now):
                 or (_time(now) - times[0]).total_seconds() > 3600
                 or any(b <= a for a, b in zip(times, times[1:]))):
             raise ValueError('stale or invalid series')
+        deadlines.extend((times[0] + timedelta(hours=1), times[-1] + timedelta(minutes=10)))
+    result['evidence_deadline_utc'] = min(deadlines).astimezone(timezone.utc).isoformat(timespec='seconds')
     return result
 
 

@@ -279,6 +279,15 @@ class DashboardTests(unittest.TestCase):
         self.log.write_text(line([{'code': 'ok', 'http_status': 200}, {'code': 'tcp_timeout'}]))
         self.assertIn('отложила заявку', preview())
         self.log.write_text(line([{'code': 'tcp_timeout'}]))
+        import hashlib
+        page = preview()
+        self.assertIn('Строгая проверка пройдена', page)
+        self.assertIn('--require-controls paired.json home wan vpn', page)
+        self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), page)
+        self.assertIn('Замеры действительны до', page)
+        token = self.server.pending_proposal[0]
+        path.write_text(json.dumps(paired) + ' ')
+        self.assertEqual(self.request('POST', '/proposal', headers=headers, body='token=' + token)[0], 409)
         self.assertIn('Строгая проверка пройдена', preview())
         self.log.write_text(line([{'code': 'ok', 'http_status': 204}]))
         trial = self.server.pending_rehearsal[0]
