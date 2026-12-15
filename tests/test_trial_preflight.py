@@ -10,13 +10,24 @@ class TrialPreflightTests(unittest.TestCase):
     @patch('socket.SO_BINDTODEVICE', 25, create=True)
     @patch('socket.if_nametoindex', create=True)
     @patch('socket.socket')
-    def test_checks_in_order_without_sending(self, factory, index):
+    @patch('interface_compare.primary_ipv4', return_value='192.0.2.1')
+    def test_checks_in_order_without_sending(self, primary, factory, index):
         raw = factory.return_value.__enter__.return_value
         raw.getsockopt.side_effect = [b'wan\0', b'vpn\0', b'wan\0', b'wan\0']
-        self.assertTrue(binding_check('wan', 'vpn')['both_bindings_verified'])
+        ready = binding_check('wan', 'vpn')
+        self.assertTrue(ready['both_bindings_verified'])
+        self.assertTrue(ready['ready_for_comparison'])
+        self.assertNotIn('192.0.2.1', str(ready))
         result = binding_check('wan', 'vpn')
         self.assertEqual(result['binding_in_order'], ['verified', 'unverified'])
         self.assertFalse(result['actual_route_verified'])
+        self.assertFalse(result['ready_for_comparison'])
+        raw.getsockopt.side_effect = [b'wan', b'vpn']
+        primary.side_effect = ['192.0.2.1', OSError()]
+        result = binding_check('wan', 'vpn')
+        self.assertTrue(result['both_bindings_verified'])
+        self.assertEqual(result['primary_ipv4_available'], [True, False])
+        self.assertFalse(result['ready_for_comparison'])
         raw.setsockopt.side_effect = PermissionError()
         index.side_effect = [1, OSError()]
         self.assertEqual(binding_check('wan', 'vpn')['binding_in_order'], ['permission_denied', 'unavailable'])

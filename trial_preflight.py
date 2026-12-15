@@ -119,12 +119,14 @@ def binding_check(first, second):
     """Test this process's binding permissions without connecting to any host."""
     import re
     import socket
-    from interface_compare import verify_binding, BindingUnverified
+    from interface_compare import verify_binding, BindingUnverified, primary_ipv4
     if first == second or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', name) for name in (first, second)):
         raise ValueError('two different valid interface names required')
     states = []
+    addresses = []
     for name in (first, second):
         state = 'unsupported'
+        address = None
         if hasattr(socket, 'SO_BINDTODEVICE') and hasattr(socket, 'if_nametoindex'):
             try:
                 socket.if_nametoindex(name)
@@ -132,6 +134,10 @@ def binding_check(first, second):
                     raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode('ascii') + b'\0')
                     verify_binding(raw, name)
                     state = 'verified'
+                    try:
+                        address = primary_ipv4(raw, name)
+                    except (OSError, ImportError, ValueError):
+                        pass
             except BindingUnverified:
                 state = 'unverified'
             except PermissionError:
@@ -139,7 +145,10 @@ def binding_check(first, second):
             except OSError:
                 state = 'unavailable'
         states.append(state)
+        addresses.append(address)
+    available = [value not in (None, '0.0.0.0') for value in addresses]
     return {'binding_in_order': states, 'both_bindings_verified': states == ['verified', 'verified'],
+            'primary_ipv4_available': available, 'ready_for_comparison': all(available),
             'network_changes': False, 'connections_started': False, 'actual_route_verified': False}
 
 
@@ -156,7 +165,7 @@ def main():
                 parser.error('binding check uses only the current account')
             report = binding_check(*args.interfaces)
             print(json.dumps(report, indent=2))
-            return 0 if report['both_bindings_verified'] else 2
+            return 0 if report['ready_for_comparison'] else 2
         if args.uid is None or args.gid is None:
             parser.error('use --uid and --gid, or --interfaces')
         print(json.dumps(inspect(args.uid, args.gid), ensure_ascii=False, indent=2))
