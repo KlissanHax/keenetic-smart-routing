@@ -32,6 +32,7 @@ class InterfaceComparisonTests(unittest.TestCase):
     @patch("interface_compare.socket.socket")
     def test_socket_is_bound_before_connect(self, socket_factory, context, http_response):
         raw = socket_factory.return_value.__enter__.return_value
+        raw.getsockopt.return_value = b"eth3\0"
         tls = MagicMock()
         context.return_value.wrap_socket.return_value.__enter__.return_value = tls
         http_response.return_value.status = 200
@@ -39,6 +40,7 @@ class InterfaceComparisonTests(unittest.TestCase):
         self.assertEqual(status, 200)
         raw.setsockopt.assert_called_once_with(comparison.socket.SOL_SOCKET, 25, b"eth3\0")
         raw.connect.assert_called_once_with(("1.1.1.1", 443))
+        self.assertEqual(raw.getsockopt.call_count, 2)
         calls = raw.method_calls
         self.assertLess(next(i for i, c in enumerate(calls) if c[0] == "setsockopt"),
                         next(i for i, c in enumerate(calls) if c[0] == "connect"))
@@ -52,10 +54,55 @@ class InterfaceComparisonTests(unittest.TestCase):
             comparison.request("eth3", "example.com", "1.1.1.1")
         raw.connect.assert_not_called()
 
+    @patch.object(comparison.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("interface_compare.socket.socket")
+    def test_binding_mismatch_blocks_request(self, factory):
+        raw = factory.return_value.__enter__.return_value
+        for value in (b'', b'eth0\0', b'eth3\0extra', TimeoutError()):
+            raw.getsockopt.side_effect = [value]
+            with self.assertRaises(comparison.BindingUnverified):
+                comparison.request('eth3', 'example.com', '1.1.1.1')
+        raw.connect.assert_not_called()
+
+    @patch.object(comparison.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("interface_compare.socket.socket")
+    def test_lost_binding_invalidates_timeout(self, factory):
+        raw = factory.return_value.__enter__.return_value
+        raw.getsockopt.side_effect = [b'eth3', b'']
+        raw.connect.side_effect = TimeoutError()
+        with self.assertRaises(comparison.BindingUnverified):
+            comparison.request('eth3', 'example.com', '1.1.1.1')
+        raw.getsockopt.side_effect = [b'eth3', b'eth3']
+        with self.assertRaises(TimeoutError):
+            comparison.request('eth3', 'example.com', '1.1.1.1')
+
     def test_redirect_extracts_only_hostname(self):
         self.assertEqual(comparison.redirect_host("last.fm", "https://www.last.fm/music?private=value"), "www.last.fm")
         self.assertEqual(comparison.redirect_host("last.fm", "/music?private=value"), "last.fm")
         self.assertIsNone(comparison.redirect_host("last.fm", "https://user:password@example.com/"))
+
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4', return_value='1.1.1.1')
+    @patch('interface_compare.request', side_effect=comparison.BindingUnverified())
+    @patch('interface_compare.egress', return_value='8.8.8.8')
+    def test_invalid_binding_is_inconclusive_and_visible(self, egress, request, resolve, index):
+        from static_report import comparison_text
+        from confirmation import evaluate
+        data = comparison.measure('example.com', 'wan', 'vpn')
+        self.assertEqual(request.call_count, 2)
+        self.assertIsNone(data['egress_distinct'])
+        self.assertIn('Привязку соединения', comparison_text(data))
+        self.assertEqual(evaluate([data], 300, data['started_at'], 3600)['state'], 'inconclusive')
+
+    def test_report_flags_shared_or_changing_exit(self):
+        from static_report import comparison_text
+        data = dict(observations=[dict(egress_stable=True), dict(egress_stable=True)], egress_distinct=False)
+        self.assertIn('один внешний IP', comparison_text(data))
+        data['observations'][0]['egress_stable'] = False
+        self.assertIn('IP изменился', comparison_text(data))
+        data['observations'][0]['egress_stable'] = True
+        data['egress_distinct'] = True
+        self.assertIn('Маршрут к сайту отдельно не подтверждён', comparison_text(data))
         self.assertIsNone(comparison.redirect_host("last.fm", "javascript:alert(1)"))
 
     @patch("interface_compare.socket.if_nametoindex", return_value=1)

@@ -3,10 +3,42 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from trial_preflight import id_conflicts
+from trial_preflight import id_conflicts, binding_check
 
 
 class TrialPreflightTests(unittest.TestCase):
+    @patch('socket.SO_BINDTODEVICE', 25, create=True)
+    @patch('socket.if_nametoindex', create=True)
+    @patch('socket.socket')
+    def test_checks_in_order_without_sending(self, factory, index):
+        raw = factory.return_value.__enter__.return_value
+        raw.getsockopt.side_effect = [b'wan\0', b'vpn\0', b'wan\0', b'wan\0']
+        self.assertTrue(binding_check('wan', 'vpn')['both_bindings_verified'])
+        result = binding_check('wan', 'vpn')
+        self.assertEqual(result['binding_in_order'], ['verified', 'unverified'])
+        self.assertFalse(result['actual_route_verified'])
+        raw.setsockopt.side_effect = PermissionError()
+        index.side_effect = [1, OSError()]
+        self.assertEqual(binding_check('wan', 'vpn')['binding_in_order'], ['permission_denied', 'unavailable'])
+        raw.connect.assert_not_called()
+        raw.sendall.assert_not_called()
+
+    def test_duplicate_interface_refused_before_socket(self):
+        with patch('socket.socket', side_effect=AssertionError), self.assertRaises(ValueError):
+            binding_check('wan', 'wan')
+
+    def test_readback_on_linux_loopback(self):
+        import socket
+        from interface_compare import verify_binding
+        if not hasattr(socket, 'SO_BINDTODEVICE'):
+            self.skipTest('requires Linux socket binding')
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+            try:
+                raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b'lo\0')
+            except PermissionError:
+                self.skipTest('binding not permitted')
+            verify_binding(raw, 'lo')
+
     def test_existing_process_and_account_are_reported_without_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

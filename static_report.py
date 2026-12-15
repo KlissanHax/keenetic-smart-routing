@@ -61,6 +61,16 @@ def comparison_text(comparison):
     observations = comparison.get("observations", [])
     if not isinstance(observations, list):
         return lines[0]
+    paths = observations[:2]
+    if any(isinstance(obs, dict) and obs.get('error') == 'BindingUnverified' for obs in paths):
+        lines[0] = 'Привязку соединения к интерфейсу проверить не удалось. Повторите проверку на совместимой системе.'
+    elif any(isinstance(obs, dict) and obs.get('egress_stable') is False for obs in paths):
+        lines[0] = 'Внешний IP изменился во время проверки. Сравнение ненадёжно.'
+    elif comparison.get('egress_distinct') is False:
+        lines[0] = 'Оба интерфейса показали один внешний IP. Проверьте разделение маршрутов.'
+    elif (comparison.get('egress_distinct') is True and len(paths) == 2
+          and all(isinstance(obs, dict) and obs.get('egress_stable') is True for obs in paths)):
+        lines.append('Контрольные выходы различались. Маршрут к сайту отдельно не подтверждён.')
     has_rate_limit = any(isinstance(obs, dict) and isinstance(obs.get('attempts'), list)
                          and any(isinstance(a, dict) and a.get('http_status') == 429
                                  for a in obs['attempts'][:3]) for obs in observations[:2])

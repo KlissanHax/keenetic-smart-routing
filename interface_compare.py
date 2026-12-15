@@ -46,6 +46,20 @@ def redirect_host(host, location):
         return None
 
 
+class BindingUnverified(OSError):
+    """Local validation failure, never a remote transport failure."""
+
+
+def verify_binding(raw, interface):
+    try:
+        bound = raw.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16)
+    except OSError as exc:
+        raise BindingUnverified('cannot read socket interface') from exc
+    expected = interface.encode('ascii')
+    if not expected or bound not in (expected, expected + b'\0'):
+        raise BindingUnverified('socket interface mismatch')
+
+
 def request(interface, host, address, read_body=False):
     target = ipaddress.ip_address(address)
     if target.version != 4 or not target.is_global or target.is_multicast:
@@ -55,7 +69,12 @@ def request(interface, host, address, read_body=False):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
         raw.settimeout(5)
         raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode("ascii") + b"\0")
-        raw.connect((address, 443))
+        verify_binding(raw, interface)
+        try:
+            raw.connect((address, 443))
+        finally:
+            # Even a timeout must not become evidence if binding was lost.
+            verify_binding(raw, interface)
         with ssl.create_default_context().wrap_socket(raw, server_hostname=host) as tls:
             request_bytes = ("GET / HTTP/1.1\r\nHost: " + host +
                              "\r\nUser-Agent: network-observer/0.1\r\nConnection: close\r\n\r\n").encode("ascii")
@@ -146,6 +165,8 @@ def measure(domain, first, second, repeats=2, target_address=None):
                     attempt = {"http_status": status}
                     if target:
                         attempt["redirect_host"] = target
+                except BindingUnverified:
+                    raise
                 except (OSError, ValueError, http.client.HTTPException) as exc:
                     attempt = {"error": type(exc).__name__}
                 attempt['elapsed_ms'] = round((time.monotonic() - started) * 1000)

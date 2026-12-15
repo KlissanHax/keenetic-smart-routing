@@ -115,16 +115,54 @@ def inspect(uid, gid):
                      'network safety, test readiness or recovery. No service is started.')}
 
 
+def binding_check(first, second):
+    """Test this process's binding permissions without connecting to any host."""
+    import re
+    import socket
+    from interface_compare import verify_binding, BindingUnverified
+    if first == second or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', name) for name in (first, second)):
+        raise ValueError('two different valid interface names required')
+    states = []
+    for name in (first, second):
+        state = 'unsupported'
+        if hasattr(socket, 'SO_BINDTODEVICE') and hasattr(socket, 'if_nametoindex'):
+            try:
+                socket.if_nametoindex(name)
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+                    raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode('ascii') + b'\0')
+                    verify_binding(raw, name)
+                    state = 'verified'
+            except BindingUnverified:
+                state = 'unverified'
+            except PermissionError:
+                state = 'permission_denied'
+            except OSError:
+                state = 'unavailable'
+        states.append(state)
+    return {'binding_in_order': states, 'both_bindings_verified': states == ['verified', 'verified'],
+            'network_changes': False, 'connections_started': False, 'actual_route_verified': False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--uid', required=True, type=int)
-    parser.add_argument('--gid', required=True, type=int)
+    parser.add_argument('--uid', type=int)
+    parser.add_argument('--gid', type=int)
+    parser.add_argument('--interfaces', nargs=2, metavar=('FIRST', 'SECOND'),
+                        help='check socket binding as the current account without sending traffic')
     args = parser.parse_args()
     try:
+        if args.interfaces:
+            if args.uid is not None or args.gid is not None:
+                parser.error('binding check uses only the current account')
+            report = binding_check(*args.interfaces)
+            print(json.dumps(report, indent=2))
+            return 0 if report['both_bindings_verified'] else 2
+        if args.uid is None or args.gid is None:
+            parser.error('use --uid and --gid, or --interfaces')
         print(json.dumps(inspect(args.uid, args.gid), ensure_ascii=False, indent=2))
     except ValueError as exc:
         parser.exit(1, 'Preflight failed: %s\n' % exc)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
