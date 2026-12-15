@@ -13,6 +13,19 @@ from manual_apply import prepare, proposal
 
 
 class PanelTests(unittest.TestCase):
+    def test_queue_consent_shows_only_fixed_summary(self):
+        from approval_view import parse_view
+        view = dict(kind='queue', groups=['a<b', 'next'], first='wan', second='vpn',
+                    batches=2, rows=42, digest='a' * 64)
+        self.server.view = parse_view(json.dumps(view).encode())
+        status, page = self.request()
+        self.assertEqual(status, 200)
+        for label in ('a&lt;b', 'next', '126', view['digest'], 'STOP', 'Проверить сейчас'):
+            self.assertIn(label, page)
+        for change in (dict(rows=61), dict(groups=['x', 'x']), dict(digest='<script>'), dict(path='x')):
+            with self.assertRaises(ValueError):
+                parse_view(json.dumps(dict(view, **change)).encode())
+
     def test_domain_view_accepts_only_preselected_values(self):
         from approval_view import parse_view
         view = dict(kind='domain', domain='site.example', control='check.example', first='wan', second='vpn')

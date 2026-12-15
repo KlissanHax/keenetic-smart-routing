@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -31,7 +32,7 @@ def notice(result):
 
 def plan_job(snapshot, groups, first, second, schedule, manual, now):
     state = sequence_progress(snapshot, groups, [], now)
-    if not 1 <= len(state['batches']) <= 32:
+    if not 1 <= len(state['batches']) <= 32 or len(groups) > 32:
         raise ValueError('select one to 32 non-empty batches')
     if not first or not second or first == second:
         raise ValueError('choose two different interfaces')
@@ -43,22 +44,46 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
 
 
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
-            expected=None, clock=lambda: datetime.now(timezone.utc), worker=run):
+            expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
+            browser_confirm=False, identity=None, stop_file=None):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
     result.update(started=False, completed_rows=0, action='preview')
+    if stop_file is not None:
+        if (not manual or not stop_file.is_absolute()
+                or not re.fullmatch(r'pause-[0-9a-f]{32}', stop_file.name)):
+            raise ValueError('use a dedicated manual pause path')
+        pause_parent = stop_file.parent.stat()
+    if identity is not None and not browser_confirm:
+        raise ValueError('identity requires browser confirmation')
+    if browser_confirm and (not manual or expected is None):
+        raise ValueError('browser confirmation requires a pinned manual plan')
     if expected is None:
         return result
     if expected != result['digest']:
         raise ValueError('plan has changed')
     if not manual and schedule.frequency == 'off':
         raise ValueError('no schedule selected')
-    identity = directory.stat()
+    if browser_confirm:
+        from confirm_change import require_operator, prompt
+        require_operator(identity)
+        validate_interfaces(first, second)
+        choice = prompt(dict(kind='queue', groups=groups, first=first, second=second,
+                             rows=result['rows'], batches=len(result['batches']),
+                             digest=result['digest']), identity=identity)
+        if choice != 'confirm':
+            result.update(action='not_confirmed')
+            return result
+    directory_identity = directory.stat()
     marker = directory / 'STOP'
+
+    def stopping():
+        return stop_marker(marker, directory_identity) or (
+            stop_file is not None and stop_marker(stop_file, pause_parent))
 
     def task():
         validate_interfaces(first, second)
-        if stop_marker(marker, identity):
+        if stopping():
             result.update(outcome='stopped')
             return
         if sum(1 for _ in directory.glob('audit-*/')) >= 32:
@@ -68,7 +93,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         output = Path(tempfile.mkdtemp(dir=directory, prefix='audit-'))
         result.update(folder=output.name, outcome='stopped')
         for index, batch in enumerate(result['batches'], 1):
-            if stop_marker(marker, identity):
+            if stopping():
                 break
             if shutil.disk_usage(directory).free < MAX_REPORT_BYTES + 8 * 1024 * 1024:
                 result['outcome'] = 'low_disk_space'
@@ -77,7 +102,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                 result['outcome'] = 'snapshot_changed'
                 return
             plan = prepare(snapshot, batch['group'], offset=batch['offset'])
-            report = worker(plan, first, second, stop_requested=lambda: stop_marker(marker, identity),
+            report = worker(plan, first, second, stop_requested=stopping,
                             progress=print_progress)
             path = output / f'batch-{index:02}.json'
             save_report(path, report)
@@ -119,15 +144,21 @@ def main():
     parser.add_argument('--at', default='03:00')
     parser.add_argument('--day', type=int)
     parser.add_argument('--run-plan')
+    parser.add_argument('--browser-confirm', action='store_true')
+    parser.add_argument('--stop-file', type=Path, help='optional absolute dashboard pause path for --now')
+    parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
     args = parser.parse_args()
     try:
         schedule = Schedule(args.frequency or 'off', args.at, args.zone, args.day)
         result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
-                         schedule, manual=args.now, expected=args.run_plan)
+                         schedule, manual=args.now, expected=args.run_plan,
+                         browser_confirm=args.browser_confirm, identity=args.panel_identity, stop_file=args.stop_file)
     except (ValueError, OSError, TypeError, RecursionError, RuntimeError) as exc:
         parser.error('audit unavailable; check plan, input files, interfaces and private directory (' +
                      type(exc).__name__ + ')')
     print(json.dumps(result, ensure_ascii=True, indent=2))
+    if result['action'] == 'not_confirmed':
+        return 2
     return 1 if result['started'] and result['outcome'] != 'reports_complete' else 0
 
 

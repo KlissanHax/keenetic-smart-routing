@@ -51,9 +51,28 @@ class QueueTest(unittest.TestCase):
         return run(plan, first, second, probe=self.probe, clock=lambda: self.elapsed,
                    sleep=sleep, utcnow=self.now, **kwargs)
 
-    def job(self, expected=None, manual=False, worker=None):
+    def job(self, expected=None, manual=False, worker=None, **options):
         return execute(self.source, self.root, self.groups, 'wan', 'vpn', self.schedule,
-                       manual=manual, expected=expected, clock=self.now, worker=worker or self.worker)
+                       manual=manual, expected=expected, clock=self.now, worker=worker or self.worker, **options)
+
+    @patch('confirm_change.require_operator')
+    @patch('confirm_change.prompt')
+    def test_browser_consent_bound_to_manual_plan(self, prompt, require):
+        digest = self.job(manual=True)['digest']
+        with self.assertRaises(ValueError):
+            self.job(self.job()['digest'], browser_confirm=True)
+        prompt.assert_not_called()
+        for choice in ('expired', 'cancel', 'invalid'):
+            prompt.return_value = choice
+            result = self.job(digest, manual=True, browser_confirm=True)
+            self.assertEqual(result['action'], 'not_confirmed')
+            self.assertEqual(list(self.root.iterdir()), [self.source])
+            self.assertFalse(self.calls)
+        prompt.return_value = 'confirm'
+        result = self.job(digest, manual=True, browser_confirm=True, identity=[123, 123])
+        require.assert_called_with([123, 123])
+        self.assertEqual(prompt.call_args.args[0]['digest'], digest)
+        self.assertEqual(result['outcome'], 'reports_complete')
 
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()
@@ -92,6 +111,23 @@ class QueueTest(unittest.TestCase):
         self.assertIn('Проверка остановлена.', page)
         self.assertIn('1 из 2 записей', page)
         self.assertEqual(len(self.calls), 3)
+
+    def test_dashboard_marker_during_first_batch(self):
+        marker = self.root / ('pause-' + 'e' * 32)
+        digest = self.job(manual=True)['digest']
+        original = self.probe
+        def interrupt(*args, **kwargs):
+            marker.touch()
+            return original(*args, **kwargs)
+        self.probe = interrupt
+        result = self.job(digest, manual=True, stop_file=marker)
+        self.assertEqual(result['outcome'], 'interrupted')
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(result['summary_available'])
+        self.assertEqual(self.job(digest, manual=True, stop_file=marker)['outcome'], 'stopped')
+        self.assertEqual(len(self.calls), 1)
+        with self.assertRaises(ValueError):
+            self.job(digest, manual=True, stop_file=self.root / 'wrong')
 
     def test_changed_source_between_batches(self):
         def change(*args, **kwargs):

@@ -91,6 +91,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():
             return
         view = self.server.view
+        if view.get('kind') == 'queue':
+            rows = ('<dt>Списки по порядку</dt><dd>' +
+                    ' → '.join(html.escape(group) for group in view['groups']) +
+                    '</dd><dt>Подключения</dt><dd>' + html.escape(view['first']) + ' и ' +
+                    html.escape(view['second']) + '</dd><dt>Записей</dt><dd>' + str(view['rows']) +
+                    '</dd><dt>Максимум сравнений</dt><dd>' + str(3 * view['rows']) +
+                    '</dd><dt>Частей по 30 записей или меньше</dt><dd>' + str(view['batches']) +
+                    '</dd><dt>Код плана</dt><dd>' + view['digest'] + '</dd>')
+            return self.show_choice('Проверить списки сейчас?', rows,
+                                    'Сканер по очереди обратится к сайтам из выбранных списков и к api.ipify.org '
+                                    'через оба подключения. Проверка может занять несколько часов. Правила VPN '
+                                    'не меняются. Для остановки создайте файл STOP в папке состояния.',
+                                    'Проверить сейчас')
         if view.get('kind') == 'domain':
             rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(view[field]) + '</dd>'
                            for field, label in [('domain', 'Проверяемый домен'), ('control', 'Контрольный сайт'),
@@ -156,6 +169,17 @@ def parse_view(raw):
     if len(raw) > 16384:
         raise ValueError('oversized view')
     data = json.loads(raw.decode('utf-8'))
+    if isinstance(data, dict) and data.get('kind') == 'queue':
+        if (set(data) != {'kind', 'first', 'second', 'groups', 'rows', 'batches', 'digest'}
+                or not isinstance(data['groups'], list) or not 1 <= len(data['groups']) <= 32
+                or not all(isinstance(s, str) and 1 <= len(s) <= 253 and s.isprintable()
+                           for s in [data['first'], data['second'], *data['groups']])
+                or len(set(data['groups'])) != len(data['groups']) or data['first'] == data['second']
+                or type(data['batches']) is not int or not 1 <= data['batches'] <= 32
+                or type(data['rows']) is not int or not data['batches'] <= data['rows'] <= 30 * data['batches']
+                or not isinstance(data['digest'], str) or not re.fullmatch('[a-f0-9]{64}', data['digest'])):
+            raise ValueError('invalid queue')
+        return data
     if isinstance(data, dict) and data.get('kind') == 'domain':
         if (set(data) != {'kind', 'first', 'second', 'domain', 'control'}
                 or not all(isinstance(v, str) and 1 <= len(v) <= 253 and v.isascii() and v.isprintable()
@@ -181,7 +205,7 @@ def parse_view(raw):
 
 def main():
     data = parse_view(sys.stdin.buffer.read(16385))
-    if data.get('kind') in ('batch', 'domain') and (os.name != 'posix' or os.geteuid() == 0
+    if data.get('kind') in ('batch', 'domain', 'queue') and (os.name != 'posix' or os.geteuid() == 0
                                         or os.getegid() == 0 or 0 in os.getgroups()):
         raise PermissionError('non-root panel required')
     with Panel(data) as server:
