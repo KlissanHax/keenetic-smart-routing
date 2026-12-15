@@ -45,7 +45,26 @@ def maintenance_checks():
         calls.clear()
         failed = scan.run(plan, 'wan', 'vpn', probe=lost, **timing)
         progress = scan.sequence_progress(snapshot, ['demo'], [failed], now())
+        from audit_schedule import Schedule
+        from audit_queue import plan_job
+        from control_review import recovery_context
+        schedule = Schedule('daily', '00:00')
+        job = plan_job(snapshot, ['demo'], 'wan', 'vpn', schedule, False, now())
+        common = dict(context_label='home', network_changes=False, automatically_approved=False, error_type=None)
+        reference = dict(common, comparisons=[dict(sample, domain='check.test', target_address='8.8.8.8')
+                                              for sample in complete['results'][1]['comparisons']])
+        series = dict(common, comparisons=complete['results'][0]['comparisons'], purpose='recovery',
+                      control_series=reference)
+        verdict = recovery_context(series, now().isoformat())
+        reference['comparisons'].pop()
         return {'serial_pause_resume': recovered,
+                'scheduled_queue_plan': job['rows'] == 2 and job['maximum_comparisons'] == 6,
+                'scheduled_slot_once': (schedule.decide(base, busy=False)['action'] == 'scheduled' and
+                                        schedule.decide(base, busy=False, last_slot=base)['action'] == 'wait'),
+                'paired_recovery_review_only': (verdict['state'] == 'recovery_manual_review'
+                                                and verdict['automatic_removal_allowed'] is False),
+                'incomplete_reference_deferred': (recovery_context(series, now().isoformat())['state']
+                                                  == 'recovery_incomplete'),
                 'shared_exit_stops_batch': (len(calls) == 1 and failed['reason'] == 'paths_unverified'
                                             and progress['sequence_state'] == 'restart_batch'
                                             and progress['completed_rows'] == 0)}

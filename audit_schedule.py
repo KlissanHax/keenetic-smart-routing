@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import stat
 import tempfile
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 UTC = timezone.utc
 
@@ -26,6 +25,10 @@ def resolve_zone(name):
         raise ValueError('invalid timezone')
     if name == 'UTC':
         return UTC
+    try:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    except ImportError as exc:
+        raise ValueError('only UTC is available without zoneinfo') from exc
     try:
         return ZoneInfo(name)
     except ZoneInfoNotFoundError as exc:
