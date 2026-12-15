@@ -1208,12 +1208,29 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.confirmation_path is not None:
                 try:
                     raw = read_bounded_file(self.server.confirmation_path, 65536, require_stable=True)
-                    series = json.loads(raw.decode('utf-8-sig'))
-                    if isinstance(series, dict) and 'control_series' in series:
+                    series = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+                    if isinstance(series, dict) and series.get('purpose') == 'recovery':
+                        from control_review import recovery_context
+                        stamp = datetime.now(timezone.utc).isoformat()
+                        check = recovery_context(series, stamp)
+                        name = check['domain']
+                        if self.server.required_controls:
+                            context, first, second = self.server.required_controls
+                            interfaces = [item['interface'] for item in series['comparisons'][0]['observations']]
+                            if context != series['context_label'] or interfaces != [first, second]:
+                                raise ValueError('different recovery context')
+                        if not any(name in group['entries'] for group in snapshot['groups'].values()):
+                            raise ValueError('domain not present in inventory')
+                        message = persistence_message({'control_state': check['state']})
+                        recovery_message = ('<h2>Проверка перед очисткой</h2><p><code>' + escape(name) +
+                                            '</code> · ' + escape(message) + '</p>')
+                        recovery = dict(domain=name, state='repeated_root_responses_review_manually'
+                                        if check['state'] == 'recovery_manual_review' else 'unclear')
+                    elif isinstance(series, dict) and 'control_series' in series:
                         recovery_message = '<p>Парную проверку смотрите на главной странице. Для удаления правил она не используется.</p>'
                     else:
                         recovery = assess_recovery(series, datetime.now(timezone.utc).isoformat())
-                except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
+                except (OSError, ValueError, UnicodeError, TypeError, OverflowError, RecursionError, IndexError, KeyError):
                     recovery_message = '<p>Сохранённую серию для ревизии прочитать или проверить не удалось.</p>'
             if self.server.maintenance_report_path is not None:
                 try:

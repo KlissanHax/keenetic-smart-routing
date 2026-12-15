@@ -515,6 +515,19 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('разнесённые ответы 2xx', page)
         self.assertIn('удаление не подтверждено', page)
         self.assertEqual((path.read_bytes(), history.read_bytes()), before)
+        reference = dict(data, comparisons=[dict(item, domain='check.example', target_address='1.1.1.1')
+                                             for item in comparisons])
+        paired = dict(data, purpose='recovery', control_series=reference)
+        history.write_text(json.dumps(paired), encoding='utf-8')
+        self.server.required_controls = ['home', 'wan', 'vpn']
+        self.assertIn('Перед удалением проверьте', self.request(path='/maintenance')[2])
+        self.server.required_controls = ['home', 'vpn', 'wan']
+        self.assertNotIn('Перед удалением проверьте', self.request(path='/maintenance')[2])
+        self.server.required_controls = None
+        reference['comparisons'][1]['target_address'] = '8.8.8.8'
+        history.write_text(json.dumps(paired), encoding='utf-8')
+        self.assertNotIn('Перед удалением проверьте', self.request(path='/maintenance')[2])
+        history.write_bytes(before[1])
         batch = root / 'batch.json'
         batch_data = {'source_group': 'vpn', 'reason': 'completed', 'network_changes': False,
                       'automatically_approved': False, 'automatic_removal_allowed': False,
