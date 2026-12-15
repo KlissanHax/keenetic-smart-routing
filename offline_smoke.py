@@ -7,6 +7,52 @@ import json
 import struct
 
 
+def maintenance_checks():
+    """Exercise serial stop, resume and path loss with a virtual clock."""
+    from datetime import datetime, timedelta, timezone
+    import maintenance_scan as scan
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ticks = [0]
+    calls = []
+    def now():
+        return base + timedelta(seconds=ticks[0])
+
+    def probe(name, first, second, *, timeout_seconds):
+        calls.append((name, ticks[0]))
+        return dict(domain=name, started_at=now().isoformat(), target_address='1.1.1.1',
+                    automatic_route_change=False, egress_distinct=True,
+                    observations=[dict(interface=i, egress_stable=True, attempts=[dict(http_status=200)])
+                                  for i in (first, second)])
+
+    def lost(*args, **kwargs):
+        return dict(probe(*args, **kwargs), egress_distinct=False)
+
+    snapshot = dict(network_changes=False, created_at=now().isoformat(), groups=[
+        dict(name='demo', entries=['a.example', 'b.example', 'example.ru'], excluded_entries=[], routes=[])])
+    plan = scan.prepare(snapshot, 'demo')
+    timing = dict(clock=lambda: ticks[0], sleep=lambda dt: ticks.__setitem__(0, ticks[0] + dt), utcnow=now)
+    previous = scan.validate_interfaces
+    try:
+        scan.validate_interfaces = lambda *_: None
+        paused = scan.run(plan, 'wan', 'vpn', probe=probe, stop_requested=lambda: len(calls) == 1, **timing)
+        plan, saved = scan.resume_plan(snapshot, 'demo', json.loads(json.dumps(paused)), now())
+        complete = scan.run(plan, 'wan', 'vpn', probe=probe, resumed=saved, **timing)
+        progress = scan.sequence_progress(snapshot, ['demo'], [complete], now())
+        recovered = (paused['reason'] == 'interrupted' and progress['sequence_state'] == 'reports_complete'
+                     and calls == [('a.example', 0), ('b.example', 2), ('a.example', 300),
+                                   ('b.example', 302), ('a.example', 600), ('b.example', 602)]
+                     and complete['automatic_removal_allowed'] is False)
+        calls.clear()
+        failed = scan.run(plan, 'wan', 'vpn', probe=lost, **timing)
+        progress = scan.sequence_progress(snapshot, ['demo'], [failed], now())
+        return {'serial_pause_resume': recovered,
+                'shared_exit_stops_batch': (len(calls) == 1 and failed['reason'] == 'paths_unverified'
+                                            and progress['sequence_state'] == 'restart_batch'
+                                            and progress['completed_rows'] == 0)}
+    finally:
+        scan.validate_interfaces = previous
+
+
 def run():
     # Imports and checks below use synthetic in-memory data only.
     from domain_policy import excluded_from_vpn
@@ -283,6 +329,7 @@ def run():
         observer.consume_stop = original_consume
         (observer.stop, observer.records, observer.log_bytes, observer.log_byte_limit,
          observer.log_byte_limit_reached, observer.log_write_failed) = original_budget
+    results.update(maintenance_checks())
     return results
 
 

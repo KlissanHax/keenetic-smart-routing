@@ -10,4 +10,6 @@ class OfflineSmokeTests(unittest.TestCase):
              patch('subprocess.Popen', side_effect=AssertionError('unexpected process')):
             result = run()
         self.assertTrue(result)
+        self.assertTrue(result['serial_pause_resume'])
+        self.assertTrue(result['shared_exit_stops_batch'])
         self.assertTrue(all(result.values()))
