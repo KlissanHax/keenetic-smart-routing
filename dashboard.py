@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 import secrets
 import time
+from control_review import DeferredCandidate
 from urllib.parse import parse_qsl, urlsplit
 
 from static_report import SIGNAL_LABELS, render, persistence_message
@@ -413,6 +414,25 @@ def read_connection_delta(path):
             any(type(n) is not int or not 0 <= n <= 100000 for n in data['malformed_lines'])):
         raise ValueError('invalid malformed count')
     return data
+
+
+def deferred_message(reason):
+    return {
+        'context': 'Проверьте метку сети и наличие контрольной серии.',
+        'incomplete': 'Нужны три завершённые пары замеров сайта и контрольного адреса.',
+        'domain': 'Замеры относятся к другому домену. Проверьте выбранное имя.',
+        'interfaces': 'Сверьте имена и порядок интерфейсов в панели и в отчёте.',
+        'expired': 'Замеры устарели или часы устройств расходятся. Проверьте время и повторите серию.',
+        'exits': 'Не подтверждены разные выходы в интернет. Проверьте VPN и разделение маршрутов.',
+        'first_interface_responded': 'При последней проверке сайт ответил по первому пути. Оставьте маршрут без изменений.',
+        'insufficient_target_evidence': 'Нет трёх сопоставимых отказов с интервалами от пяти минут.',
+        'control_unhealthy': 'Контрольный сайт тоже дал сбой. Проверьте сеть и повторите серию позже.',
+        'invalid_control_time': 'Проверьте время на устройстве, которое записало контрольные замеры.',
+        'missing_paired_controls': 'Контрольная проверка должна проходить в пределах двух минут от каждой основной.',
+        'http_policy_review': 'Сайт вернул HTTP 403 или 451. Причину отказа нужно проверить вручную.',
+        'sensitive_scope_review': 'Игровой сервис или общая платформа требуют отдельной проверки назначения домена.',
+        'history': 'В журнале есть признаки восстановления, общего сбоя или неоднозначные результаты.',
+    }.get(reason, 'Проверьте исходные файлы, журнал наблюдений и пересечения с действующими правилами.')
 
 
 def _reference_failure(data):
@@ -1519,7 +1539,7 @@ class Handler(BaseHTTPRequestHandler):
                         or row.get('clustered_failure') is not False
                         or row.get('latest_includes_2xx') is not False
                         or row.get('last_result') not in ('tcp_error', 'tls_error', 'http_issue_needs_review')):
-                    raise ValueError('inconclusive history')
+                    raise DeferredCandidate('history')
         return (proposal_digest([manifest, first, current, data]), hashlib.sha256(raw_series).hexdigest(),
                 verdict['evidence_deadline_utc'])
 
@@ -1978,11 +1998,11 @@ class Handler(BaseHTTPRequestHandler):
                     '<p>SHA-256 файла парных замеров</p><code style="overflow-wrap:anywhere">' + digest + '</code>'
                     '<p>Для строгой сверки сохраните исходный файл замеров без изменений. '
                     'В команде ниже замените paired.json именем этого файла.</p>')
-            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as exc:
                 proposal_text = None
-                candidate_guard_html += ('<p>Строгая проверка отложила заявку. Проверьте свежесть трёх парных замеров, '
-                                         'интерфейсы, метку сети и признаки восстановления в журнале. HTTP-отказ '
-                                         'разбирается вручную.</p>')
+                reason = str(exc) if isinstance(exc, DeferredCandidate) else ''
+                candidate_guard_html += ('<p>Строгая проверка отложила заявку. ' +
+                                         deferred_message(reason) + '</p>')
         if proposal_text and not dns_overlap_html and not runtime_overlap_html:
             rehearsal_token = secrets.token_urlsafe(32)
             self.server.pending_rehearsal = (rehearsal_token, proposal_text, time.monotonic())

@@ -275,7 +275,7 @@ class DashboardTests(unittest.TestCase):
             return '2026-12-03 10:11:12 result new.example ' + json.dumps(
                 dict(domain='new.example', attempts=attempts))
         self.log.write_text(line([{'code': 'ok', 'http_status': 200}]))
-        self.assertIn('отложила заявку', preview())
+        self.assertIn('В журнале есть признаки восстановления', preview())
         self.log.write_text(line([{'code': 'ok', 'http_status': 200}, {'code': 'tcp_timeout'}]))
         self.assertIn('отложила заявку', preview())
         self.log.write_text(line([{'code': 'tcp_timeout'}]))
@@ -298,7 +298,16 @@ class DashboardTests(unittest.TestCase):
         paired['comparisons'][-1]['observations'][0]['attempts'] = [{'http_status': 200}]
         path.write_text(json.dumps(paired))
         self.assertEqual(self.request('POST', '/proposal', headers=headers, body='token=' + token)[0], 409)
-        self.assertIn('отложила заявку', preview())
+        self.assertIn('сайт ответил по первому пути', preview())
+        paired = dict(series(False), control_series=series(True))
+        paired['comparisons'][0]['egress_distinct'] = False
+        path.write_text(json.dumps(paired))
+        self.assertIn('Не подтверждены разные выходы', preview())
+        paired = dict(series(False), control_series=series(True))
+        for item in paired['comparisons']:
+            item['observations'][0]['attempts'] = [{'http_status': 403}]
+        path.write_text(json.dumps(paired))
+        self.assertIn('Причину отказа нужно проверить вручную', preview())
         self.assertIsNone(self.server.pending_proposal)
 
     def test_proposal_offered_only_for_consistent_declared_group(self):

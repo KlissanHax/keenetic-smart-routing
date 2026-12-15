@@ -87,30 +87,38 @@ def paired_context(series, now):
     return {'control_state': assessment['state'], 'references': assessment['references']}
 
 
+class DeferredCandidate(ValueError):
+    """Fixed reason code for a declined preview, with no report contents."""
+
+
 def review_candidate(series, domain, context, first, second, now):
     """Conservative eligibility for a manual preview. Never issue write authority."""
     if (not isinstance(series, dict) or series.get('context_label') != context
             or not isinstance(series.get('control_series'), dict)):
-        raise ValueError('missing or mismatched context')
+        raise DeferredCandidate('context')
     reference = series['control_series']
     for data in (series, reference):
         if (not isinstance(data.get('comparisons'), list) or len(data['comparisons']) != 3
                 or 'error_type' not in data or data['error_type'] is not None):
-            raise ValueError('need two complete three-round series')
+            raise DeferredCandidate('incomplete')
     result = assess(series, [reference], now)
-    if result['domain'] != domain or result['state'] != 'transport_review':
-        raise ValueError('not a matching persistent transport failure')
+    if result['domain'] != domain:
+        raise DeferredCandidate('domain')
     deadlines = []
     for data in (series, reference):
         report = evaluate(data['comparisons'], 300, now, 3600)
         if (report['first_interface'], report['second_interface']) != (first, second):
-            raise ValueError('unexpected interface order')
+            raise DeferredCandidate('interfaces')
         times = [_time(item['started_at']) for item in report['evidence']]
         if (not 0 <= (_time(now) - times[-1]).total_seconds() <= 600
                 or (_time(now) - times[0]).total_seconds() > 3600
                 or any(b <= a for a, b in zip(times, times[1:]))):
-            raise ValueError('stale or invalid series')
+            raise DeferredCandidate('expired')
         deadlines.extend((times[0] + timedelta(hours=1), times[-1] + timedelta(minutes=10)))
+        if any(row['egress_distinct'] is not True for row in report['evidence']):
+            raise DeferredCandidate('exits')
+    if result['state'] != 'transport_review':
+        raise DeferredCandidate(result['state'])
     result['evidence_deadline_utc'] = min(deadlines).astimezone(timezone.utc).isoformat(timespec='seconds')
     return result
 
