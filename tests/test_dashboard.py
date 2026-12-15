@@ -1573,6 +1573,8 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request('POST', '/selection', headers=headers,
                                      body='token=' + token + '&manual_domain=new.example&target_group=vpn')
         self.assertEqual(code, 200)
+        self.assertIn('confirmation_runner.py new.example WAN_IF VPN_IF', page)
+        self.assertIn('--browser-confirm --panel-identity UID GID', page)
         self.assertIn('ожидаемые изменения совпали', page)
         self.assertIn('ожидаемых новых записей: 1', page)
         self.assertIn('Кандидаты на удаление при ручном откате: new.example', page)

@@ -2153,7 +2153,17 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>' + escape(confirmation_warning) + '</p>' if confirmation_warning else '')
                           + ('<p>' + escape(response_warning) + '</p>' if response_warning else '')
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
-                          ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>' if manual else '') +
+                          ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>'
+                           '<details><summary>Как проверить этот сайт до добавления?</summary>'
+                           '<p>Панель пока только показывает инструкцию. На роутере замените WAN_IF и VPN_IF '
+                           'именами прямого и VPN-интерфейсов, UID и GID — номерами непривилегированного '
+                           'пользователя и группы. Выберите доступный контрольный сайт вместо check.example '
+                           'и новое имя файла для результата.</p><code style="overflow-wrap:anywhere">'
+                           'python3 confirmation_runner.py ' + escape(manual) + ' WAN_IF VPN_IF --control check.example '
+                           '--persistence --context home --out paired.json --browser-confirm --panel-identity UID GID'
+                           '</code><p>В одноразовом окне сверьте адреса и нажмите «Проверить сейчас». '
+                           'Проверка отправит запросы с обоих подключений и может занять больше десяти минут. '
+                           'Список VPN останется без изменений.</p></details>' if manual else '') +
                           self.control_notice() + '<textarea readonly rows="12" cols="60">' + escape('\n'.join(selected)) +
                           '</textarea>' + shared_html + gaming_html + overlap_html + comparison_html + candidate_guard_html + dns_overlap_html + runtime_overlap_html + verification_html +
                           '<p><a href="/selection">Назад</a></p>', referrer_policy='same-origin')

@@ -29,16 +29,26 @@ def panel_options(uid, gid):
     return dict(user=uid, group=gid, extra_groups=(), umask=0o077, cwd='/', env={'LC_ALL': 'C'})
 
 
-def ask_batch(plan, first, second, seconds, *, identity=None):
+def require_operator(identity):
     if os.name != 'posix' or not sys.stderr.isatty():
-        raise ValueError('batch panel requires an interactive POSIX terminal')
+        raise ValueError('active panel requires an interactive POSIX terminal')
     if identity is not None:
         if os.getuid() != 0 or os.geteuid() != 0:
             raise ValueError('a separate identity requires a privileged operator')
     elif os.geteuid() == 0 or os.getuid() == 0 or os.getegid() == 0 or 0 in os.getgroups():
         raise ValueError('a privileged operator must specify a separate panel identity')
+
+
+def ask_batch(plan, first, second, seconds, *, identity=None):
+    require_operator(identity)
     return prompt(dict(kind='batch', group=plan['group'], selected=plan['selected'],
                        first=first, second=second, seconds=seconds), identity=identity)
+
+
+def ask_domain(domain, control, first, second, *, identity=None):
+    require_operator(identity)
+    return prompt(dict(kind='domain', domain=domain, control=control, first=first, second=second),
+                  identity=identity)
 
 
 def prompt(view, *, clock=time.monotonic, identity=None):

@@ -91,6 +91,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():
             return
         view = self.server.view
+        if view.get('kind') == 'domain':
+            rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(view[field]) + '</dd>'
+                           for field, label in [('domain', 'Проверяемый домен'), ('control', 'Контрольный сайт'),
+                                                ('first', 'Первый путь'), ('second', 'Второй путь')])
+            return self.show_choice('Проверить домен?', rows,
+                                    'Сканер отправит HTTPS-запросы к этим сайтам и проверит внешние адреса через '
+                                    'api.ipify.org. До трёх раундов с интервалом пять минут. Правила VPN не меняются. '
+                                    'Для остановки нажмите Ctrl+C в терминале.', 'Проверить сейчас')
         if view.get('kind') == 'batch':
             rows = '<dt>Группа</dt><dd>' + html.escape(view['group']) + '</dd>'
             rows += '<dt>Интерфейсы</dt><dd>' + html.escape(view['first']) + ' и ' + html.escape(view['second']) + '</dd>'
@@ -148,6 +156,13 @@ def parse_view(raw):
     if len(raw) > 16384:
         raise ValueError('oversized view')
     data = json.loads(raw.decode('utf-8'))
+    if isinstance(data, dict) and data.get('kind') == 'domain':
+        if (set(data) != {'kind', 'first', 'second', 'domain', 'control'}
+                or not all(isinstance(v, str) and 1 <= len(v) <= 253 and v.isascii() and v.isprintable()
+                           for v in data.values())
+                or data['first'] == data['second'] or data['domain'] == data['control']):
+            raise ValueError('invalid single check')
+        return data
     if isinstance(data, dict) and data.get('kind') == 'batch':
         if (set(data) != {'kind', 'first', 'second', 'group', 'seconds', 'selected'}
                 or not isinstance(data['selected'], list) or not 1 <= len(data['selected']) <= 30
@@ -166,7 +181,7 @@ def parse_view(raw):
 
 def main():
     data = parse_view(sys.stdin.buffer.read(16385))
-    if data.get('kind') == 'batch' and (os.name != 'posix' or os.geteuid() == 0
+    if data.get('kind') in ('batch', 'domain') and (os.name != 'posix' or os.geteuid() == 0
                                         or os.getegid() == 0 or 0 in os.getgroups()):
         raise PermissionError('non-root panel required')
     with Panel(data) as server:

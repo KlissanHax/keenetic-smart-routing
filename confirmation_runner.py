@@ -161,7 +161,13 @@ def main():
     parser.add_argument('--out', type=Path, help='optional new local report, never overwritten')
     parser.add_argument('--context', help='optional local network label, not a verified identity')
     parser.add_argument('--control', help='also check this reference site after each suspected failure')
+    parser.add_argument('--browser-confirm', action='store_true', help='require one-time confirmation of paired checks')
+    parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
     args = parser.parse_args()
+    if args.panel_identity and not args.browser_confirm:
+        parser.error('panel identity requires browser confirmation')
+    if args.browser_confirm and not (args.control and args.out):
+        parser.error('browser confirmation requires a reference and a new output file')
     if args.control is not None and not (args.persistence and args.context):
         parser.error('--control requires --persistence and --context')
     if args.persistence:
@@ -179,6 +185,20 @@ def main():
     try:
         if args.out is not None and os.path.lexists(args.out):
             raise FileExistsError('output already exists')
+        if args.browser_confirm:
+            from confirm_change import ask_domain
+            args.domain, args.control = domain_name(args.domain), domain_name(args.control)
+            if (args.domain.split('.')[-2:] == args.control.split('.')[-2:]
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', args.context)):
+                raise ValueError('invalid context or control')
+            validate_interfaces(args.first_interface, args.second_interface)
+            choice = ask_domain(args.domain, args.control, args.first_interface, args.second_interface,
+                                identity=args.panel_identity)
+            if choice != 'confirm':
+                print('Not confirmed. No requests sent.', file=sys.stderr)
+                return 2
+            if os.path.lexists(args.out):
+                raise FileExistsError('output appeared during approval')
         print('Active HTTPS checks requested. Press Ctrl+C to stop; no routes will be changed.',
               file=sys.stderr, flush=True)
         def progress(stage, index, total):

@@ -13,6 +13,18 @@ from manual_apply import prepare, proposal
 
 
 class PanelTests(unittest.TestCase):
+    def test_domain_view_accepts_only_preselected_values(self):
+        from approval_view import parse_view
+        view = dict(kind='domain', domain='site.example', control='check.example', first='wan', second='vpn')
+        self.server.view = parse_view(json.dumps(view).encode())
+        status, page = self.request()
+        self.assertEqual(status, 200)
+        for label in ('site.example', 'check.example', 'api.ipify.org', 'Проверить сейчас'):
+            self.assertIn(label, page)
+        for change in (dict(extra='x'), dict(second='wan'), dict(control='site.example'), dict(first='\n')):
+            with self.assertRaises(ValueError):
+                parse_view(json.dumps(dict(view, **change)).encode())
+
     def setUp(self):
         self.now = 0
         self.view = dict(domain='new.example', group='<vpn>', interface='WG', rows_used=299, simulation=True)

@@ -36,6 +36,21 @@ def result(clock, direct, vpn=200, target='8.8.8.8'):
 
 
 class ConfirmationRunnerTests(unittest.TestCase):
+    def test_single_domain_panel_decisions(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'new.json'
+            argv = ['confirmation_runner.py', 'target.example', 'wan', 'vpn', '--control', 'check.example',
+                    '--persistence', '--context', 'home', '--out', str(path), '--browser-confirm']
+            for decision in ('cancel', 'expired', 'invalid', 'confirm'):
+                with patch.object(sys, 'argv', argv), patch('confirmation_runner.validate_interfaces'), \
+                        patch('confirm_change.ask_domain', return_value=decision) as ask, \
+                        patch('confirmation_runner.run_controlled', return_value=dict(error_type=None, review={})) as check, \
+                        redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+                    self.assertEqual(main(), 0 if decision == 'confirm' else 2)
+                    ask.assert_called_once_with('target.example', 'check.example', 'wan', 'vpn', identity=None)
+                    self.assertEqual(check.call_count, int(decision == 'confirm'))
+                    self.assertEqual(path.exists(), decision == 'confirm')
+
     def test_persistence_preset_is_explicit_and_unambiguous(self):
         args = ['confirmation_runner.py', 'example.com', 'wan', 'vpn']
         with patch('confirmation_runner.run', return_value={'review': {}, 'error_type': None}) as runner, \
