@@ -19,6 +19,28 @@ def snapshot(entries=None, interface='Wireguard0'):
 
 
 class ManualApplyTests(unittest.TestCase):
+    def test_expired_after_backup_prevents_write(self):
+        before = snapshot()
+        with tempfile.TemporaryDirectory() as work, patch(
+                'manual_apply.check_controls', side_effect=['a' * 64, ValueError('expired')]) as verify:
+            backup = Path(work) / 'before.json'
+            with self.assertRaisesRegex(ValueError, 'expired'):
+                apply('vpn', 'Wireguard0', 'target.example', dns_configuration_revision(before), backup,
+                      read=lambda **_: before, command=self.fail, lock=nullcontext,
+                      controls=('paired.json', 'home', 'wan', 'vpn'), expected_series='a' * 64)
+            self.assertEqual(verify.call_count, 2)
+            self.assertTrue(backup.is_file())
+
+    def test_strict_flags_cannot_be_partially_applied(self):
+        for flags in (['--expected-series-sha256', 'a' * 64],
+                      ['--require-controls', 'paired.json', 'home', 'wan', 'vpn', '--apply'],
+                      ['--require-controls', 'paired.json', 'home', 'wan', 'vpn', '--undo', 'old']):
+            with patch.object(sys, 'argv', ['manual_apply.py', *flags]), redirect_stderr(StringIO()), \
+                    patch('manual_apply.stable_inventory') as read, self.assertRaises(SystemExit) as exc:
+                main()
+            self.assertEqual(exc.exception.code, 2)
+            read.assert_not_called()
+
     def test_result_file_is_reserved_and_verified(self):
         outcome = {'status': 'observed_after_command_error', 'network_changes': True}
         with tempfile.TemporaryDirectory() as directory:

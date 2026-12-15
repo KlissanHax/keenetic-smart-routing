@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -96,6 +97,19 @@ def unique_fields(pairs):
     return result
 
 
+def check_controls(options, domain, expected=None, *, now=None):
+    """Rebuild the verdict from a local paired series. Never trust its saved label."""
+    from control_review import review_candidate
+    path, context, first, second = options
+    raw = read_bounded_file(Path(path), 512 * 1024, require_stable=True)
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected is not None and digest != expected:
+        raise ValueError('control file changed')
+    series = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+    review_candidate(series, domain, context, first, second, now or datetime.now(timezone.utc).isoformat())
+    return digest
+
+
 def ndmc(command):
     result = subprocess.run(['/bin/ndmc', '-c', command], stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
@@ -118,12 +132,21 @@ def scanner_write_lock():
 
 
 def apply(group, interface, domain, expected_revision, backup_path, *,
-          read=stable_inventory, command=ndmc, lock=scanner_write_lock):
+          read=stable_inventory, command=ndmc, lock=scanner_write_lock, controls=None, expected_series=None):
+    if (controls is None) != (expected_series is None):
+        raise ValueError('controls and reviewed digest required together')
     with lock():
-        return _apply_locked(group, interface, domain, expected_revision, backup_path, read, command)
+        if controls is None:
+            return _apply_locked(group, interface, domain, expected_revision, backup_path, read, command)
+        def recheck():
+            check_controls(controls, domain, expected_series)
+        recheck()
+        result = _apply_locked(group, interface, domain, expected_revision, backup_path, read, command, recheck)
+        result['checked_series_sha256'] = expected_series
+        return result
 
 
-def _apply_locked(group, interface, domain, expected_revision, backup_path, read, command):
+def _apply_locked(group, interface, domain, expected_revision, backup_path, read, command, recheck=None):
     if not isinstance(expected_revision, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_revision):
         raise ValueError('invalid expected revision')
     before = read(source='rc')
@@ -137,7 +160,7 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
     expected = normalize(before)
     expected[group]['entries'].add(domain)
     result = _commit_change(before, expected, backup_path, read, command,
-                            'object-group fqdn ' + group + ' include ' + domain)
+                            'object-group fqdn ' + group + ' include ' + domain, recheck)
     if result['saved_state_verified']:
         result['receipt'] = {'kind': 'manual-add-v1', 'group': group, 'domain': domain,
                              'interface': interface, 'before': expected_revision,
@@ -187,13 +210,15 @@ def undo(original, receipt, group, interface, domain, expected_revision, backup_
                               'object-group fqdn ' + group + ' no include ' + domain)
 
 
-def _commit_change(before, expected, backup_path, read, command, change):
+def _commit_change(before, expected, backup_path, read, command, change, recheck=None):
     expected_revision = dns_configuration_revision(before)
     if normalize(read(source='sc')) != normalize(before):
         raise ValueError('unsaved DNS changes exist')
     write_private_new(backup_path, json.dumps(before, ensure_ascii=False, indent=2) + '\n', sync=True)
     if load_snapshot(backup_path) != before:
         raise ValueError('backup did not round-trip')
+    if recheck is not None:
+        recheck()
     latest = read(source='rc')
     if dns_configuration_revision(latest) != expected_revision:
         raise ValueError('DNS configuration changed after backup')
@@ -264,12 +289,20 @@ def main():
     parser.add_argument('--apply', action='store_true', help='explicitly perform the one-domain change')
     parser.add_argument('--expected-revision', help='DNS configuration revision from the preview')
     parser.add_argument('--expected-proposal-sha256', help='bind a manual addition to an independently reviewed preview')
+    parser.add_argument('--require-controls', nargs=4, metavar=('FILE', 'CONTEXT', 'WAN', 'VPN'),
+                        help='re-evaluate a trusted local target and control series')
+    parser.add_argument('--expected-series-sha256', help='paired file digest from strict preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
     parser.add_argument('--undo', type=Path, help='original backup from the successful addition')
     parser.add_argument('--result-out', type=Path, help='new private JSON operation result for later review or undo')
     parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
     args = parser.parse_args()
     try:
+        if args.require_controls:
+            if not args.proposal and not (args.apply and args.expected_proposal_sha256 and args.expected_series_sha256):
+                parser.error('controls require proposal preview or a reviewed addition with both digests')
+        if args.expected_series_sha256 is not None and not (args.require_controls and args.apply):
+            parser.error('series digest requires controls and apply')
         if args.expected_proposal_sha256 is not None and (
                 not args.apply or args.undo or args.proposal or args.result_out is None):
             parser.error('proposal digest requires a manual addition with a result file')
@@ -284,6 +317,8 @@ def main():
             data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
             result = check_proposal(stable_inventory(source='rc'), data)
             result['proposal_sha256'] = proposal_digest(data)
+            if args.require_controls:
+                result['series_sha256'] = check_controls(args.require_controls, result['domain'])
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if not (args.group and args.interface and args.domain):
@@ -305,6 +340,8 @@ def main():
                         or proposal_digest(proposal(preview)) != args.expected_proposal_sha256):
                     raise ValueError('reviewed proposal does not match')
             def operation():
+                if args.require_controls:
+                    return apply(*params, controls=args.require_controls, expected_series=args.expected_series_sha256)
                 return undo(original, receipt, *params) if args.undo else apply(*params)
             result, recorded = run_with_result_file(args.result_out, operation)
         else:

@@ -1,4 +1,7 @@
 import unittest
+import json
+from pathlib import Path
+import tempfile
 
 from control_review import assess
 
@@ -81,6 +84,55 @@ class StrictPreviewTests(unittest.TestCase):
         from control_review import review_candidate
         return review_candidate(self.target, domain, label, first, second, self.now)
 
+    def test_strict_preview_to_verified_receipt_and_undo_offline(self):
+        from contextlib import nullcontext, redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        import sys
+        import manual_apply as manual
+        def snapshot(added):
+            return dict(network_changes=False, groups=[dict(name='vpn', excluded_entries=[],
+                        entries=['target.example'] if added else [], routes=[dict(interface='WG')])])
+        states = {'rc': False, 'sc': False}
+        def read(*, source):
+            return snapshot(states[source])
+        def command(line):
+            if line == 'system configuration save':
+                states['sc'] = states['rc']
+            elif line == 'object-group fqdn vpn include target.example':
+                states['rc'] = True
+            elif line == 'object-group fqdn vpn no include target.example':
+                states['rc'] = False
+            else:
+                self.fail(line)
+            return True
+        with tempfile.TemporaryDirectory() as work, patch('manual_apply.datetime') as clock:
+            clock.now.return_value.isoformat.return_value = self.now
+            root = Path(work)
+            name = 'target.example'
+            plan = manual.prepare(snapshot(False), 'vpn', 'WG', name)
+            (root / 'preview').write_text(json.dumps(manual.proposal(plan)), encoding='utf-8')
+            (root / 'paired').write_text(json.dumps(self.target), encoding='utf-8')
+            controls = [str(root / 'paired'), 'home', 'wan', 'vpn']
+            argv = ['manual_apply.py', '--proposal', str(root / 'preview'), '--require-controls', *controls]
+            with patch.object(sys, 'argv', argv), patch('manual_apply.stable_inventory', read), redirect_stdout(StringIO()) as out:
+                self.assertEqual(manual.main(), 0)
+            preview = json.loads(out.getvalue())
+            self.assertEqual(preview['proposal_sha256'], manual.proposal_digest(manual.proposal(plan)))
+            options = dict(read=read, command=command, lock=nullcontext)
+            def operation():
+                return manual.apply('vpn', 'WG', name, preview['dns_configuration_revision'], root / 'backup',
+                                    controls=controls, expected_series=preview['series_sha256'], **options)
+            result, recorded = manual.run_with_result_file(root / 'receipt', operation)
+            self.assertTrue(recorded)
+            self.assertEqual(result['checked_series_sha256'], preview['series_sha256'])
+            self.assertEqual(states, {'rc': True, 'sc': True})
+            receipt = manual.read_receipt(root / 'receipt')
+            undone = manual.undo(manual.load_snapshot(root / 'backup'), receipt, 'vpn', 'WG', name,
+                                 receipt['after'], root / 'rollback', **options)
+            self.assertTrue(undone['saved_state_verified'])
+            self.assertEqual(states, {'rc': False, 'sc': False})
+
     def test_strict_context_and_time(self):
         self.assertFalse(self.check()['automatically_approved'])
         for options in (dict(domain='other.example'), dict(label='office'), dict(first='vpn', second='wan')):
@@ -89,6 +141,24 @@ class StrictPreviewTests(unittest.TestCase):
         self.now = '2026-12-03T10:20:01+00:00'
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_apply_recomputes_freshness_and_pins_exact_bytes(self):
+        from manual_apply import check_controls
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'paired.json'
+            options = path, 'home', 'wan', 'vpn'
+            raw = json.dumps(self.target)
+            path.write_text(raw, encoding='utf-8')
+            digest = check_controls(options, 'target.example', now=self.now)
+            self.assertEqual(len(digest), 64)
+            with self.assertRaises(ValueError):
+                check_controls(options, 'target.example', digest, now='2026-12-03T10:20:01+00:00')
+            path.write_text(raw + ' ', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                check_controls(options, 'target.example', digest, now=self.now)
+            path.write_text('{"error_type":null,' + raw[1:], encoding='utf-8')
+            with self.assertRaises(ValueError):
+                check_controls(options, 'target.example', now=self.now)
 
     def test_http_and_unhealthy_control_suppress_proposal(self):
         self.target['control_series']['comparisons'][1]['observations'][0]['attempts'] = [{'http_status': 429}]
