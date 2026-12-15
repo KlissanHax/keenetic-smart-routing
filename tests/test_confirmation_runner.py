@@ -317,7 +317,7 @@ class ConfirmationRunnerTests(unittest.TestCase):
 
 class ControlledRunTests(unittest.TestCase):
     @patch("confirmation_runner.validate_interfaces", lambda *_: None)
-    def controlled(self, direct=403, ref=200):
+    def controlled(self, direct=403, ref=200, recovery=False):
         from confirmation_runner import run_controlled
         clock = FakeClock()
         self.calls = []
@@ -327,7 +327,43 @@ class ControlledRunTests(unittest.TestCase):
                 return result(clock, direct)
             return dict(result(clock, ref, target='1.1.1.1'), domain=name)
         return run_controlled('example.com', 'wan', 'vpn', control='check.example', context_label='home',
-                              probe=check, utcnow=clock.utcnow, clock=clock.monotonic, sleep=clock.sleep)
+                              probe=check, utcnow=clock.utcnow, clock=clock.monotonic, sleep=clock.sleep,
+                              recovery=recovery)
+
+    def test_recovery_requires_three_successful_pairs(self):
+        from control_review import recovery_context, review_candidate, DeferredCandidate
+        data = self.controlled(direct=200, recovery=True)
+        self.assertEqual(self.calls, ['example.com', 'check.example'] * 3)
+        self.assertEqual(data['control_review']['state'], 'recovery_manual_review')
+        self.assertFalse(data['control_review']['automatic_removal_allowed'])
+        now = '2026-12-03T10:11:00+00:00'
+        with self.assertRaises(DeferredCandidate):
+            review_candidate(data, 'example.com', 'home', 'wan', 'vpn', now)
+        self.assertEqual(recovery_context(data, '2026-12-03T11:11:00+00:00')['state'],
+                         'recovery_timing_invalid')
+        data['control_series']['comparisons'][1]['observations'][1]['attempts'][0]['http_status'] = 503
+        self.assertEqual(recovery_context(data, now)['state'], 'recovery_inconclusive')
+
+    def test_recovery_first_failure_stops(self):
+        data = self.controlled(recovery=True)
+        self.assertEqual(self.calls, ['example.com'])
+        self.assertNotIn('control_review', data)
+        data = self.controlled(direct=200, ref=500, recovery=True)
+        self.assertEqual(self.calls, ['example.com', 'check.example'])
+        self.assertIsNone(data['review'])
+
+    def test_recovery_panel_recomputes_from_reference(self):
+        from dashboard import read_confirmation
+        from static_report import persistence_message
+        data = self.controlled(direct=200, recovery=True)
+        with tempfile.TemporaryDirectory() as work, patch('dashboard.datetime', wraps=datetime) as dt:
+            dt.now.return_value = datetime(2026, 12, 3, 10, 11, tzinfo=timezone.utc)
+            path = Path(work) / 'recovery.json'
+            path.write_text(json.dumps(data))
+            self.assertIn('Перед удалением', persistence_message(read_confirmation(path)))
+            data['control_series']['comparisons'].pop()
+            path.write_text(json.dumps(data))
+            self.assertIn('не завершена', persistence_message(read_confirmation(path)))
 
     def test_paired_in_order(self):
         data = self.controlled()

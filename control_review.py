@@ -74,6 +74,49 @@ def assess(target, controls, now):
     return outcome('transport_review')
 
 
+def recovery_context(series, now):
+    """Recompute evidence for a manual recovery review. Never grant write authority."""
+    reference = series.get('control_series')
+    if not isinstance(reference, dict) or series.get('purpose') != 'recovery':
+        raise ValueError('expected paired recovery measurements')
+    result = assess(series, [reference], now)
+    result.update(state='recovery_incomplete', automatic_removal_allowed=False,
+                  service_content_verified=False)
+    for data in (series, reference):
+        if 'error_type' not in data or len(data['comparisons']) != 3:
+            return result
+        previous = None
+        for sample in data['comparisons']:
+            stamp = _time(sample['started_at'])
+            if (not 0 <= (_time(now) - stamp).total_seconds() <= 3600 or
+                    previous and (stamp - previous).total_seconds() < 300):
+                result['state'] = 'recovery_timing_invalid'
+                return result
+            previous = stamp
+            if not healthy_pair(sample):
+                result['state'] = 'recovery_inconclusive'
+                return result
+    for target, control in zip(series['comparisons'], reference['comparisons']):
+        if not 0 <= (_time(control['started_at']) - _time(target['started_at'])).total_seconds() <= 120:
+            result['state'] = 'recovery_timing_invalid'
+            return result
+    domain = result['domain']
+    result['state'] = ('sensitive_scope_review' if gaming_platform_scope(domain) or shared_platform_scope(domain)
+                       else 'recovery_manual_review')
+    return result
+
+
+def healthy_pair(sample):
+    from confirmation import _statuses
+    if sample.get('egress_distinct') is not True:
+        return False
+    for path in sample['observations']:
+        codes = _statuses(path)
+        if not codes or any(not 200 <= code < 300 for code in codes):
+            return False
+    return True
+
+
 def paired_context(series, now):
     """Rebuild the control summary without trusting stored verdicts."""
     if 'control_series' not in series and 'control_review' not in series:
@@ -82,8 +125,11 @@ def paired_context(series, now):
     if not isinstance(ref, dict):
         raise ValueError('missing reference series')
     if ref.get('comparisons') == []:
+        if series.get('purpose') == 'recovery':
+            return {'control_state': 'recovery_incomplete', 'references': []}
         return {'control_state': 'missing_paired_controls', 'references': []}
-    assessment = assess(series, [ref], now)
+    assessment = (recovery_context(series, now) if series.get('purpose') == 'recovery'
+                  else assess(series, [ref], now))
     return {'control_state': assessment['state'], 'references': assessment['references']}
 
 
@@ -93,7 +139,7 @@ class DeferredCandidate(ValueError):
 
 def review_candidate(series, domain, context, first, second, now):
     """Conservative eligibility for a manual preview. Never issue write authority."""
-    if (not isinstance(series, dict) or series.get('context_label') != context
+    if (not isinstance(series, dict) or series.get('purpose') == 'recovery' or series.get('context_label') != context
             or not isinstance(series.get('control_series'), dict)):
         raise DeferredCandidate('context')
     reference = series['control_series']
