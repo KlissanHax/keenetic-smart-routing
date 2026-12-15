@@ -25,6 +25,7 @@ MAX_SECONDS = 1800
 MAX_COMPARISON_BYTES = 16 * 1024
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 MAX_CONSECUTIVE_FAILURES = 3
+DEFAULT_PACE = 2
 
 
 def eligible_entries(entries):
@@ -58,7 +59,9 @@ def sequence_summary(groups, selected_groups):
         rows.append({'group': group, 'eligible': len(eligible), 'skipped': skipped,
                      'also_in_prior_groups': duplicate_count, 'batch_count': len(batches) - first})
     count = sum(row['eligible'] for row in rows)
+    ideal_seconds = sum(2 * MIN_SPACING + (part['count'] - 1) * DEFAULT_PACE for part in batches)
     return {'groups': rows, 'batches': batches, 'unique_domains': len(unique),
+            'ideal_full_pass_seconds': ideal_seconds,
             'duplicate_rows': count - len(unique), 'maximum_comparisons': 3 * count,
             'network_changes': False, 'probes_started': False, 'automatic_removal_allowed': False}
 
@@ -310,7 +313,7 @@ def paths_unverified(item):
 
 def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
         clock=time.monotonic, sleep=time.sleep, utcnow=lambda: datetime.now(timezone.utc),
-        spacing=MIN_SPACING, pace_seconds=2, resumed=None, stop_requested=None, progress=None, checkpoint=None):
+        spacing=MIN_SPACING, pace_seconds=DEFAULT_PACE, resumed=None, stop_requested=None, progress=None, checkpoint=None):
     """Explicit active probes, one at a time; partial data never authorizes changes."""
     if (not isinstance(seconds, int) or isinstance(seconds, bool) or not 60 <= seconds <= MAX_SECONDS
             or not isinstance(spacing, int) or isinstance(spacing, bool) or not MIN_SPACING <= spacing <= 600

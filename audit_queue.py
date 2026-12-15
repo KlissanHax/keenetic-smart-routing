@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import re
 import shutil
+import signal
+import sys
 import tempfile
 
 from audit_schedule import Schedule, dispatch, save_state
@@ -40,12 +42,13 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
                schedule=asdict(schedule), manual=manual, version=1)
     digest = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()
     return dict(job=job, digest=digest, batches=state['batches'], rows=state['total_rows'],
+                ideal_full_pass_seconds=state['ideal_full_pass_seconds'],
                 maximum_comparisons=state['maximum_comparisons'], network_changes=False)
 
 
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
             expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
-            browser_confirm=False, identity=None, stop_file=None):
+            browser_confirm=False, identity=None, stop_file=None, cancelled=None):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
     result.update(started=False, completed_rows=0, action='preview')
@@ -81,7 +84,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
     marker = directory / 'STOP'
 
     def stopping():
-        return stop_marker(marker, directory_identity) or (
+        return (cancelled is not None and cancelled()) or stop_marker(marker, directory_identity) or (
             stop_file is not None and stop_marker(stop_file, pause_parent))
 
     def publish(state, batch):
@@ -172,14 +175,27 @@ def main():
     parser.add_argument('--stop-file', type=Path, help='optional absolute dashboard pause path for --now')
     parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
     args = parser.parse_args()
+    cancelled = False
+
+    def request_stop(_signal, _frame):
+        nonlocal cancelled
+        cancelled = True
+
+    previous = signal.signal(signal.SIGTERM, request_stop)
     try:
         schedule = Schedule(args.frequency or 'off', args.at, args.zone, args.day)
         result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
                          schedule, manual=args.now, expected=args.run_plan,
-                         browser_confirm=args.browser_confirm, identity=args.panel_identity, stop_file=args.stop_file)
+                         browser_confirm=args.browser_confirm, identity=args.panel_identity,
+                         stop_file=args.stop_file, cancelled=lambda: cancelled)
+    except KeyboardInterrupt:
+        print('Audit interrupted. Check saved reports before restarting.', file=sys.stderr)
+        return 130
     except (ValueError, OSError, TypeError, RecursionError, RuntimeError) as exc:
         parser.error('audit unavailable; check plan, input files, interfaces and private directory (' +
                      type(exc).__name__ + ')')
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     print(json.dumps(result, ensure_ascii=True, indent=2))
     if result['action'] == 'not_confirmed':
         return 2

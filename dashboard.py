@@ -1222,6 +1222,13 @@ class Handler(BaseHTTPRequestHandler):
                 sequence_html = ('<dl class="metrics">' +
                                  ''.join('<div><dt>' + label + '</dt><dd>' + str(value) + '</dd></div>'
                                          for label, value in metrics) + '</dl>')
+                if overview['batches']:
+                    hours, minutes = divmod((overview['ideal_full_pass_seconds'] + 59) // 60, 60)
+                    sequence_html += (f'<p>Все списки снимка за три раунда · примерно {hours} ч {minutes} мин '
+                                      'при мгновенных ответах. Ожидание сети увеличит время. '
+                                      'Это оценка, проверка со страницы не запускается.</p>')
+                    if len(overview['batches']) > 32 or len(snapshot['groups']) > 32:
+                        sequence_html += '<p>Разделите списки на несколько запусков. В одной очереди до 32 списков и до 32 частей.</p>'
             if self.server.sequence_preview is not None:
                 fingerprint, preview_html = self.server.sequence_preview
                 sequence_html += (preview_html if fingerprint == snapshot['fingerprint'] else

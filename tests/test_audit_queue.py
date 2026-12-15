@@ -77,9 +77,11 @@ class QueueTest(unittest.TestCase):
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()
         self.assertEqual(preview['maximum_comparisons'], 6)
+        self.assertEqual(preview['ideal_full_pass_seconds'], 1200)
         self.assertEqual(list(self.root.iterdir()), [self.source])
         self.assertEqual(self.calls, [])
         result = self.job(preview['digest'])
+        self.assertEqual(self.elapsed, preview['ideal_full_pass_seconds'])
         self.assertEqual(result['outcome'], 'reports_complete')
         self.assertEqual(result['completed_rows'], 2)
         self.assertEqual(self.calls, ['first.example.com'] * 3 + ['second.example.com'] * 3)
@@ -97,6 +99,24 @@ class QueueTest(unittest.TestCase):
         self.groups.reverse()
         with self.assertRaises(ValueError):
             self.job(digest)
+        self.assertFalse(self.calls)
+
+    def test_large_plan_estimate_and_capacity(self):
+        sizes = [299, 275, 19]
+        self.groups = ['one', 'two', 'three']
+        self.snapshot['groups'] = [
+            dict(name=key, entries=[f'site-{key}-{n}.example.org' for n in range(size)],
+                 routes=[], excluded_entries=[]) for key, size in zip(self.groups, sizes)]
+        self.save()
+        plan = self.job()
+        self.assertEqual(len(plan['batches']), 21)
+        self.assertEqual(plan['rows'], 593)
+        self.assertEqual(plan['maximum_comparisons'], 1779)
+        self.assertEqual(plan['ideal_full_pass_seconds'], 13744)
+        self.snapshot['groups'][0]['entries'] = [f'site-{n}.example.org' for n in range(961)]
+        self.save()
+        with self.assertRaises(ValueError):
+            self.job()
         self.assertFalse(self.calls)
 
     def test_panel_shows_only_matching_progress(self):
@@ -157,6 +177,13 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         with self.assertRaises(ValueError):
             self.job(digest, manual=True, stop_file=self.root / 'wrong')
+
+    def test_cooperative_shutdown_persists_partial_report(self):
+        result = self.job(self.job()['digest'], cancelled=lambda: len(self.calls) >= 2)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(result['outcome'], 'interrupted')
+        self.assertTrue(result['summary_available'])
+        self.assertFalse((self.root / result['folder'] / 'batch-02.json').exists())
 
     def test_changed_source_between_batches(self):
         def change(*args, **kwargs):
