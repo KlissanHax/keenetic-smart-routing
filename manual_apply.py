@@ -97,16 +97,33 @@ def unique_fields(pairs):
     return result
 
 
+class ControlCheckFailed(ValueError):
+    """Only fixed messages may be displayed in the terminal."""
+
+
 def check_controls(options, domain, expected=None, *, now=None):
     """Rebuild the verdict from a local paired series. Never trust its saved label."""
-    from control_review import review_candidate
+    from control_review import DeferredCandidate, review_candidate
     path, context, first, second = options
     raw = read_bounded_file(Path(path), 512 * 1024, require_stable=True)
     digest = hashlib.sha256(raw).hexdigest()
     if expected is not None and digest != expected:
-        raise ValueError('control file changed')
+        raise ControlCheckFailed('Paired file differs from preview. Review the original file again.')
     series = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
-    review_candidate(series, domain, context, first, second, now or datetime.now(timezone.utc).isoformat())
+    try:
+        review_candidate(series, domain, context, first, second, now or datetime.now(timezone.utc).isoformat())
+    except DeferredCandidate as exc:
+        message = {
+            'domain': 'The evidence is for a different domain.',
+            'interfaces': 'Check the interface names and their order.',
+            'expired': 'Check device clocks and repeat the expired measurements.',
+            'exits': 'Cannot establish separate exits. Check the VPN and repeat the series.',
+            'context': 'Check the network label and paired evidence.',
+            'control_unhealthy': 'The reference check failed. Check connectivity before retrying.',
+            'first_interface_responded': 'The first path responded. Leave the route unchanged.',
+            'http_policy_review': 'HTTP access denial requires manual investigation.',
+        }.get(str(exc), 'Need three recent matching failures and successful reference checks.')
+        raise ControlCheckFailed(message) from exc
     return digest
 
 
@@ -339,6 +356,8 @@ def main():
                 if (preview['dns_configuration_revision'] != args.expected_revision
                         or proposal_digest(proposal(preview)) != args.expected_proposal_sha256):
                     raise ValueError('reviewed proposal does not match')
+            if args.require_controls:
+                check_controls(args.require_controls, args.domain, args.expected_series_sha256)
             def operation():
                 if args.require_controls:
                     return apply(*params, controls=args.require_controls, expected_series=args.expected_series_sha256)
@@ -354,7 +373,9 @@ def main():
         if args.apply and recorded is False:
             parser.exit(3, 'Result file could not be verified. Preserve JSON from stdout and inspect state. Do not retry blindly.\n')
         return 0 if not args.apply or result['status'] in ('already_present', 'saved_dns_fields_match') else 2
-    except (OSError, UnicodeError, ValueError, TypeError, RecursionError, subprocess.TimeoutExpired) as exc:
+    except ControlCheckFailed as exc:
+        parser.exit(1, 'No change sent. ' + str(exc) + '\n')
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError, OverflowError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, 'Manual apply failed: ' + type(exc).__name__ + '\n')
 
 

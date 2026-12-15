@@ -326,6 +326,16 @@ class ReviewedActionTests(unittest.TestCase):
                 main()
             write.assert_not_called()
             self.assertEqual(list(Path(work).iterdir()), [])
+            paired = Path(work) / 'paired.json'
+            paired.write_bytes(b'private-changed-data')
+            strict = argv + ['new.example', '--require-controls', str(paired), 'home', 'wan', 'vpn',
+                             '--expected-series-sha256', '0' * 64]
+            with patch.object(sys, 'argv', strict), redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit):
+                main()
+            self.assertIn('Paired file differs', err.getvalue())
+            self.assertNotIn('private-changed-data', err.getvalue())
+            self.assertEqual(list(Path(work).iterdir()), [paired])
+            write.assert_not_called()
             write.return_value = {'status': 'saved_dns_fields_match'}
             with patch.object(sys, 'argv', argv + ['new.example']):
                 self.assertEqual(main(), 0)
