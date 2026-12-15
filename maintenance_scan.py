@@ -418,11 +418,15 @@ def main():
     parser.add_argument('--seconds', type=int, default=1200)
     parser.add_argument('--execute', action='store_true', help='explicitly send active network probes')
     parser.add_argument('--browser-confirm', action='store_true', help='wait for a one-time decision on the reviewed batch before probing')
+    parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'),
+                        help='run the single-use browser prompt with separate unused non-root IDs')
     parser.add_argument('--out', type=Path, help='new local result file; required for execution')
     parser.add_argument('--stop-file', type=Path, help='pause before another comparison if this path appears')
     parser.add_argument('--checkpoints', action='store_true', help='save new .round-1.json and .round-2.json partial files alongside output')
     parser.add_argument('--progress', action='store_true', help='print aggregate counts to stderr')
     args = parser.parse_args()
+    if args.panel_identity and not args.browser_confirm:
+        parser.error('--panel-identity requires --browser-confirm')
     if args.browser_confirm and (not args.execute or not args.expect_batch or args.resume_from or args.domains):
         parser.error('browser confirmation requires a new whole batch with --execute and --expect-batch')
     if args.checkpoints and not args.execute:
@@ -492,7 +496,8 @@ def main():
             validate_interfaces(args.first_interface, args.second_interface)
             if not plan['selected'] or not 60 <= args.seconds <= MAX_SECONDS:
                 raise ValueError('invalid batch or duration')
-            decision = ask_batch(plan, args.first_interface, args.second_interface, args.seconds)
+            extra = {'identity': args.panel_identity} if args.panel_identity else {}
+            decision = ask_batch(plan, args.first_interface, args.second_interface, args.seconds, **extra)
             if decision != 'confirm':
                 print('No confirmation. No probes started.')
                 return 2

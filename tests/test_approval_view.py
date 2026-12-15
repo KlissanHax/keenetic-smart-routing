@@ -170,3 +170,50 @@ class BatchViewTests(unittest.TestCase):
             finally:
                 connection.close()
                 thread.join(4)
+
+
+class IsolatedPanelTests(unittest.TestCase):
+    def status(self):
+        return dict(process_check_complete=True, account_check_complete=True,
+                    uid_active=False, gid_active=False, uid_in_account_files=False,
+                    gid_in_group_files=False, gid_in_passwd_primary=False)
+
+    def test_conflicts_or_missing_checks_refuse_child(self):
+        from confirm_change import panel_options
+        for key in self.status():
+            status = self.status()
+            status[key] = not status[key]
+            with self.subTest(key=key), patch('trial_preflight.id_conflicts', return_value=status):
+                with self.assertRaises(ValueError):
+                    panel_options(12345, 12345)
+
+    def test_isolated_launch_only_sends_selected_names_on_stdin(self):
+        from confirm_change import prompt
+        view = dict(kind='batch', group='private-group', selected=['private-domain.example'],
+                    first='wan', second='vpn', seconds=900)
+        with patch('trial_preflight.id_conflicts', return_value=self.status()), patch('subprocess.Popen') as popen:
+            process = popen.return_value.__enter__.return_value
+            process.returncode = 0
+            process.communicate.return_value = (b'cancel\n', None)
+            self.assertEqual(prompt(view, identity=(12345, 12346)), 'cancel')
+            cmd = popen.call_args.args[0]
+            options = popen.call_args.kwargs
+            self.assertEqual((options['user'], options['group']), (12345, 12346))
+            self.assertEqual(options['extra_groups'], ())
+            self.assertEqual(options['cwd'], '/')
+            self.assertEqual(options['env'], {'LC_ALL': 'C'})
+            self.assertTrue(options['close_fds'])
+            self.assertEqual(json.loads(process.communicate.call_args.args[0]), view)
+            self.assertNotIn('private-domain.example', ' '.join(cmd))
+            self.assertIn('-I', cmd)
+            self.assertIn('-S', cmd)
+            self.assertIn('-B', cmd)
+            self.assertNotIn('shell', options)
+
+    def test_invalid_identity_never_falls_back_to_privileged_launch(self):
+        from confirm_change import prompt
+        with patch('subprocess.Popen') as start:
+            for ids in ((0, 1000), (1000, 0), (65534, 65534), (-1, 2000)):
+                with self.assertRaises(ValueError):
+                    prompt({}, identity=ids)
+            start.assert_not_called()
