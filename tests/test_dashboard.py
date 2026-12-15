@@ -17,6 +17,60 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_decision_sheet_bound_to_report_and_allowed_choices(self):
+        from demo_dashboard import demo_files
+        root = Path(self.temp.name) / 'decisions'
+        root.mkdir()
+        inventory, report = demo_files(root, datetime.now(timezone.utc))
+        self.server.inventory_full_path = inventory
+        self.server.maintenance_report_path = report
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        def sheet():
+            path = '/decisions/' + hashlib.sha256(report.read_bytes()).hexdigest()
+            self.assertIn(path, self.request(path='/maintenance')[2])
+            code, _, page = self.request(path=path)
+            self.assertEqual(code, 200)
+            return page, 'token=' + self.server.pending_decisions[0]
+        def send(body):
+            return self.request('POST', '/decisions', headers=headers, body=body)
+        page, token = sheet()
+        self.assertNotIn('value="m"', page)
+        self.assertEqual(send(token + '&0=k&1=r&2=m')[0], 400)
+        self.assertEqual(send(token + '&0=k&1=r&2=k')[0], 403)
+        data = json.loads(inventory.read_text())
+        data['groups'].pop()
+        inventory.write_text(json.dumps(data))
+        report.write_text(json.dumps(dict(json.loads(report.read_text()), snapshot_fingerprint=snapshot_fingerprint(data))))
+        page, token = sheet()
+        self.assertEqual(page.count('value="m"'), 1)
+        code, response, body = send(token + '&0=k&1=r&2=m')
+        self.assertEqual(code, 200)
+        self.assertIn('audit-decisions.json', dict(response)['Content-Disposition'])
+        self.assertNotIn('1.1.1.1', body)
+        draft = json.loads(body)
+        self.assertEqual(draft['choices'][-1], dict(domain='recovered.example', decision='review_for_removal'))
+        self.assertFalse(draft['automatic_removal_allowed'])
+        from maintenance_scan import recheck_plan
+        notes = root / 'notes.json'
+        notes.write_text(body, encoding='utf8')
+        def recheck():
+            return recheck_plan(data, 'demo-1', notes, report, datetime.now(timezone.utc))
+        with self.assertRaises(ValueError):
+            recheck()  # only a rate-limited entry
+        draft['choices'][0]['decision'] = 'recheck'
+        notes.write_text(json.dumps(draft), encoding='utf8')
+        self.assertEqual(recheck()['selected'], ['denied.example'])
+        self.assertEqual(recheck()['deferred_rate_limited'], ['limited.example'])
+        draft['choices'][0]['domain'] = 'other.example'
+        notes.write_text(json.dumps(draft), encoding='utf8')
+        with self.assertRaises(ValueError):
+            recheck()
+        self.assertEqual(send(sheet()[1] + '&0=k&0=k&1=r&2=m')[0], 403)
+        token = sheet()[1]
+        report.write_bytes(report.read_bytes() + b' ')
+        self.assertEqual(send(token + '&0=k&1=r&2=m')[0], 409)
+
     def test_summary_download_requires_login_and_original_report(self):
         from demo_dashboard import demo_files
         root = Path(self.temp.name) / 'files'

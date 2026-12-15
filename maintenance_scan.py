@@ -100,6 +100,40 @@ def batch_digest(plan):
                                      separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def recheck_plan(snapshot, group, notes_path, report_path, now):
+    """Only turn explicit rechecks into a new probe plan. Notes never authorize edits."""
+    from manual_apply import unique_fields
+    raw = read_bounded_file(report_path, MAX_REPORT_BYTES, require_stable=True)
+    report = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+    raw_notes = read_bounded_file(notes_path, 32768, require_stable=True)
+    notes = json.loads(raw_notes.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+    if (not isinstance(notes, dict) or set(notes) != {'kind', 'group', 'snapshot', 'report_sha256',
+            'created_at', 'choices', 'network_changes', 'automatic_removal_allowed'}
+            or notes['kind'] != 'audit-notes-v1' or notes['group'] != group
+            or notes['snapshot'] != snapshot_fingerprint(snapshot)
+            or notes['report_sha256'] != hashlib.sha256(raw).hexdigest()
+            or notes['network_changes'] is not False or notes['automatic_removal_allowed'] is not False
+            or not isinstance(notes['choices'], list) or not isinstance(report, dict)):
+        raise ValueError('incompatible decisions')
+    original, checked = _validate_saved_batch(snapshot, group, report, now)
+    if (not checked['created_at'] <= _time(notes['created_at']) <= now
+            or len(notes['choices']) != len(original['selected'])):
+        raise ValueError('incomplete or mistimed decisions')
+    selected, delayed = [], []
+    for domain, row in zip(original['selected'], notes['choices']):
+        if (not isinstance(row, dict) or set(row) != {'domain', 'decision'} or row['domain'] != domain
+                or row['decision'] not in ('keep', 'review_for_removal', 'recheck')):
+            raise ValueError('unexpected decision')
+        if row['decision'] == 'recheck':
+            if checked['errors'].get(domain) == 'RateLimited':
+                delayed.append(domain)
+            else:
+                selected.append(domain)
+    if not selected:
+        raise ValueError('no eligible rechecks')
+    return dict(prepare(snapshot, group, selected), deferred_rate_limited=delayed)
+
+
 def resume_plan(snapshot, group, report, now):
     """Rebuild the original selection and validate samples before reusing them."""
     if not isinstance(report, dict) or report.get('reason') not in ('interrupted', 'time_limit'):
@@ -446,6 +480,7 @@ def main():
     parser.add_argument('--report', action='append', type=Path, help='ordered batch report for --sequence')
     parser.add_argument('--sequence', action='store_true', help='preview batches for repeated --group values')
     parser.add_argument('--domain', action='append', dest='domains')
+    parser.add_argument('--recheck', type=Path, nargs=2, metavar=('DECISIONS', 'ORIGINAL_REPORT'))
     parser.add_argument('--offset', type=int, help='start a later batch within the same saved snapshot')
     parser.add_argument('--resume-from', type=Path, help='continue the same partial batch from a saved report')
     parser.add_argument('--expect-snapshot', help='fingerprint from the prior batch, required for later offsets')
@@ -462,6 +497,9 @@ def main():
     parser.add_argument('--checkpoints', action='store_true', help='save new .round-1.json and .round-2.json partial files alongside output')
     parser.add_argument('--progress', action='store_true', help='print aggregate counts to stderr')
     args = parser.parse_args()
+    if args.recheck and (args.sequence or args.domains or args.resume_from or args.offset is not None
+                         or args.execute and not args.browser_confirm):
+        parser.error('recheck uses only selected notes and requires browser confirmation for execution')
     if args.panel_identity and not args.browser_confirm:
         parser.error('--panel-identity requires --browser-confirm')
     if args.browser_confirm and (not args.execute or not args.expect_batch or args.resume_from or args.domains):
@@ -489,7 +527,9 @@ def main():
             parser.error('multiple groups require --sequence preview')
         args.group = args.groups[0]
         resumed = None
-        if args.resume_from:
+        if args.recheck:
+            plan = recheck_plan(snapshot, args.group, *args.recheck, datetime.now(timezone.utc))
+        elif args.resume_from:
             if args.domains or args.offset is not None or args.expect_snapshot:
                 parser.error('--resume-from already specifies the original batch')
             raw = read_bounded_file(args.resume_from, MAX_REPORT_BYTES, require_stable=True)
@@ -538,7 +578,9 @@ def main():
             if decision != 'confirm':
                 print('No confirmation. No probes started.')
                 return 2
-            latest = prepare(load_snapshot(args.snapshot), args.group, offset=args.offset or 0)
+            current = load_snapshot(args.snapshot)
+            latest = (recheck_plan(current, args.group, *args.recheck, datetime.now(timezone.utc))
+                      if args.recheck else prepare(current, args.group, offset=args.offset or 0))
             if batch_digest(latest) != args.expect_batch or os.path.lexists(args.out):
                 raise ValueError('batch or output changed while waiting')
         result = run(plan, args.first_interface, args.second_interface, seconds=args.seconds,
@@ -558,7 +600,7 @@ def main():
     except KeyboardInterrupt:
         print('Stopped; no router settings changed. Partial results were not saved.', file=sys.stderr)
         return 130
-    except (OSError, UnicodeError, ValueError, TypeError, OverflowError) as exc:
+    except (OSError, UnicodeError, ValueError, TypeError, OverflowError, RecursionError, KeyError) as exc:
         parser.exit(1, 'Maintenance scan failed: ' + type(exc).__name__ + '\n')
     finally:
         signal.signal(signal.SIGTERM, previous_handler)

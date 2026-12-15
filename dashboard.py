@@ -853,6 +853,7 @@ class Dashboard(HTTPServer):
         self.addition_result_path = None
         self.sequence_preview = None
         self.queue_status_path = None
+        self.pending_decisions = None
         self.demo_mode = False
         self.pending_rehearsal = None
         self.pending_proposal = None
@@ -901,10 +902,14 @@ class Handler(BaseHTTPRequestHandler):
         # Paths and headers can contain private data; do not log requests.
         pass
 
-    def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False, audit_download=False):
+    def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False, audit_download=False,
+              decision_download=False):
         data = body.encode("utf-8")
         self.send_response(status)
-        if audit_download:
+        if decision_download:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="audit-decisions.json"')
+        elif audit_download:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="vpn-audit.html"')
         elif proposal_download:
@@ -1309,6 +1314,9 @@ class Handler(BaseHTTPRequestHandler):
                         batch_message = maintenance_summary(batch, CoverageIndex(snapshot['groups'])) + batch_message
                         batch_message += ('<p><a href="/audit-report/' + hashlib.sha256(raw).hexdigest() +
                                           '">Скачать отчёт HTML</a> · файл содержит домены из этой порции.</p>')
+                        if not self.server.demo_mode:
+                            batch_message += ('<p><a href="/decisions/' + hashlib.sha256(raw).hexdigest() +
+                                              '">Отметить решения по доменам</a></p>')
                         batch_message += (
                             '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +
                             '</h2><p>Состояние по отчёту — ' + reason + '. Записано сравнений ' +
@@ -1475,6 +1483,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if self.path == '/pause':
             return self.pause_page()
+        decision = re.fullmatch(r'/decisions/([a-f0-9]{64})', self.path)
+        if decision and not self.server.demo_mode:
+            return self.decisions(decision[1])
         download = re.fullmatch(r'/audit-report/([a-f0-9]{64})', self.path)
         if download and self.server.inventory_full_path and self.server.maintenance_report_path:
             from audit_report import render_report
@@ -1721,12 +1732,59 @@ class Handler(BaseHTTPRequestHandler):
         return (proposal_digest([manifest, first, current, data]), hashlib.sha256(raw_series).hexdigest(),
                 verdict['evidence_deadline_utc'])
 
+    def decisions(self, digest, form=None):
+        from audit_report import collect
+        now = datetime.now(timezone.utc)
+        if not self.server.inventory_full_path or not self.server.maintenance_report_path:
+            return self.reply(404, 'Unavailable')
+        try:
+            batches, _, _, coverage = collect(self.server.inventory_full_path,
+                                              [self.server.maintenance_report_path], now, expected_hash=digest)
+        except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError):
+            return self.reply(409, CONTROL_STYLE + '<p>Обновите ревизию. Результаты изменились или устарели.</p>')
+        batch = batches[0]
+        fields, choices = [], []
+        for index, (domain, state) in enumerate(batch['states'].items()):
+            eligible = (batch['reason'] == 'completed' and state == 'repeated_root_responses_review_manually'
+                        and not coverage.warnings(domain) and not gaming_platform_scope(domain)
+                        and not shared_platform_scope(domain))
+            allowed = {'k': 'keep', 'r': 'recheck'}
+            if eligible:
+                allowed['m'] = 'review_for_removal'
+            if form is not None:
+                value = form.get(str(index))
+                if value not in allowed:
+                    return self.reply(400, 'Invalid choice')
+                choices.append(dict(domain=domain, decision=allowed[value]))
+                continue
+            fields.append('<p><label><code>' + escape(domain) + '</code><br><select name="' + str(index) +
+                          '"><option value="k">Оставить в VPN</option><option value="r">Проверить позже</option>' +
+                          ('<option value="m">Рассмотреть исключение</option>' if eligible else '') +
+                          '</select></label></p>')
+        if form is not None:
+            if len(form) != len(choices):
+                return self.reply(400, 'Invalid choice count')
+            draft = dict(kind='audit-notes-v1', group=batch['source_group'], snapshot=batch['snapshot_fingerprint'],
+                         report_sha256=digest, created_at=now.isoformat(), choices=choices,
+                         network_changes=False, automatic_removal_allowed=False)
+            return self.reply(200, json.dumps(draft, ensure_ascii=False, indent=2), decision_download=True)
+        token = secrets.token_urlsafe(32)
+        self.server.pending_decisions = (token, digest, time.monotonic())
+        return self.reply(200, CONTROL_STYLE + '<h1>Решения по доменам</h1>' + maintenance_summary(batch, coverage) +
+                          '<p>Сохраните заметки в файл за 10 минут. Сайты не проверяются повторно, '
+                          'задания не создаются. Данные не отправляются на роутер. '
+                          'Рассмотреть исключение можно после трёх успешных проверок без известных '
+                          'пересечений, игровых или общих платформ. Перед изменением проверьте сам сервис.</p>'
+                          '<form action="/decisions" method="post"><input type="hidden" name="token" value="' +
+                          token + '">' + ''.join(fields) + '<button>Скачать решения</button></form>'
+                          '<a href="/maintenance">Вернуться к ревизии</a>', referrer_policy='same-origin')
+
     def do_POST(self):
         if self.server.demo_mode:
             return self.reply(405, 'Read-only demo')
         if self.path == '/selection':
             return self.do_selection()
-        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse'):
+        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -1745,9 +1803,18 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get_all('Origin', []) != [expected_origin]
                     or self.headers.get_all('Content-Type', []) != ['application/x-www-form-urlencoded']):
                 return self.reply(403, 'Invalid request')
-            form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=1)
+            form = parse_qsl(raw.decode('ascii'), strict_parsing=True, max_num_fields=31 if self.path == '/decisions' else 1,
+                             keep_blank_values=self.path == '/decisions')
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
+        if self.path == '/decisions':
+            pending, self.server.pending_decisions = self.server.pending_decisions, None
+            values = dict(form)
+            token = values.pop('token', '')
+            if (not pending or len(form) != len(values) + 1 or not token.isascii()
+                    or not secrets.compare_digest(pending[0], token) or not 0 <= time.monotonic() - pending[2] <= 600):
+                return self.reply(403, CONTROL_STYLE + '<p>Откройте решения заново из ревизии.</p>')
+            return self.decisions(pending[1], values)
         if self.path == '/rehearse':
             pending, self.server.pending_rehearsal = self.server.pending_rehearsal, None
         elif self.path == '/proposal':
