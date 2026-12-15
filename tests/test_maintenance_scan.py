@@ -325,6 +325,18 @@ class MaintenanceScanTests(unittest.TestCase):
             resume_plan(snap, 'vpn', prior, timing['utcnow']())
         self.assertEqual(len(calls), 1)
 
+    @patch('maintenance_scan.validate_interfaces')
+    def test_real_sample_spacing_survives_variable_child_startup(self, _interfaces):
+        ticks, calls, base, probe = self.fixture()
+        delays = iter([0.75, 0.25, 0])
+        def delayed(*args, **kwargs):
+            ticks[0] += next(delays)
+            return probe(*args, **kwargs)
+        run(prepare(snapshot(['a.example.com']), 'vpn'), 'wan', 'vpn', probe=delayed,
+            clock=lambda: ticks[0], sleep=lambda dt: ticks.__setitem__(0, ticks[0] + dt),
+            utcnow=lambda: base + timedelta(seconds=ticks[0]))
+        self.assertEqual([row[1] for row in calls], [0.75, 301, 601])
+
     def test_pause_starts_after_previous_probe_finishes(self):
         ticks, calls, base, probe = self.fixture()
         def slow(*args, **kwargs):

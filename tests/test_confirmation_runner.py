@@ -139,6 +139,16 @@ class ConfirmationRunnerTests(unittest.TestCase):
         self.assertFalse(output['automatically_approved'])
         self.assertFalse(output['network_changes'])
 
+    def test_slower_first_start_does_not_shorten_real_sample_interval(self):
+        clock = FakeClock()
+        delays = iter([0.75, 0.25, 0])
+        def delayed(*_):
+            clock.sleep(next(delays))
+            return result(clock, 403)
+        output = self.call(delayed, clock, rounds=3)
+        self.assertEqual(clock.seconds, 121)
+        self.assertEqual(output['review']['state'], 'repeated_difference_manual_review')
+
     def test_requested_third_round_can_disprove_persistent_failure(self):
         for last, state in ((200, 'first_interface_root_responded_latest'),
                             (403, 'repeated_difference_manual_review'), (429, 'inconclusive')):

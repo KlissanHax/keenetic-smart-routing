@@ -356,6 +356,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                 probed = True
                 starts[name] = current
                 try:
+                    dispatched = utcnow()
                     item = probe(name, first, second, timeout_seconds=min(45, deadline - current))
                     if len(json.dumps(item, ensure_ascii=False).encode('utf-8')) > MAX_COMPARISON_BYTES:
                         raise ValueError('comparison exceeds local limit')
@@ -364,6 +365,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                             or review['second_interface'] != second):
                         raise ValueError('comparison target changed')
                     histories[name].append(item)
+                    starts[name] += min(45, max(0, (_time(item['started_at']) - dispatched).total_seconds()))
                     if has_rate_limit(item):
                         errors[name] = 'RateLimited'
                     elif paths_unverified(item):

@@ -37,6 +37,7 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
     review = None
     error = None
     previous_start = None
+    startup_delay = 0
     for index in range(rounds):
         last_tick = previous_start
         if previous_start is not None:
@@ -49,7 +50,7 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
                     review = None
                     break
                 last_tick = now_tick
-                remaining = previous_start + gap_seconds - now_tick
+                remaining = previous_start + startup_delay + gap_seconds - now_tick
                 if remaining <= 0:
                     break
                 sleep(min(remaining, 30))
@@ -62,6 +63,7 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
             break
         previous_start = next_start
         try:
+            dispatched = utcnow()
             if progress is not None:
                 progress('checking', index + 1, rounds)
             item = probe(domain, first, second)
@@ -74,6 +76,9 @@ def run(domain, first, second, gap_seconds, max_age_seconds, rounds=2, *,
                 raise ValueError('comparison clock did not advance')
             history.append(item)
             review = evaluate(history, gap_seconds, utcnow().isoformat(), max_age_seconds)
+            # Child startup varies. Space the actual samples, without letting
+            # a clock jump or an invalid timestamp cause an unbounded wait.
+            startup_delay = min(45, max(0, (_time(item['started_at']) - dispatched).total_seconds()))
         except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
             error = type(exc).__name__
             review = None
