@@ -37,3 +37,25 @@ class AuditReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             export(self.snapshot, self.report, self.out, self.now)
         self.assertFalse(self.out.exists())
+
+    def test_conflicting_shared_domain_is_not_a_recovery(self):
+        data = json.loads(self.report.read_text(encoding='utf-8'))
+        data.update(source_group='demo-2', window_offset=None, not_selected=2,
+                    skipped_special_or_invalid=0, results=[data['results'][-1]])
+        for index, item in enumerate(data['results'][0]['comparisons']):
+            item['started_at'] = (self.now + timedelta(minutes=5 * index)).isoformat()
+            item['observations'][0]['attempts'] = [{'http_status': 403}]
+        later = self.now + timedelta(minutes=11)
+        data['created_at'] = later.isoformat()
+        second = self.report.with_name('later.json')
+        second.write_text(json.dumps(data), encoding='utf-8')
+        for order in ([second, self.report], [self.report, self.report]):
+            with self.assertRaises(ValueError):
+                export(self.snapshot, order, self.out, later)
+        export(self.snapshot, [self.report, second], self.out, later)
+        page = self.out.read_text(encoding='utf-8')
+        self.assertIn('Результаты расходятся', page)
+        self.assertIn('Записей — 4. Разных доменов — 3', page)
+        self.assertIn('Проверить вручную — 0', page)
+        self.assertIn('Недостаточно данных — 2', page)
+        self.assertNotIn('Проверить вручную · 1', page)
