@@ -9,9 +9,10 @@ from pathlib import Path
 import re
 import socket
 import stat
+import subprocess
 
 from export_selection import make_selection
-from interface_compare import measure
+from interface_compare import bounded_measure as measure
 from inventory_diff import read_bounded_file
 from private_file import write_private_new
 
@@ -82,7 +83,7 @@ def run_selected(queue, domains, first, second, directory, target_address=None):
             try:
                 result = (measure(domain, first, second, target_address=target_address) if target_address is not None
                           else measure(domain, first, second))
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 result = {"domain": domain, "started_at": started_at, "observations": [], "egress_distinct": None,
                           "review_hint": "insufficient_evidence", "automatic_route_change": False,
                           "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",

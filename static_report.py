@@ -48,6 +48,10 @@ def comparison_text(comparison):
         return "Не выполнялось"
     hint = comparison.get("review_hint", "не выполнялось")
     lines = [HINT_LABELS.get(str(hint), str(hint))]
+    if comparison.get('error') == 'TimeoutExpired':
+        lines[0] = 'Истекло время всей проверки. Нельзя определить, на каком этапе возникла задержка.'
+    elif comparison.get('error') is not None:
+        lines[0] = 'Не удалось завершить сравнение. Для вывода о доступности данных недостаточно.'
     started_at = comparison.get('started_at')
     lines.append('начало по часам устройства: ' + started_at if isinstance(started_at, str) and len(started_at) <= 40 else 'время проверки не указано')
     target = comparison.get('target_address')

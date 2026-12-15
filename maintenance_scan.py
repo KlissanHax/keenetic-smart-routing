@@ -13,7 +13,7 @@ import time
 
 from compare_selected import validate_interfaces
 from confirmation import _time, evaluate
-from confirmation_runner import bounded_measure
+from interface_compare import bounded_measure
 from export_selection import domain_name
 from inventory_diff import load_snapshot, normalize, read_bounded_file, snapshot_fingerprint
 from private_file import write_private_new

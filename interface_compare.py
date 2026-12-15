@@ -12,6 +12,9 @@ import json
 import re
 import socket
 import ssl
+import subprocess
+import sys
+from pathlib import Path
 import time
 from urllib.parse import urljoin, urlsplit
 from domain_policy import excluded_from_vpn, onion_name
@@ -214,6 +217,29 @@ def measure(domain, first, second, repeats=2, target_address=None):
             "dns_route": "target_address_explicit" if target_address is not None else "system_default_unverified",
             "target_address": target_ip,
             "note": "HTTPS root only; elapsed_ms covers TCP, TLS and response headers, not DNS lookup or download speed. Interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
+
+
+def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address=None):
+    """Run one comparison in a child that can be stopped on timeout or interrupt."""
+    command = [sys.executable, '-E', '-s', '-S', '-B', str(Path(__file__).resolve()), domain, first, second]
+    if target_address is not None:
+        command.extend(['--address', target_address])
+    proc = subprocess.Popen(command,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        stdout, _stderr = proc.communicate(timeout=timeout_seconds)
+    except BaseException:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.communicate()
+        raise
+    if proc.returncode != 0:
+        raise OSError('comparison process failed')
+    if len(stdout) > 65536:
+        raise ValueError('comparison output too large')
+    return json.loads(stdout.decode('utf-8'))
 
 
 def main():

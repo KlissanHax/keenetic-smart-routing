@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import sys
@@ -80,6 +81,25 @@ class SelectedComparisonTests(unittest.TestCase):
             with self.subTest(names=names, address=address), self.assertRaises(ValueError):
                 compare_selected.run_selected(self.queue, names, 'wan', 'vpn', self.root, target_address=address)
         measure.assert_not_called()
+
+    @patch.object(compare_selected.socket, "SO_BINDTODEVICE", 25, create=True)
+    @patch("compare_selected.socket.if_nametoindex", return_value=1)
+    @patch('interface_compare.subprocess.Popen')
+    def test_manual_comparison_timeout_keeps_no_child_details(self, popen, _index):
+        child = popen.return_value
+        child.communicate.side_effect = [subprocess.TimeoutExpired('private command', 45), (b'', b'private')]
+        compare_selected.run_selected(self.queue, ['one.example'], 'wan', 'vpn', self.root,
+                                      target_address='9.9.9.9')
+        self.assertEqual(popen.call_args.args[0][-2:], ['--address', '9.9.9.9'])
+        self.assertEqual(child.communicate.call_args_list[0].kwargs['timeout'], 45)
+        child.kill.assert_called_once()
+        self.assertEqual(child.communicate.call_count, 2)
+        data = json.loads(next(self.root.glob('*.json')).read_text(encoding='utf-8'))
+        self.assertEqual(data['error'], 'TimeoutExpired')
+        from static_report import comparison_text
+        self.assertIn('Истекло время всей проверки', comparison_text(data))
+        self.assertNotIn('private', str(data))
+        self.assertEqual(data['review_hint'], 'insufficient_evidence')
 
     @patch.object(compare_selected.socket, "SO_BINDTODEVICE", 25, create=True)
     @patch("compare_selected.socket.if_nametoindex", return_value=1)
