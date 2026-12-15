@@ -171,6 +171,44 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed, 'fingerprint': snapshot_fingerprint(snapshot)}
 
 
+def maintenance_summary(batch):
+    """Render only recomputed outcomes, never a saved recommendation."""
+    groups = {key: [] for key in ('check', 'keep', 'limited', 'unknown')}
+    for domain, state in batch['states'].items():
+        if state == 'rate_limited':
+            key = 'limited'
+        elif batch['reason'] != 'completed':
+            key = 'unknown'
+        elif state == 'repeated_root_responses_review_manually':
+            key = 'check'
+        elif state == 'repeated_difference_review_manually':
+            key = 'keep'
+        else:
+            key = 'unknown'
+        groups[key].append(domain)
+    advice = {
+        'check': ('Проверить вручную', 'Страница ответила по обоим путям трижды. Перед исключением из VPN проверьте нужную функцию без него, например вход в игру или просмотр видео.'),
+        'keep': ('Оставить в VPN', 'На первом пути сбой повторился, на втором страница отвечала. Если первый путь прямой, исключение из VPN может нарушить доступ.'),
+        'limited': ('Проверить позже', 'Сайт попросил сократить частоту запросов. Повторите проверку позже.'),
+        'unknown': ('Недостаточно данных', 'Оставьте записи в списке. Дождитесь полной серии со стабильными подключениями.')
+    }
+    heading = 'Итог проверки' if batch['reason'] == 'completed' else 'Промежуточный итог'
+    parts = ['<section class="review-group"><h2>' + heading + ' · ' + escape(batch['source_group']) +
+             '</h2><p><strong>Сканер не менял список VPN.</strong> В этой порции записей — ' +
+             str(len(batch['states'])) + '. Результаты относятся к моменту проверки.</p>']
+    for key, names in groups.items():
+        if not names:
+            continue
+        title, note = advice[key]
+        parts.append('<details' + (' open' if key == 'check' else '') +
+                     '><summary><strong>' + title + ' · ' + str(len(names)) +
+                     '</strong></summary><p>' + note + '</p><ul>' +
+                     ''.join('<li><code style="overflow-wrap:anywhere">' + escape(name) +
+                             '</code></li>' for name in sorted(names)) + '</ul></details>')
+    parts.append('</section>')
+    return ''.join(parts)
+
+
 def read_maintenance_report(path, now, data=None):
     """Re-evaluate saved comparisons; labels in the report do not prove recovery."""
     if data is None:
@@ -1150,6 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
                             reason = ('сохранена промежуточная копия после раунда ' + str(batch['checkpoint_round']) +
                                       ' из 3. Сначала убедитесь, что исходная проверка уже завершилась')
                         counts = list(batch['states'].values())
+                        batch_message = maintenance_summary(batch) + batch_message
                         batch_message += (
                             '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +
                             '</h2><p>Состояние по отчёту — ' + reason + '. Записано сравнений ' +
@@ -1158,12 +1197,12 @@ class Handler(BaseHTTPRequestHandler):
                             progress_bar('Сохранённые сравнения', batch['recorded_count'], 3 * len(counts)) +
                             '<small>Без записи — ' + str(3 * len(counts) - batch['recorded_count']) +
                             '. Сюда входят пропуски из-за ошибок и ограничений сайта.</small>' +
-                            '<ul><li>Повторные ответы 2xx по обоим путям — ' +
+                            '<details><summary>Технические подробности</summary><ul><li>Повторные ответы 2xx по обоим путям — ' +
                             str(counts.count('repeated_root_responses_review_manually')) +
                             '</li><li>Повторные различия — ' +
                             str(counts.count('repeated_difference_review_manually')) +
                             '</li><li>Ограничение частоты запросов (429) — ' +
-                            str(counts.count('rate_limited')) + '</li></ul>')
+                            str(counts.count('rate_limited')) + '</li></ul></details>')
                     if same_snapshot and batch['reason'] in ('interrupted', 'time_limit'):
                         try:
                             _, resume = resume_plan(saved_snapshot, batch['source_group'], report_data, now)

@@ -518,6 +518,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('проверок: 3', page)
         self.assertIn('Записано сравнений 3 из 3', page)
         self.assertIn('Повторные ответы 2xx по обоим путям — 1', page)
+        self.assertIn('Проверить вручную · 1', page)
+        self.assertIn('Сканер не менял список VPN', page)
         self.assertNotIn('следующая порция', page.lower())
         reversed_pair = dict(batch_data, interfaces=['vpn', 'wan'])
         self.assertEqual(read_maintenance_report(batch, now.isoformat(), reversed_pair)['states']['example.com'],
@@ -571,6 +573,7 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps(altered), encoding='utf-8')
         mismatch = self.request(path='/maintenance')[2]
         self.assertIn('Снимок в отчёте не совпал', mismatch)
+        self.assertNotIn('Сканер не менял список VPN', mismatch)
         self.assertNotIn('в отчёте ревизии разнесённые ответы 2xx', mismatch)
         self.assertNotIn('следующая порция', mismatch.lower())
         batch_data['reason'] = 'time_limit'
@@ -609,6 +612,9 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Сохранённые сравнения · <strong>33%', page)
         self.assertIn('Без записи — 2', page)
         self.assertIn('Сохранено сравнений 1 из 3', page)
+        self.assertIn('Промежуточный итог', page)
+        self.assertIn('Недостаточно данных · 1', page)
+        self.assertNotIn('Проверить вручную ·', page)
         self.assertEqual((inventory.read_bytes(), report.read_bytes()), before)
         for error, label in [('TimeoutExpired', 'истекло время всего сравнения'),
                              ('private-error-details', 'проверка завершилась ошибкой')]:
