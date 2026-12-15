@@ -78,7 +78,7 @@ def overview(batches, memberships, conflicts):
     return html
 
 
-def render_report(snapshot, report, now, *, expected_hash=None, demo=False):
+def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queue_notice=None):
     from dashboard import maintenance_summary
     paths = report if isinstance(report, list) else [report]
     batches, memberships, conflicts, coverage = collect(snapshot, paths, now, expected_hash=expected_hash)
@@ -96,6 +96,8 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
 </style></head><body><main><header>KEENETIC SMART ROUTING · """ + stamp + """</header>"""
     if demo:
         page += '<p><strong>Демонстрация. Все данные вымышлены.</strong></p>'
+    if queue_notice:
+        page += '<p><strong>' + escape(queue_notice) + '</strong></p>'
     if len(batches) > 1:
         page += overview(batches, memberships, conflicts)
     for index, batch in enumerate(batches, 1):
@@ -107,8 +109,8 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     return page
 
 
-def export(snapshot, report, output, now):
-    write_private_new(output, render_report(snapshot, report, now))
+def export(snapshot, report, output, now, *, queue_notice=None):
+    write_private_new(output, render_report(snapshot, report, now, queue_notice=queue_notice))
 
 
 def main():

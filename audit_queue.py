@@ -1,0 +1,132 @@
+"""Preview a fixed list audit, or explicitly run one serial pass. No configuration writes."""
+import argparse
+from dataclasses import asdict
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+
+from audit_schedule import Schedule, dispatch
+from audit_report import export
+from compare_selected import validate_interfaces
+from inventory_diff import load_snapshot, snapshot_fingerprint
+from maintenance_scan import (prepare, print_progress, run, save_report, sequence_progress,
+                              stop_marker, read_sequence_reports, MAX_REPORT_BYTES)
+
+
+def notice(result):
+    reasons = {'reports_complete': 'Проверка завершена.', 'stopped': 'Проверка остановлена.',
+               'interrupted': 'Проверка прервана.', 'time_limit': 'Закончилось время проверки.',
+               'paths_unverified': 'Не удалось различить прямое подключение и VPN.',
+               'review_required': 'Часть результатов требует внимания.',
+               'probe_failures': 'Несколько проверок подряд не удались.',
+               'clock_changed': 'Системное время изменилось.'}
+    return (reasons.get(result['outcome'], 'Проверка не завершена.') +
+            f" В полностью проверенных частях списка {result['completed_rows']} из {result['rows']} записей. "
+            "Список VPN не изменён.")
+
+
+def plan_job(snapshot, groups, first, second, schedule, manual, now):
+    state = sequence_progress(snapshot, groups, [], now)
+    if not 1 <= len(state['batches']) <= 32:
+        raise ValueError('select one to 32 non-empty batches')
+    if not first or not second or first == second:
+        raise ValueError('choose two different interfaces')
+    job = dict(snapshot=state['snapshot_fingerprint'], groups=groups, interfaces=[first, second],
+               schedule=asdict(schedule), manual=manual, version=1)
+    digest = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()
+    return dict(job=job, digest=digest, batches=state['batches'], rows=state['total_rows'],
+                maximum_comparisons=state['maximum_comparisons'], network_changes=False)
+
+
+def execute(source, directory, groups, first, second, schedule, *, manual=False,
+            expected=None, clock=lambda: datetime.now(timezone.utc), worker=run):
+    snapshot = load_snapshot(source)
+    result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
+    result.update(started=False, completed_rows=0, action='preview')
+    if expected is None:
+        return result
+    if expected != result['digest']:
+        raise ValueError('plan has changed')
+    if not manual and schedule.frequency == 'off':
+        raise ValueError('no schedule selected')
+    identity = directory.stat()
+    marker = directory / 'STOP'
+
+    def task():
+        validate_interfaces(first, second)
+        if stop_marker(marker, identity):
+            result.update(outcome='stopped')
+            return
+        if sum(1 for _ in directory.glob('audit-*/')) >= 32:
+            result.update(outcome='archive_full')
+            return
+        reports = []
+        output = Path(tempfile.mkdtemp(dir=directory, prefix='audit-'))
+        result.update(folder=output.name, outcome='stopped')
+        for index, batch in enumerate(result['batches'], 1):
+            if stop_marker(marker, identity):
+                break
+            if shutil.disk_usage(directory).free < MAX_REPORT_BYTES + 8 * 1024 * 1024:
+                result['outcome'] = 'low_disk_space'
+                break
+            if snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
+                result['outcome'] = 'snapshot_changed'
+                return
+            plan = prepare(snapshot, batch['group'], offset=batch['offset'])
+            report = worker(plan, first, second, stop_requested=lambda: stop_marker(marker, identity),
+                            progress=print_progress)
+            path = output / f'batch-{index:02}.json'
+            save_report(path, report)
+            reports.append(path)
+            if report['reason'] != 'completed':
+                result['outcome'] = report['reason']
+                break
+            state = sequence_progress(snapshot, groups, read_sequence_reports(reports), clock())
+            if state['interfaces'] != [first, second]:
+                raise ValueError('unexpected interface order')
+            result['completed_rows'] = state['completed_rows']
+            if state['sequence_state'] != 'next_batch':
+                result['outcome'] = state['sequence_state']
+                break
+        if reports:
+            if snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
+                result['outcome'] = 'snapshot_changed'
+                return
+            export(source, reports, output / 'report.html', clock(), queue_notice=notice(result))
+            result['summary_available'] = True
+
+    result.update(dispatch(schedule, directory, task, manual=manual, clock=clock))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('snapshot', type=Path)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('first')
+    parser.add_argument('second')
+    parser.add_argument('groups', nargs='+')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--now', action='store_true')
+    mode.add_argument('--frequency', choices=['daily', 'weekly', 'monthly'])
+    parser.add_argument('--zone', default='UTC')
+    parser.add_argument('--at', default='03:00')
+    parser.add_argument('--day', type=int)
+    parser.add_argument('--run-plan')
+    args = parser.parse_args()
+    try:
+        schedule = Schedule(args.frequency or 'off', args.at, args.zone, args.day)
+        result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
+                         schedule, manual=args.now, expected=args.run_plan)
+    except (ValueError, OSError, TypeError, RecursionError, RuntimeError) as exc:
+        parser.error('audit unavailable; check plan, input files, interfaces and private directory (' +
+                     type(exc).__name__ + ')')
+    print(json.dumps(result, ensure_ascii=True, indent=2))
+    return 1 if result['started'] and result['outcome'] != 'reports_complete' else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
