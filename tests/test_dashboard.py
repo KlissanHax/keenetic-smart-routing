@@ -17,6 +17,26 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_summary_download_requires_login_and_original_report(self):
+        from demo_dashboard import demo_files
+        root = Path(self.temp.name) / 'files'
+        root.mkdir()
+        inventory, report = demo_files(root, datetime.now(timezone.utc))
+        self.server.inventory_full_path = inventory
+        self.server.maintenance_report_path = report
+        self.server.demo_mode = True
+        path = '/audit-report/' + hashlib.sha256(report.read_bytes()).hexdigest()
+        self.assertIn(path, self.request(path='/maintenance')[2])
+        self.assertEqual(self.request(path=path, headers={'Authorization': 'invalid'})[0], 401)
+        code, headers, body = self.request(path=path)
+        self.assertEqual(code, 200)
+        self.assertIn('vpn-audit.html', dict(headers)['Content-Disposition'])
+        self.assertIn('Все данные вымышлены', body)
+        self.assertNotIn(self.server.password, body)
+        self.assertNotIn('<script', body)
+        report.write_bytes(report.read_bytes() + b' ')
+        self.assertEqual(self.request(path=path)[0], 409)
+
     def test_schedule_preview_get_only_and_not_persistent(self):
         for demo in (True, False):
             self.server.demo_mode = demo

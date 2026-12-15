@@ -6,7 +6,6 @@ from html import escape
 import json
 from pathlib import Path
 
-from dashboard import maintenance_summary, read_maintenance_report
 from confirmation import _time
 from inventory_diff import load_snapshot, normalize, read_bounded_file
 from rule_review import CoverageIndex
@@ -15,9 +14,11 @@ from manual_apply import unique_fields
 from private_file import write_private_new
 
 
-def collect(snapshot, reports, now):
+def collect(snapshot, reports, now, *, expected_hash=None):
     """Keep only derived rows in memory. Partial reports are allowed, duplicates are not."""
-    if not 1 <= len(reports) <= 32:
+    import hashlib
+    from dashboard import read_maintenance_report
+    if not 1 <= len(reports) <= 32 or expected_hash is not None and len(reports) != 1:
         raise ValueError('expected one to 32 reports')
     inventory = load_snapshot(snapshot)
     batches = []
@@ -26,6 +27,8 @@ def collect(snapshot, reports, now):
     pair = previous = None
     for path in reports:
         raw = read_bounded_file(path, MAX_REPORT_BYTES, require_stable=True)
+        if expected_hash is not None and hashlib.sha256(raw).hexdigest() != expected_hash:
+            raise ValueError('report changed since preview')
         data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
         batch = read_maintenance_report(path, now.isoformat(), data)
         group = batch['source_group']
@@ -75,9 +78,10 @@ def overview(batches, memberships, conflicts):
     return html
 
 
-def export(snapshot, report, output, now):
+def render_report(snapshot, report, now, *, expected_hash=None, demo=False):
+    from dashboard import maintenance_summary
     paths = report if isinstance(report, list) else [report]
-    batches, memberships, conflicts, coverage = collect(snapshot, paths, now)
+    batches, memberships, conflicts, coverage = collect(snapshot, paths, now, expected_hash=expected_hash)
     stamp = batches[-1]['stamp']
     page = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -90,6 +94,8 @@ details{background:#192d3c;margin:.8rem 0;padding:1rem;border-radius:.9rem}
 summary{cursor:pointer;color:#a6e5dc}code{font-size:1rem}
 footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid currentColor}
 </style></head><body><main><header>KEENETIC SMART ROUTING · """ + stamp + """</header>"""
+    if demo:
+        page += '<p><strong>Демонстрация. Все данные вымышлены.</strong></p>'
     if len(batches) > 1:
         page += overview(batches, memberships, conflicts)
     for index, batch in enumerate(batches, 1):
@@ -98,7 +104,11 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
         page += maintenance_summary(batch, coverage)
     page += ('<footer>Включены только переданные отчёты. Проверено по сохранённому снимку. '
              'Текущая доступность сайтов может измениться. Файл содержит имена доменов.</footer></main></body></html>')
-    write_private_new(output, page)
+    return page
+
+
+def export(snapshot, report, output, now):
+    write_private_new(output, render_report(snapshot, report, now))
 
 
 def main():

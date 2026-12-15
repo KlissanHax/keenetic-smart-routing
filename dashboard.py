@@ -863,10 +863,13 @@ class Handler(BaseHTTPRequestHandler):
         # Paths and headers can contain private data; do not log requests.
         pass
 
-    def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False):
+    def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False, audit_download=False):
         data = body.encode("utf-8")
         self.send_response(status)
-        if proposal_download:
+        if audit_download:
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="vpn-audit.html"')
+        elif proposal_download:
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="proposal.json"')
         else:
@@ -1215,7 +1218,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.maintenance_report_path is not None:
                 try:
                     raw = read_bounded_file(self.server.maintenance_report_path, 2 * 1024 * 1024, require_stable=True)
-                    report_data = json.loads(raw.decode('utf-8-sig'))
+                    report_data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
                     now = datetime.now(timezone.utc)
                     batch = read_maintenance_report(self.server.maintenance_report_path, now.isoformat(), report_data)
                     same_snapshot = batch['snapshot_fingerprint'] is not None and batch['snapshot_fingerprint'] == snapshot['fingerprint']
@@ -1246,6 +1249,8 @@ class Handler(BaseHTTPRequestHandler):
                                       ' из 3. Сначала убедитесь, что исходная проверка уже завершилась')
                         counts = list(batch['states'].values())
                         batch_message = maintenance_summary(batch, CoverageIndex(snapshot['groups'])) + batch_message
+                        batch_message += ('<p><a href="/audit-report/' + hashlib.sha256(raw).hexdigest() +
+                                          '">Скачать отчёт HTML</a> · файл содержит домены из этой порции.</p>')
                         batch_message += (
                             '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +
                             '</h2><p>Состояние по отчёту — ' + reason + '. Записано сравнений ' +
@@ -1412,6 +1417,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if self.path == '/pause':
             return self.pause_page()
+        download = re.fullmatch(r'/audit-report/([a-f0-9]{64})', self.path)
+        if download and self.server.inventory_full_path and self.server.maintenance_report_path:
+            from audit_report import render_report
+            try:
+                page = render_report(self.server.inventory_full_path, self.server.maintenance_report_path,
+                                     datetime.now(timezone.utc), expected_hash=download[1], demo=self.server.demo_mode)
+            except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError):
+                return self.reply(409, CONTROL_STYLE + '<p>Отчёт изменился, устарел или не соответствует снимку. '
+                                  '<a href="/maintenance">Вернуться к ревизии</a></p>')
+            return self.reply(200, page, audit_download=True)
         if parsed.path == '/schedule' and not parsed.scheme and not parsed.netloc and not parsed.fragment:
             try:
                 body = schedule_preview(parsed.query, datetime.now(timezone.utc))
