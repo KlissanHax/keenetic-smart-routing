@@ -2,17 +2,21 @@
 from datetime import datetime, timedelta, timezone
 from html import escape
 
-from control_review import assess, review_candidate
+from control_review import assess, review_candidate, DeferredCandidate
 
 CASES = {
     'recovery': ('Доступ вернулся', ('reset', 'reset', 200), (200, 200, 200)),
     'outage': ('Общий сбой', ('reset', 'reset', 'reset'), (200, 503, 200)),
     'denied': ('Отказ HTTP 403', (403, 403, 403), (200, 200, 200)),
     'unstable': ('Ошибки меняются', ('reset', 'timeout', 'reset'), (200, 200, 200)),
+    'shared': ('Выходы совпали', ('reset', 'reset', 'reset'), (200, 200, 200)),
+    'expired': ('Замеры устарели', ('reset', 'reset', 'reset'), (200, 200, 200)),
     'persistent': ('Повторяющийся сброс', ('reset', 'reset', 'reset'), (200, 200, 200)),
 }
 LABELS = {'reset': 'Сброс соединения', 'timeout': 'Истекло время ожидания'}
 REASONS = {
+    'exits': 'В 12:05 оба интерфейса показали один внешний IP. Даже при разных ответах сайта сравнение ненадёжно. Проверьте разделение маршрутов и повторите серию.',
+    'expired': 'Сейчас 12:21. Последний запрос к сайту был в 12:10. Прошло больше десяти минут, за это время доступ мог восстановиться. Нужны свежие замеры.',
     'first_interface_responded': 'При третьей проверке главная страница ответила по первому пути. Дайте сервису поработать без изменения маршрута.',
     'control_unhealthy': 'Вторая проверка контрольного сайта тоже завершилась ошибкой. Проверьте подключение и доступность контрольного сайта. Общий сбой возможен, его причина пока неизвестна.',
     'http_policy_review': 'Сайт вернул HTTP 403. Так может отвечать сам сервис. Проверьте условия доступа, учётную запись и регион вручную.',
@@ -41,11 +45,16 @@ def example(case):
 
     target = series('target.example', '8.8.8.8', target_values, 0)
     reference = series('reference.example', '1.1.1.1', control_values, 20)
+    if case == 'shared':
+        target['comparisons'][1]['egress_distinct'] = False
+    elif case == 'expired':
+        now = (base + timedelta(minutes=21)).isoformat()
     decision = assess(target, [reference], now)
     try:
         review_candidate(dict(target, control_series=reference), 'target.example', 'demo', 'wan', 'vpn', now)
         passed = True
-    except ValueError:
+    except DeferredCandidate as exc:
+        decision['deferred_reason'] = str(exc)
         passed = False
     return title, decision, passed
 
@@ -71,7 +80,7 @@ def render_case(key):
             '<h1>Почему сканер откладывает заявку</h1><p>Учебные примеры. Все ответы вымышлены. '
             'Выберите ситуацию, чтобы увидеть результат проверки.</p><nav class="review">' + nav +
             '</nav><h2>' + escape(title) + '</h2><strong>' + verdict + '</strong><p>' +
-            escape(REASONS[decision['state']]) + '</p><div class="rounds">' + ''.join(rows) +
+            escape(REASONS[decision.get('deferred_reason', decision['state'])]) + '</p><div class="rounds">' + ''.join(rows) +
             '</div><p>Здесь показан разбор готовой истории. При реальном запуске сканер может остановиться '
             'раньше, например при отказе контрольного сайта. Причина отказа и реальный маршрут не установлены. '
             'В демо запросов к сайтам и изменений настроек нет.</p>')
@@ -90,9 +99,9 @@ def offline_page():
                 return '<td class="' + ('ok' if code == 200 else 'err') + '">' + escape(label) + '</td>'
             rows.append('<tr><th scope="row">12:%02d</th>' % (i * 5) +
                         cell(value) + cell(200) + cell(control) + cell(200) + '</tr>')
-        cards.append('<details' + (' open' if index == 1 else '') + '><summary><span>0' + str(index) +
+        cards.append('<details' + (' open' if index == 1 else '') + '><summary><span>' + f'{index:02d}' +
                      '</span><b>' + escape(title) + '</b><small class="' + ('ok' if passed else 'err') + '">' +
-                     badge + '</small></summary><div><p>' + escape(REASONS[decision['state']]) +
+                     badge + '</small></summary><div><p>' + escape(REASONS[decision.get('deferred_reason', decision['state'])]) +
                      '</p><table><caption>Ответы в трёх раундах</caption><thead><tr><th rowspan="2">Время</th>'
                      '<th colspan="2">Проверяемый сайт</th><th colspan="2">Контрольный сайт</th></tr>'
                      '<tr><th>Напрямую</th><th>VPN</th><th>Напрямую</th><th>VPN</th></tr></thead><tbody>' +
@@ -106,6 +115,9 @@ def offline_page():
 main{width:min(920px,94%);margin:clamp(1rem,5vw,4rem) auto}
 header{padding:1rem 0 1.2rem}header b,summary span{color:#8eddd1;font:600 .85rem ui-monospace,monospace}
 h1{font-size:clamp(1.7rem,5vw,2.7rem);line-height:1.15;letter-spacing:-.03em;margin:.8rem 0}
+ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:1rem;padding:0;list-style:none}
+li{border-top:2px solid #49877f;padding:.7rem 0;color:#c5d5e6}li strong{display:block;color:#edf4fc;margin-bottom:.3rem}
+h2{font-size:1.2rem;margin:1.5rem 0 .4rem}
 p{max-width:76ch;color:#c5d5e6}details{background:#162634;border:1px solid #294152;border-radius:1rem;margin:.75rem 0}
 summary{display:flex;align-items:center;padding:1.1rem;cursor:pointer;gap:.9rem;flex-wrap:wrap}
 summary::after{content:'+';font-size:1.3rem}details[open] summary::after{content:'−'}
@@ -122,8 +134,12 @@ td,th{padding:.45rem .1rem}th[rowspan]{width:14%}}
 p,.err,.ok,footer,caption,header b,summary span{color:black}summary::after{display:none}}
 </style></head><body><main><header><b>KEENETIC SMART ROUTING / ДЕМО</b>
 <h1>Когда стоит проверить маршрут</h1>
-<p>Сканер сравнивает доступ к одному сайту напрямую и через VPN. Второй, контрольный сайт помогает заметить общий сбой.
-Раскрой любой пример, чтобы увидеть ход проверки.</p></header>""" + ''.join(cards) + """
+<p>Один сбой ещё ничего не говорит о блокировке. Сканер помогает решить, стоит ли отправлять домен на ручную проверку для добавления в VPN.</p>
+<ol><li><strong>1. Заметить сбой</strong>Наблюдатель отмечает проблемы с DNS. Можно и самому указать домен. Запись в очереди не меняет маршрут.</li>
+<li><strong>2. Сравнить два пути</strong>По запросу сканер открывает главную страницу напрямую и через VPN. Второй сайт помогает заметить общий сбой.</li>
+<li><strong>3. Проверить повторно</strong>В строгом режиме нужны три пары замеров с интервалами от пяти минут. Если доступ вернулся, заявка откладывается.</li></ol>
+<h2>Как меняется решение</h2>
+<p>Раскрой любой пример. HTTP 200 означает, что страница ответила. Видео, звонки и вход в аккаунт могут работать иначе.</p></header>""" + ''.join(cards) + """
 <footer>Все данные вымышлены. При реальном сбое контрольного сайта проверка может остановиться раньше.
 Даже три одинаковых отказа не устанавливают причину блокировки. Перед добавлением домена нужно проверить его назначение,
 пересечения и маршрут. Эта страница работает без сети и не меняет настройки.</footer></main></body></html>"""

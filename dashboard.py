@@ -1264,7 +1264,7 @@ class Handler(BaseHTTPRequestHandler):
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
                               '</p>' + plan_link + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
-            action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Пять примеров проверки</a>' if self.server.demo_mode
+            action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Примеры проверки</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action + '</nav>'
                     '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + escape(snapshot['created_at']) +
