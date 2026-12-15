@@ -179,7 +179,8 @@ def read_maintenance_report(path, now, data=None):
             or data.get('automatic_removal_allowed') is not False
             or data.get('actual_route_verified') is not False
             or data.get('snapshot_freshness_verified') is not False
-            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed', 'interrupted', 'paths_unverified')
+            or data.get('reason') not in ('completed', 'time_limit', 'clock_changed', 'interrupted',
+                                          'paths_unverified', 'probe_failures')
             or not isinstance(data.get('source_group'), str) or not 1 <= len(data['source_group']) <= 253
             or not isinstance(data.get('results'), list) or not 1 <= len(data['results']) <= 30):
         raise ValueError('invalid maintenance report')
@@ -228,6 +229,18 @@ def read_maintenance_report(path, now, data=None):
                         isinstance(attempt, dict) and attempt.get('http_status') == 429
                         for attempt in obs['attempts']) for obs in item['observations']) for item in comparisons))
             states[row['domain']] = 'rate_limited' if limited else 'incomplete'
+            if not limited:
+                if error == 'TimeoutExpired':
+                    note = 'истекло время всего сравнения'
+                elif error is not None:
+                    note = 'проверка завершилась ошибкой'
+                elif not comparisons:
+                    note = 'нет сохранённых сравнений'
+                elif data['reason'] == 'paths_unverified':
+                    note = 'порция требует повторной проверки из-за смены или потери выхода'
+                else:
+                    note = 'порция пока не завершена'
+                details[row['domain']] = {'partial_note': note, 'sample_count': len(comparisons)}
             continue
         if len(comparisons) != 3:
             all_samples_recorded = False
@@ -1111,6 +1124,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         reason = {'completed': 'цикл завершён', 'time_limit': 'истекло время',
                                   'paths_unverified': 'не удалось подтвердить два разных стабильных выхода. Проверьте подключения и запустите порцию заново',
+                                  'probe_failures': 'три проверки подряд не дали результата. Проверьте DNS и доступность сети перед повторным запуском порции',
                                   'interrupted': 'прервано', 'clock_changed': 'изменились часы'}[batch['reason']]
                         if batch.get('checkpoint_round'):
                             reason = ('сохранена промежуточная копия после раунда ' + str(batch['checkpoint_round']) +
@@ -1202,6 +1216,10 @@ class Handler(BaseHTTPRequestHandler):
                         elif batch['states'][entry] == 'rate_limited':
                             category = 'limited'
                             notes.append('сервер ответил 429: дальнейшие пробы этого домена прекращены; нужна ручная проверка')
+                        elif batch['states'][entry] == 'incomplete' and 'partial_note' in batch['details'].get(entry, {}):
+                            category = 'unclear'
+                            info = batch['details'][entry]
+                            notes.append(info['partial_note'] + '. Сохранено сравнений ' + str(info['sample_count']) + ' из 3')
                         else:
                             category = 'unclear'
                             notes.append('отчёт ревизии не подтверждает восстановление')

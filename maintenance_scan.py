@@ -24,6 +24,7 @@ MIN_SPACING = 300
 MAX_SECONDS = 1800
 MAX_COMPARISON_BYTES = 16 * 1024
 MAX_REPORT_BYTES = 2 * 1024 * 1024
+MAX_CONSECUTIVE_FAILURES = 3
 
 
 def eligible_entries(entries):
@@ -199,7 +200,7 @@ def sequence_progress(snapshot, selected_groups, reports, now):
             raise ValueError('unexpected report after end of sequence')
         batch = batches[index]
         reason = report.get('reason')
-        if (reason not in ('completed', 'time_limit', 'interrupted', 'paths_unverified')
+        if (reason not in ('completed', 'time_limit', 'interrupted', 'paths_unverified', 'probe_failures')
                 or report.get('window_offset') != batch['offset']):
             raise ValueError('wrong sequence position or outcome')
         _, checked = _validate_saved_batch(snapshot, batch['group'], report, now)
@@ -211,7 +212,7 @@ def sequence_progress(snapshot, selected_groups, reports, now):
                 for items in checked['histories'].values() for item in items)):
             raise ValueError('overlapping or reversed report times')
         previous_end = checked['created_at']
-        if checked['errors']:
+        if reason == 'probe_failures' or checked['errors']:
             status = 'review_required'
             continue
         if reason == 'paths_unverified' or checked['paths_unverified']:
@@ -328,6 +329,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                          'No route or list is changed; results require manual review.')}
 
     reason = 'completed'
+    consecutive_failures = 0
     try:
         for _round in range(3):
             probed = False
@@ -366,15 +368,19 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                         raise ValueError('comparison target changed')
                     histories[name].append(item)
                     starts[name] += min(45, max(0, (_time(item['started_at']) - dispatched).total_seconds()))
+                    consecutive_failures = 0
                     if has_rate_limit(item):
                         errors[name] = 'RateLimited'
                     elif paths_unverified(item):
                         reason = 'paths_unverified'
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__
+                    consecutive_failures += 1
+                    if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                        reason = 'probe_failures'
                 if progress is not None:
                     progress(_round + 1, sum(map(len, histories.values())), len(errors), len(names))
-                if reason == 'paths_unverified':
+                if reason != 'completed':
                     break
                 finished = clock()
                 if finished < current:
@@ -538,6 +544,8 @@ def main():
         save_report(args.out, result)
         if result['reason'] == 'paths_unverified':
             print('Cannot verify separate stable exits. Check interfaces and restart this batch.', file=sys.stderr)
+        if result['reason'] == 'probe_failures':
+            print('Three consecutive checks failed to produce comparisons. Inspect DNS and connectivity.', file=sys.stderr)
         print('Local report saved; no router settings changed.' if result['reason'] == 'completed' else
               'Partial local report saved; no router settings changed.')
         return 0 if result['reason'] == 'completed' and not any(

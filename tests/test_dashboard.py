@@ -599,7 +599,16 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('осталось сравнений: 2', page)
         self.assertIn('Сохранённые сравнения · <strong>33%', page)
         self.assertIn('Без записи — 2', page)
+        self.assertIn('Сохранено сравнений 1 из 3', page)
         self.assertEqual((inventory.read_bytes(), report.read_bytes()), before)
+        for error, label in [('TimeoutExpired', 'истекло время всего сравнения'),
+                             ('private-error-details', 'проверка завершилась ошибкой')]:
+            data['results'][0]['error_type'] = error
+            report.write_text(json.dumps(data), encoding='utf-8')
+            partial = self.request(path='/maintenance')[2]
+            self.assertIn(label, partial)
+            self.assertNotIn('private-error-details', partial)
+        data['results'][0]['error_type'] = None
         data['results'][0]['comparisons'].append(comparison)
         report.write_text(json.dumps(data), encoding='utf-8')
         page = self.request(path='/maintenance')[2]

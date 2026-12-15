@@ -408,6 +408,33 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(sum(name == 'a.example.com' for name, _, _ in calls), 1)
         self.assertEqual(result['results'][0]['state'], 'probe_failed')
 
+    @patch('maintenance_scan.validate_interfaces')
+    def test_only_consecutive_probe_failures_stop_the_batch(self, _interfaces):
+        from dashboard import read_maintenance_report
+        for successes, expected in ((set(), 3), ({2}, 6), ({2, 5}, 11)):
+            ticks, calls, base, probe = self.fixture()
+            data = snapshot(['site%d.example' % n for n in range(7)])
+            def failing(name, *args, **kwargs):
+                if int(name[4]) in successes:
+                    return probe(name, *args, **kwargs)
+                calls.append((name, ticks[0], 0))
+                raise OSError('private diagnostic')
+            now = lambda: base + timedelta(seconds=ticks[0])
+            report = run(prepare(data, 'vpn'), 'wan', 'vpn', probe=failing, utcnow=now,
+                         clock=lambda: ticks[0], sleep=lambda dt: ticks.__setitem__(0, ticks[0] + dt))
+            self.assertEqual(len(calls), expected)
+            self.assertNotIn('private diagnostic', json.dumps(report))
+            if expected == 11:
+                self.assertEqual(report['reason'], 'completed')
+                continue
+            self.assertEqual(report['reason'], 'probe_failures')
+            self.assertEqual(read_maintenance_report(None, now().isoformat(), data=report)['needs_repeat'], 7)
+            state = sequence_progress(data, ['vpn'], [report], now())
+            self.assertEqual(state['sequence_state'], 'review_required')
+            self.assertEqual(state['completed_rows'], 0)
+            with self.assertRaises(ValueError):
+                resume_plan(data, 'vpn', report, now())
+
     def test_rate_limit_stops_that_domain_and_keeps_other_checks(self):
         ticks, calls, base, probe = self.fixture()
         def limited(name, *args, **kwargs):
