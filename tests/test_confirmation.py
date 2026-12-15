@@ -23,6 +23,14 @@ def sample(time, direct=403, vpn=200):
 
 
 class ConfirmationTests(unittest.TestCase):
+    def test_path_error_overrides_stale_attempts(self):
+        for index in (0, 1):
+            for attempt in ({'http_status': 403}, {'error': 'TimeoutError'}):
+                row = sample('2026-12-03T10:05:00+00:00')
+                row['observations'][0]['attempts'] = [attempt]
+                row['observations'][index]['error'] = 'BindingUnverified'
+                self.assertEqual(evaluate([row], 300)['state'], 'inconclusive')
+
     def test_persistence_requires_recent_three_spaced_failures(self):
         now = '2026-12-03T11:00:00+00:00'
         def hint(minutes, gap=60):

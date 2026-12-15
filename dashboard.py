@@ -401,6 +401,30 @@ def read_connection_delta(path):
     return data
 
 
+def _reference_failure(data):
+    """Choose only fixed labels, without copying private report fields to HTML."""
+    series = data.get('control_series')
+    items = series.get('comparisons') if isinstance(series, dict) else None
+    if not isinstance(items, list) or not items or not isinstance(items[-1], dict):
+        return 'ControlUnavailable'
+    last = items[-1]
+    paths = last.get('observations')
+    if not isinstance(paths, list) or len(paths) != 2 or not all(isinstance(p, dict) for p in paths):
+        return 'ControlUnavailable'
+    codes = [a.get('http_status') for p in paths if isinstance(p.get('attempts'), list)
+             for a in p['attempts'] if isinstance(a, dict) and type(a.get('http_status')) is int]
+    if 429 in codes:
+        return 'control_rate_limit'
+    if last.get('egress_distinct') is not True or any(
+            p.get('error') is not None or p.get('egress_stable') is not True for p in paths):
+        return 'control_paths'
+    if any(500 <= code <= 599 for code in codes):
+        return 'control_server'
+    if any(code in (403, 451) for code in codes):
+        return 'control_denied'
+    return 'ControlUnavailable'
+
+
 def read_confirmation(path):
     data = json.loads(read_bounded_file(path, 65536, require_stable=True).decode('utf-8-sig'))
     raw_series = isinstance(data, dict) and 'review' in data
@@ -418,7 +442,8 @@ def read_confirmation(path):
                 raise ValueError('invalid incomplete confirmation run')
             known = ('IncomparableComparisons', 'TimeoutExpired', 'monotonic_clock_changed', 'OSError', 'ValueError',
                      'ControlUnavailable', 'incompatible_control')
-            return {'run_incomplete': True, 'reason': error if error in known else 'other'}
+            reason = _reference_failure(data) if error == 'ControlUnavailable' else error if error in known else 'other'
+            return {'run_incomplete': True, 'reason': reason}
         if (not isinstance(data['review'], dict)
                 or data['review'].get('network_changes') is not False
                 or data['review'].get('automatically_approved') is not False

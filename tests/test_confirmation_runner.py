@@ -336,6 +336,7 @@ class ControlledRunTests(unittest.TestCase):
             combine([data], 300, 3600, now.isoformat())
 
     def test_reference_failure_stops_remaining_requests(self):
+        from dashboard import read_confirmation
         for status in (403, 429, 500):
             data = self.controlled(ref=status)
             self.assertEqual(data['error_type'], 'ControlUnavailable')
@@ -344,3 +345,13 @@ class ControlledRunTests(unittest.TestCase):
             self.assertEqual(len(data['comparisons']), 1)
             self.assertEqual(data['comparisons'][0]['domain'], 'example.com')
             self.assertEqual(data['control_series']['error_type'], 'ControlUnavailable')
+            with tempfile.TemporaryDirectory() as work:
+                path = Path(work) / 'failed.json'
+                path.write_text(json.dumps(data), encoding='utf-8')
+                expected = {403: 'control_denied', 429: 'control_rate_limit', 500: 'control_server'}
+                self.assertEqual(read_confirmation(path), {'run_incomplete': True, 'reason': expected[status]})
+                last = data['control_series']['comparisons'][-1]
+                last['egress_distinct'] = False
+                path.write_text(json.dumps(data), encoding='utf-8')
+                self.assertEqual(read_confirmation(path)['reason'],
+                                 'control_rate_limit' if status == 429 else 'control_paths')

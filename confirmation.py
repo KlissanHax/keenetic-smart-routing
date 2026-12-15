@@ -28,8 +28,13 @@ def _time(value):
     return parsed
 
 
+def _usable_path(observation):
+    return (isinstance(observation, dict) and observation.get('egress_stable') is True
+            and observation.get('error') is None)
+
+
 def _statuses(observation):
-    if not isinstance(observation, dict) or observation.get('egress_stable') is not True:
+    if not _usable_path(observation):
         return None
     attempts = observation.get('attempts')
     if not isinstance(attempts, list) or not 1 <= len(attempts) <= 3:
@@ -53,7 +58,7 @@ def _first_outcome(observation):
         if all(status in (403, 451) for status in statuses):
             return 'http_denied'
         return None
-    if not isinstance(observation, dict) or observation.get('egress_stable') is not True:
+    if not _usable_path(observation):
         return None
     attempts = observation.get('attempts')
     if (not isinstance(attempts, list) or not 1 <= len(attempts) <= 3

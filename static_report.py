@@ -274,7 +274,11 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     confirmation_section = ''
     if confirmation_error is not None:
         reasons = {'IncomparableComparisons': 'адрес назначения или интерфейсы изменились',
-                   'ControlUnavailable': 'контрольная проверка не прошла по обоим путям. Проверьте сеть и доступность контрольного сайта',
+                   'ControlUnavailable': 'нет успешной контрольной проверки по двум путям. Проверьте сеть и доступность контрольного сайта',
+                   'control_rate_limit': 'контрольный сайт ограничил частоту запросов (HTTP 429). Повторите серию позже',
+                   'control_paths': 'не удалось подтвердить два разных стабильных выхода для контрольного сайта. Проверьте подключения',
+                   'control_server': 'контрольный сайт вернул ошибку HTTP 5xx. Повторите серию позже',
+                   'control_denied': 'контрольный сайт отказал в доступе (HTTP 403 или 451). Выберите другой контрольный сайт',
                    'incompatible_control': 'контрольные замеры несопоставимы с основной серией',
                    'TimeoutExpired': 'сравнение превысило ограничение времени',
                    'monotonic_clock_changed': 'часы ожидания изменились',
