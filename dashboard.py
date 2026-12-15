@@ -171,6 +171,54 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed, 'fingerprint': snapshot_fingerprint(snapshot)}
 
 
+def schedule_preview(query, now):
+    """Stateless calendar. No configuration is loaded or written here."""
+    from audit_schedule import Schedule
+    fields = parse_qsl(query, strict_parsing=True, keep_blank_values=True, max_num_fields=5)
+    values = dict(fields)
+    if len(fields) != len(values) or set(values) - {'frequency', 'at', 'zone', 'weekday', 'monthday'}:
+        raise ValueError('unexpected setting')
+    frequency = values.get('frequency', 'off')
+    hour = values.get('at', '03:00')
+    zone = values.get('zone', 'UTC')
+    weekday = values.get('weekday', '1')
+    monthday = values.get('monthday', '1')
+    if not re.fullmatch('[1-7]', weekday) or not re.fullmatch('[1-9]|[12][0-9]|3[01]', monthday):
+        raise ValueError('invalid day')
+    chosen = {'weekly': int(weekday), 'monthly': int(monthday)}.get(frequency)
+    schedule = Schedule(frequency, hour, zone, chosen)
+    def options(rows, selected):
+        return ''.join('<option value="' + key + '"' + (' selected' if key == selected else '') +
+                       '>' + label + '</option>' for key, label in rows)
+    modes = [('off', 'Выключено'), ('daily', 'Ежедневно'), ('weekly', 'Еженедельно'), ('monthly', 'Ежемесячно')]
+    week = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
+    form = ('<style>.calendar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem}'
+            '.calendar label{display:grid;gap:.35rem;min-width:0}.calendar select,.calendar input{width:100%;min-width:0}'
+            '.calendar button{background:#146450;align-self:end}ol{line-height:2}</style>'
+            '<nav class="review"><a href="/maintenance">К ревизии</a></nav>'
+            '<h1>Расписание проверок</h1><p>Предпросмотр. Ничего не сохраняется. Проверки не запускаются.</p>'
+            '<form class="calendar" method="get" action="/schedule">'
+            '<label>Периодичность<select name="frequency">' + options(modes, frequency) + '</select></label>'
+            '<label>Время<input required type="time" name="at" value="' + escape(hour) + '"></label>'
+            '<label>Для еженедельной проверки<select name="weekday">' +
+            options([(str(i), name) for i, name in enumerate(week, 1)], weekday) + '</select></label>'
+            '<label>Для ежемесячной проверки<select name="monthday">' +
+            options([(str(i), str(i)) for i in range(1, 32)], monthday) + '</select></label>'
+            '<label>Часовой пояс<input required name="zone" list="zones" maxlength="80" value="' +
+            escape(zone) + '"></label><datalist id="zones"><option value="UTC"><option value="Europe/Moscow"></datalist>'
+            '<button type="submit">Показать даты</button></form>')
+    if frequency == 'off':
+        return form + '<p>По выбранным параметрам регулярных запусков нет.</p>'
+    rows = []
+    for _ in range(3):
+        now = schedule.next_after(now)
+        rows.append('<li><time datetime="' + now.isoformat() + '">' + week[now.weekday()] +
+                    ', ' + now.strftime('%d.%m.%Y в %H:%M') + '</time></li>')
+    return (form + '<h2>Ближайшие даты · ' + escape(zone) + '</h2><ol>' + ''.join(rows) + '</ol>' +
+            ('<p>Если выбранного числа нет, проверка приходится на последний день месяца.</p>'
+             if frequency == 'monthly' and chosen > 28 else ''))
+
+
 def maintenance_summary(batch):
     """Render only recomputed outcomes, never a saved recommendation."""
     groups = {key: [] for key in ('check', 'keep', 'limited', 'unknown')}
@@ -1305,7 +1353,8 @@ class Handler(BaseHTTPRequestHandler):
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
             action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Примеры проверки</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
-            body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action + '</nav>'
+            body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action +
+                    '<a href="/schedule">Расписание</a></nav>'
                     '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + escape(snapshot['created_at']) +
                     '</p><details class="info"><summary>Как читать отчёт</summary>'
                     '<p>Здесь показаны все группы снимка, включая группы без VPN. Это не текущее состояние роутера. '
@@ -1354,6 +1403,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if self.path == '/pause':
             return self.pause_page()
+        if parsed.path == '/schedule' and not parsed.scheme and not parsed.netloc and not parsed.fragment:
+            try:
+                body = schedule_preview(parsed.query, datetime.now(timezone.utc))
+            except (ValueError, OverflowError, ImportError, OSError):
+                return self.reply(400, CONTROL_STYLE + '<p>Проверьте время, день и часовой пояс. '
+                                  'Если база часовых поясов недоступна, укажите UTC.</p>'
+                                  '<a href="/schedule">Вернуться к расписанию</a>')
+            return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + body)
         if parsed.path == '/control' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.control_page()
         if parsed.path == '/stop-status' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:

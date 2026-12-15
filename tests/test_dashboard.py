@@ -17,6 +17,21 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_schedule_preview_get_only_and_not_persistent(self):
+        for demo in (True, False):
+            self.server.demo_mode = demo
+            with patch('subprocess.Popen', side_effect=AssertionError):
+                status, _, page = self.request(path='/schedule?frequency=monthly&at=11%3A05&monthday=31')
+                self.assertEqual(status, 200)
+                self.assertIn('Предпросмотр', page)
+                self.assertEqual(page.count('в 11:05'), 3)
+                self.assertIn('последний день месяца', page)
+                self.assertIn('регулярных запусков нет', self.request(path='/schedule')[2])
+                self.assertEqual(self.request('POST', '/schedule')[0], 405)
+                for bad in ('frequency=daily&frequency=off', 'day=5', 'zone=..%2Fetc',
+                            'at=%22%3E', 'at=24:01', 'weekday=8', 'monthday=32'):
+                    self.assertEqual(self.request(path='/schedule?' + bad)[0], 400)
+
     def test_progress_respects_empty_batches_and_does_not_round_to_completion(self):
         from dashboard import progress_bar
         self.assertNotIn('<progress', progress_bar('test', 0, 0))
