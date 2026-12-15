@@ -25,6 +25,7 @@ def notice(result):
                'clock_changed': 'Системное время изменилось.'}
     return (reasons.get(result['outcome'], 'Проверка не завершена.') +
             f" В полностью проверенных частях списка {result['completed_rows']} из {result['rows']} записей. "
+            f" Неоднозначных результатов в проверенных сериях — {result.get('inconclusive_rows', 0)}. "
             "Список VPN не изменён.")
 
 
@@ -84,10 +85,12 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             if report['reason'] != 'completed':
                 result['outcome'] = report['reason']
                 break
-            state = sequence_progress(snapshot, groups, read_sequence_reports(reports), clock())
+            state = sequence_progress(snapshot, groups, read_sequence_reports(reports), clock(),
+                                      allow_inconclusive=True)
             if state['interfaces'] != [first, second]:
                 raise ValueError('unexpected interface order')
             result['completed_rows'] = state['completed_rows']
+            result['inconclusive_rows'] = state['inconclusive_rows']
             if state['sequence_state'] != 'next_batch':
                 result['outcome'] = state['sequence_state']
                 break

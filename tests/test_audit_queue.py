@@ -118,6 +118,19 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(result['outcome'], 'paths_unverified')
         self.assertEqual(len(self.calls), 1)
 
+    def test_redirect_kept_for_review_without_losing_next_group(self):
+        original = self.probe
+        def redirect(name, *args, **kwargs):
+            item = original(name, *args, **kwargs)
+            if name.startswith('first.'):
+                item['observations'][0]['attempts'][0]['http_status'] = 301
+            return item
+        self.probe = redirect
+        result = self.job(self.job()['digest'])
+        self.assertEqual(result['outcome'], 'reports_complete')
+        self.assertEqual(result['inconclusive_rows'], 1)
+        self.assertEqual(len(self.calls), 6)
+
     def test_storage_and_stop_guards(self):
         digest = self.job(manual=True)['digest']
         marker = self.root / 'STOP'

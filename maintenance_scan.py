@@ -187,12 +187,13 @@ def _validate_saved_batch(snapshot, group, report, now):
                   'created_at': created, 'spacing': spacing}
 
 
-def sequence_progress(snapshot, selected_groups, reports, now):
+def sequence_progress(snapshot, selected_groups, reports, now, *, allow_inconclusive=False):
     """Match an ordered prefix of complete reports. Never infer completion from labels."""
     result = sequence_summary(normalize(snapshot), selected_groups)
     batches = result['batches']
     result['snapshot_fingerprint'] = snapshot_fingerprint(snapshot)
     completed = 0
+    inconclusive = 0
     pair = previous_end = None
     status = 'next_batch' if batches else 'no_eligible_domains'
     for index, report in enumerate(reports):
@@ -225,7 +226,11 @@ def sequence_progress(snapshot, selected_groups, reports, now):
             series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
                       'review': {'network_changes': False, 'automatically_approved': False,
                                  'blocking_confirmed': False}, 'comparisons': items}
-            if len(items) != 3 or not assess(series, now.isoformat(), checked['spacing'])['series_reviewable']:
+            review = assess(series, now.isoformat(), checked['spacing']) if len(items) == 3 else None
+            if review and allow_inconclusive and review['state'] == 'inconclusive':
+                inconclusive += 1
+                continue
+            if not review or not review['series_reviewable']:
                 status = 'review_required'
                 break
         if status == 'next_batch':
@@ -238,7 +243,7 @@ def sequence_progress(snapshot, selected_groups, reports, now):
                   completed_rows=completed_rows, total_rows=total_rows,
                   remaining_rows=total_rows - completed_rows,
                   current_batch=batches[completed] if completed < len(batches) else None,
-                  interfaces=pair, actual_route_verified=False)
+                  interfaces=pair, actual_route_verified=False, inconclusive_rows=inconclusive)
     return result
 
 
