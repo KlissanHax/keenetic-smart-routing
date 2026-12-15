@@ -17,6 +17,15 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_progress_respects_empty_batches_and_does_not_round_to_completion(self):
+        from dashboard import progress_bar
+        self.assertNotIn('<progress', progress_bar('test', 0, 0))
+        self.assertIn('99%', progress_bar('test', 999, 1000))
+        self.assertIn('100%', progress_bar('test', 90, 90))
+        for done, total in ((1, 0), (False, 1), (-1, 30)):
+            with self.assertRaises(ValueError):
+                progress_bar('test', done, total)
+
     def test_examples_are_local_and_only_visible_in_demo(self):
         from demo_cases import CASES
         self.assertEqual(self.request(path='/examples/recovery')[0], 404)
@@ -120,6 +129,7 @@ class DashboardTests(unittest.TestCase):
         self.server.sequence_preview = sequence_preview(path, ['vpn<script>'], [])
         page = self.request(path='/maintenance')[2]
         self.assertIn('Следующая порция · группа <code>vpn&lt;script&gt;</code>', page)
+        self.assertIn('Завершённые порции · <strong>0%', page)
         self.assertNotIn('vpn<script>', page)
         data['groups'][0]['entries'].append('other.example')
         path.write_text(json.dumps(data), encoding='utf-8')
@@ -577,6 +587,8 @@ class DashboardTests(unittest.TestCase):
         before = (inventory.read_bytes(), report.read_bytes())
         page = self.request(path='/maintenance')[2]
         self.assertIn('осталось сравнений: 2', page)
+        self.assertIn('Сохранённые сравнения · <strong>33%', page)
+        self.assertIn('Без записи — 2', page)
         self.assertEqual((inventory.read_bytes(), report.read_bytes()), before)
         data['results'][0]['comparisons'].append(comparison)
         report.write_text(json.dumps(data), encoding='utf-8')

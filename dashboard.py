@@ -602,6 +602,19 @@ def undo_preview(before_path, after_path, result_path, fingerprint):
             'и состояние роутера не проверены. Перед удалением нужна повторная сверка на устройстве.</p>')
 
 
+def progress_bar(label, recorded, total):
+    """Display saved coverage only. A missing result may require manual review."""
+    if type(recorded) is not int or type(total) is not int or not 0 <= recorded <= total:
+        raise ValueError('invalid progress counts')
+    if total == 0:
+        return '<p>Нет подходящих записей для проверки.</p>'
+    percent = recorded * 100 // total
+    return ('<div class="coverage"><label>' + escape(label) + ' · <strong>' + str(percent) +
+            '%</strong><progress style="display:block;width:100%;height:1rem;accent-color:#58cfbc" value="' +
+            str(recorded) + '" max="' + str(total) + '">' + str(recorded) + ' из ' + str(total) +
+            '</progress></label></div>')
+
+
 def sequence_preview(inventory_path, group_names, paths):
     """Read the report chain once before serving, outside the control request loop."""
     checked_at = datetime.now(timezone.utc)
@@ -616,7 +629,8 @@ def sequence_preview(inventory_path, group_names, paths):
     html = ('<h2>Очередь выбранных групп</h2><p>На момент запуска панели ' +
             checked_at.isoformat(timespec='seconds') + ' проверено порций по отчётам: ' +
             str(result['completed_batches']) + ' из ' + str(len(result['batches'])) +
-            '.</p><p>' + labels[result['sequence_state']] + detail +
+            '.</p>' + progress_bar('Завершённые порции', result['completed_batches'], len(result['batches'])) +
+            '<p>' + labels[result['sequence_state']] + detail +
             '.</p><p>Новые отчёты появятся после перезапуска панели. Удаление не разрешено.</p>')
     return result['snapshot_fingerprint'], html
 
@@ -1074,7 +1088,10 @@ class Handler(BaseHTTPRequestHandler):
                             '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +
                             '</h2><p>Состояние по отчёту — ' + reason + '. Записано сравнений ' +
                             str(batch['recorded_count']) + ' из ' + str(3 * len(counts)) +
-                            '. Количество записей не гарантирует качество проверки.</p>'
+                            '. Количество записей не гарантирует качество проверки.</p>' +
+                            progress_bar('Сохранённые сравнения', batch['recorded_count'], 3 * len(counts)) +
+                            '<small>Без записи — ' + str(3 * len(counts) - batch['recorded_count']) +
+                            '. Сюда входят пропуски из-за ошибок и ограничений сайта.</small>' +
                             '<ul><li>Повторные ответы 2xx по обоим путям — ' +
                             str(counts.count('repeated_root_responses_review_manually')) +
                             '</li><li>Повторные различия — ' +
