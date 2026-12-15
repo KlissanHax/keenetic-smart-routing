@@ -1,5 +1,7 @@
 """Review apparent domain-list overlap from a saved snapshot, without changes."""
 import argparse
+from bisect import bisect_left
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -9,6 +11,36 @@ from inventory_diff import load_snapshot, normalize
 
 def at_or_below(name, parent):
     return name == parent or name.endswith('.' + parent)
+
+
+class CoverageIndex:
+    """Check all saved groups without copying names of unrelated entries to a report."""
+    def __init__(self, groups):
+        self.includes = Counter(name for group in groups.values() for name in group['entries'])
+        self.excludes = {name for group in groups.values() for name in group['excluded_entries']}
+        self.children = sorted(name[::-1] for name in self.includes)
+        self.exceptions = sorted(name[::-1] for name in self.excludes)
+
+    @staticmethod
+    def _below(index, name):
+        prefix = name[::-1] + '.'
+        pos = bisect_left(index, prefix)
+        return pos < len(index) and index[pos].startswith(prefix)
+
+    def warnings(self, name):
+        labels = name.split('.')
+        parents = ['.'.join(labels[i:]) for i in range(1, len(labels))]
+        notes = []
+        if self.includes[name] > 1:
+            notes.append('Домен есть в нескольких списках. Удаление одной записи может не изменить маршрут.')
+        if any(parent in self.includes for parent in parents):
+            notes.append('В списках есть более общее правило. Оно может по-прежнему направлять домен через VPN.')
+        if self._below(self.children, name):
+            notes.append('Для отдельных поддоменов есть свои правила.')
+        if (name in self.excludes or any(parent in self.excludes for parent in parents)
+                or self._below(self.exceptions, name)):
+            notes.append('Есть связанное исключение. Проверьте его перед изменением списка.')
+        return notes
 
 
 def review(snapshot, names):

@@ -8,7 +8,8 @@ from pathlib import Path
 
 from dashboard import maintenance_summary, read_maintenance_report
 from confirmation import _time
-from inventory_diff import load_snapshot, read_bounded_file
+from inventory_diff import load_snapshot, normalize, read_bounded_file
+from rule_review import CoverageIndex
 from maintenance_scan import MAX_REPORT_BYTES, _validate_saved_batch
 from manual_apply import unique_fields
 from private_file import write_private_new
@@ -48,7 +49,7 @@ def collect(snapshot, reports, now):
     for batch in batches:
         for name in conflicts.intersection(batch['states']):
             batch['states'][name] = 'conflict'
-    return batches, memberships, conflicts
+    return batches, memberships, conflicts, CoverageIndex(normalize(inventory))
 
 
 def overview(batches, memberships, conflicts):
@@ -76,7 +77,7 @@ def overview(batches, memberships, conflicts):
 
 def export(snapshot, report, output, now):
     paths = report if isinstance(report, list) else [report]
-    batches, memberships, conflicts = collect(snapshot, paths, now)
+    batches, memberships, conflicts, coverage = collect(snapshot, paths, now)
     stamp = batches[-1]['stamp']
     page = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -94,7 +95,7 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     for index, batch in enumerate(batches, 1):
         if len(batches) > 1:
             page += '<hr><p>Порция ' + str(index) + ' · ' + batch['stamp'] + '</p>'
-        page += maintenance_summary(batch)
+        page += maintenance_summary(batch, coverage)
     page += ('<footer>Включены только переданные отчёты. Проверено по сохранённому снимку. '
              'Текущая доступность сайтов может измениться. Файл содержит имена доменов.</footer></main></body></html>')
     write_private_new(output, page)

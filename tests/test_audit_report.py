@@ -23,10 +23,21 @@ class AuditReportTests(unittest.TestCase):
         page = self.out.read_text(encoding='utf-8')
         for label in ('Проверить вручную · 1', 'Оставить в VPN · 1', 'Проверить позже · 1'):
             self.assertIn(label, page)
+        self.assertIn('Домен есть в нескольких списках', page)
         for hidden in ('<script', '<form', '1.1.1.1', 'demo-2', 'direct.example.ru'):
             self.assertNotIn(hidden, page)
         with self.assertRaises(FileExistsError):
             export(self.snapshot, self.report, self.out, self.now)
+
+    def test_related_rules_require_a_label_boundary(self):
+        from rule_review import CoverageIndex
+        coverage = CoverageIndex({'group': {'entries': ['service.example', 'cdn.service.example'],
+                                            'excluded_entries': ['media.service.example']}})
+        self.assertFalse(coverage.warnings('otherservice.example'))
+        self.assertFalse(coverage.warnings('service.example.net'))
+        self.assertEqual(len(coverage.warnings('service.example')), 2)
+        self.assertEqual(len(coverage.warnings('cdn.service.example')), 1)
+        self.assertEqual(len(coverage.warnings('a.media.service.example')), 2)
 
     def test_stale_or_changed_inputs_never_publish(self):
         with self.assertRaises(ValueError):

@@ -22,7 +22,7 @@ from report import summarize
 from review_queue import make_queue, attach_available
 from comparison_store import load_directory
 from inventory_diff import load_snapshot, normalize, open_regular_file, read_bounded_file, snapshot_fingerprint
-from rule_review import at_or_below, review_groups
+from rule_review import at_or_below, review_groups, CoverageIndex
 from export_selection import domain_name
 from export_selection import make_selection
 from import_plan import capacity, clustered_domains
@@ -219,7 +219,7 @@ def schedule_preview(query, now):
              if frequency == 'monthly' and chosen > 28 else ''))
 
 
-def maintenance_summary(batch):
+def maintenance_summary(batch, coverage=None):
     """Render only recomputed outcomes, never a saved recommendation."""
     groups = {key: [] for key in ('check', 'keep', 'limited', 'unknown')}
     for domain, state in batch['states'].items():
@@ -244,6 +244,16 @@ def maintenance_summary(batch):
     parts = ['<section class="review-group"><h2>' + heading + ' · ' + escape(batch['source_group']) +
              '</h2><p><strong>Сканер не менял список VPN.</strong> В этой порции записей — ' +
              str(len(batch['states'])) + '. Результаты относятся к моменту проверки.</p>']
+    def entry(name):
+        warnings = coverage.warnings(name) if coverage else []
+        if gaming_platform_scope(name):
+            warnings.append('Для игры проверьте вход, обновления и подключение к матчу отдельно.')
+        if shared_platform_scope(name):
+            warnings.append('Общая платформа. Изменение может затронуть другие сервисы.')
+        label = '<li><code style="overflow-wrap:anywhere">' + escape(name) + '</code>'
+        if warnings:
+            label += '<br><small>' + escape(' '.join(warnings)) + '</small>'
+        return label + '</li>'
     for key, names in groups.items():
         if not names:
             continue
@@ -251,8 +261,7 @@ def maintenance_summary(batch):
         parts.append('<details' + (' open' if key == 'check' else '') +
                      '><summary><strong>' + title + ' · ' + str(len(names)) +
                      '</strong></summary><p>' + note + '</p><ul>' +
-                     ''.join('<li><code style="overflow-wrap:anywhere">' + escape(name) +
-                             '</code></li>' for name in sorted(names)) + '</ul></details>')
+                     ''.join(entry(name) for name in sorted(names)) + '</ul></details>')
     parts.append('</section>')
     return ''.join(parts)
 
@@ -1236,7 +1245,7 @@ class Handler(BaseHTTPRequestHandler):
                             reason = ('сохранена промежуточная копия после раунда ' + str(batch['checkpoint_round']) +
                                       ' из 3. Сначала убедитесь, что исходная проверка уже завершилась')
                         counts = list(batch['states'].values())
-                        batch_message = maintenance_summary(batch) + batch_message
+                        batch_message = maintenance_summary(batch, CoverageIndex(snapshot['groups'])) + batch_message
                         batch_message += (
                             '<h2>Последняя сохранённая порция · ' + escape(batch['source_group']) +
                             '</h2><p>Состояние по отчёту — ' + reason + '. Записано сравнений ' +
