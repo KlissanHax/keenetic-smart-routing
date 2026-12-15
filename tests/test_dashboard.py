@@ -130,6 +130,7 @@ class DashboardTests(unittest.TestCase):
         page = self.request(path='/maintenance')[2]
         self.assertIn('Следующая порция · группа <code>vpn&lt;script&gt;</code>', page)
         self.assertIn('Завершённые порции · <strong>0%', page)
+        self.assertIn('Записи в завершённых порциях · <strong>0%', page)
         self.assertNotIn('vpn<script>', page)
         data['groups'][0]['entries'].append('other.example')
         path.write_text(json.dumps(data), encoding='utf-8')

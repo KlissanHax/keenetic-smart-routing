@@ -134,6 +134,19 @@ class MaintenanceScanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resume_plan(data, 'vpn', result, base)
 
+    @patch('maintenance_scan.validate_interfaces')
+    def test_short_final_batch_does_not_inflate_remaining_work(self, _interfaces):
+        from dashboard import progress_bar
+        data = snapshot(['site%02d.example.com' % n for n in range(31)])
+        ticks, calls, base, probe = self.fixture()
+        now = lambda: base + timedelta(seconds=ticks[0])
+        report = run(prepare(data, 'vpn'), 'wan', 'vpn', probe=probe, utcnow=now,
+                     sleep=lambda n: ticks.__setitem__(0, ticks[0] + n), clock=lambda: ticks[0])
+        state = sequence_progress(data, ['vpn'], [report], now())
+        self.assertEqual(state['completed_batches'], 1)
+        self.assertEqual(state['remaining_rows'], 1)
+        self.assertIn('96%', progress_bar('rows', state['completed_rows'], state['total_rows']))
+
     def test_sequence_requires_ordered_complete_reports_for_same_snapshot(self):
         ticks, calls, base, probe = self.fixture()
         data = snapshot(['a.example.com'])
@@ -152,6 +165,18 @@ class MaintenanceScanTests(unittest.TestCase):
         self.assertEqual(final['sequence_state'], 'reports_complete')
         self.assertIsNone(final['current_batch'])
         self.assertFalse(final['automatic_removal_allowed'])
+        lost = json.loads(json.dumps(reports[1]))
+        lost['results'][0]['comparisons'][-1]['egress_distinct'] = False
+        for reason in ('paths_unverified', 'completed', 'interrupted', 'time_limit'):
+            lost['reason'] = reason
+            stalled = progress(reports[0], lost)
+            self.assertEqual(stalled['sequence_state'], 'restart_batch')
+            self.assertEqual(stalled['completed_batches'], 1)
+            self.assertEqual(stalled['completed_rows'], 1)
+            self.assertEqual(stalled['remaining_rows'], 1)
+            self.assertEqual(stalled['current_batch']['group'], 'extra')
+            with self.assertRaises(ValueError):
+                resume_plan(data, 'extra', lost, now())
         for bad in ([reports[1]], reports * 2, [reports[0], reports[0]],
                     [dict(reports[0], snapshot_fingerprint='0' * 64)],
                     [dict(reports[0], window_offset=None)], [dict(reports[0], interfaces=['vpn', 'wan'])]):

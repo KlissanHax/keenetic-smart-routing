@@ -103,7 +103,10 @@ def resume_plan(snapshot, group, report, now):
     """Rebuild the original selection and validate samples before reusing them."""
     if not isinstance(report, dict) or report.get('reason') not in ('interrupted', 'time_limit'):
         raise ValueError('resume requires an interrupted or timed-out report')
-    return _validate_saved_batch(snapshot, group, report, now)
+    plan, checked = _validate_saved_batch(snapshot, group, report, now)
+    if checked['paths_unverified']:
+        raise ValueError('unverified paths require a fresh batch')
+    return plan, checked
 
 
 def checkpoint_round(report):
@@ -177,7 +180,9 @@ def _validate_saved_batch(snapshot, group, report, now):
             errors[name] = error
     if pair is None:
         raise ValueError('older report has no sample identifying the interfaces')
+    unreliable = any(paths_unverified(item) for items in histories.values() for item in items)
     return plan, {'interfaces': pair, 'histories': histories, 'errors': errors,
+                  'paths_unverified': unreliable,
                   'created_at': created, 'spacing': spacing}
 
 
@@ -194,7 +199,7 @@ def sequence_progress(snapshot, selected_groups, reports, now):
             raise ValueError('unexpected report after end of sequence')
         batch = batches[index]
         reason = report.get('reason')
-        if (reason not in ('completed', 'time_limit', 'interrupted')
+        if (reason not in ('completed', 'time_limit', 'interrupted', 'paths_unverified')
                 or report.get('window_offset') != batch['offset']):
             raise ValueError('wrong sequence position or outcome')
         _, checked = _validate_saved_batch(snapshot, batch['group'], report, now)
@@ -208,6 +213,9 @@ def sequence_progress(snapshot, selected_groups, reports, now):
         previous_end = checked['created_at']
         if checked['errors']:
             status = 'review_required'
+            continue
+        if reason == 'paths_unverified' or checked['paths_unverified']:
+            status = 'restart_batch'
             continue
         if reason != 'completed':
             status = 'resume_batch'
@@ -223,7 +231,11 @@ def sequence_progress(snapshot, selected_groups, reports, now):
             completed += 1
             if completed == len(batches):
                 status = 'reports_complete'
+    completed_rows = sum(batch['count'] for batch in batches[:completed])
+    total_rows = sum(batch['count'] for batch in batches)
     result.update(sequence_state=status, completed_batches=completed,
+                  completed_rows=completed_rows, total_rows=total_rows,
+                  remaining_rows=total_rows - completed_rows,
                   current_batch=batches[completed] if completed < len(batches) else None,
                   interfaces=pair, actual_route_verified=False)
     return result
@@ -240,6 +252,14 @@ def read_sequence_reports(paths):
 def has_rate_limit(item):
     return any(attempt.get('http_status') == 429 for obs in item['observations']
                for attempt in obs.get('attempts', []) if isinstance(attempt, dict))
+
+
+def paths_unverified(item):
+    """HTTP 429 intentionally skips the other path and has its own cooldown."""
+    return not has_rate_limit(item) and (
+        item.get('egress_distinct') is not True or any(
+            path.get('egress_stable') is not True or path.get('error') is not None
+            for path in item['observations']))
 
 
 def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
@@ -346,9 +366,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                     histories[name].append(item)
                     if has_rate_limit(item):
                         errors[name] = 'RateLimited'
-                    elif item.get('egress_distinct') is not True or any(
-                            path.get('egress_stable') is not True or path.get('error')
-                            for path in item['observations']):
+                    elif paths_unverified(item):
                         reason = 'paths_unverified'
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__

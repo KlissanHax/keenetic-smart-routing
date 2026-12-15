@@ -645,6 +645,7 @@ def sequence_preview(inventory_path, group_names, paths):
     checked_at = datetime.now(timezone.utc)
     result = sequence_progress(load_snapshot(inventory_path), group_names, read_sequence_reports(paths), checked_at)
     labels = {'next_batch': 'Следующая порция', 'resume_batch': 'Продолжить прерванную порцию',
+              'restart_batch': 'Проверьте разделение маршрутов и начните порцию заново',
               'review_required': 'Сначала проверить ошибки вручную',
               'reports_complete': 'Все порции представлены сопоставимыми отчётами',
               'no_eligible_domains': 'Нет подходящих имён'}
@@ -655,6 +656,10 @@ def sequence_preview(inventory_path, group_names, paths):
             checked_at.isoformat(timespec='seconds') + ' проверено порций по отчётам: ' +
             str(result['completed_batches']) + ' из ' + str(len(result['batches'])) +
             '.</p>' + progress_bar('Завершённые порции', result['completed_batches'], len(result['batches'])) +
+            (progress_bar('Записи в завершённых порциях', result['completed_rows'], result['total_rows']) +
+             '<p>Зачтено записей ' + str(result['completed_rows']) + ' из ' + str(result['total_rows']) +
+             '. Осталось ' + str(result['remaining_rows']) + '. Повторы между группами считаются отдельно (' +
+             str(result['duplicate_rows']) + ').</p>' if result['total_rows'] else '') +
             '<p>' + labels[result['sequence_state']] + detail +
             '.</p><p>Новые отчёты появятся после перезапуска панели. Удаление не разрешено.</p>')
     return result['snapshot_fingerprint'], html
@@ -1138,7 +1143,7 @@ class Handler(BaseHTTPRequestHandler):
                     if batch['needs_repeat']:
                         batch_message += ('<p>Для ' + str(batch['needs_repeat']) +
                                           ' имён серия неполная или неоднозначная; перед следующей порцией нужна проверка этих результатов.</p>')
-                    if same_snapshot and batch['next_offset'] is not None:
+                    if same_snapshot and batch['next_offset'] is not None and batch['reason'] == 'completed':
                         batch_message += ('<p>Следующая порция того же неизменённого снимка начинается с позиции ' +
                                           str(batch['next_offset']) + '. Это не подтверждает, что другие записи проверены.</p>')
                     if batch['source_group'] not in snapshot['groups']:
