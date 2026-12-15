@@ -99,6 +99,35 @@ class QueueTest(unittest.TestCase):
             self.job(digest)
         self.assertFalse(self.calls)
 
+    def test_panel_shows_only_matching_progress(self):
+        from dashboard import queue_status
+        path = self.root / 'queue-status.json'
+        digest = self.job()['digest']
+        fingerprint = self.job()['job']['snapshot']
+        def watch(*args, **kwargs):
+            page = queue_status(path, fingerprint, self.now())
+            self.assertIn('Начата проверка', page)
+            self.assertIn('Давно нет', queue_status(path, fingerprint, self.now() + timedelta(hours=1)))
+            return self.worker(*args, **kwargs)
+        self.job(digest, worker=watch)
+        page = queue_status(path, fingerprint, self.now())
+        self.assertIn('Проверка завершена', page)
+        self.assertIn('100%', page)
+        self.assertIn('report.html', page)
+        self.assertNotIn('example.com', path.read_text())
+        self.assertIn('Нет данных', queue_status(path, 'x', self.now()))
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), completed=0)))
+        self.assertIn('Нет данных', queue_status(path, fingerprint, self.now()))
+
+    def test_exception_publishes_no_diagnostics(self):
+        def failure(*args, **kwargs):
+            raise RuntimeError('private diagnostic')
+        with self.assertRaises(RuntimeError):
+            self.job(self.job()['digest'], worker=failure)
+        saved = (self.root / 'queue-status.json').read_text()
+        self.assertIn('failed', saved)
+        self.assertNotIn('diagnostic', saved)
+
     def test_stop_after_first_batch(self):
         def stop(*args, **kwargs):
             result = self.worker(*args, **kwargs)

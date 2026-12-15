@@ -129,11 +129,11 @@ def exclusive_run(directory, *, state=False):
         os.close(fd)
 
 
-def save_slot(path, slot):
+def save_state(path, text):
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.slot-')
     try:
         with os.fdopen(fd, 'w', encoding='ascii') as stream:
-            stream.write(slot)
+            stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -166,7 +166,7 @@ def dispatch(schedule, directory, callback, *, manual=False, clock=lambda: datet
                     raise ValueError('invalid saved slot')
             decision = schedule.decide(clock(), busy=not acquired, manual=manual, last_slot=prior)
             if decision['consume_slot']:
-                save_slot(path, decision['consume_slot'])
+                save_state(path, decision['consume_slot'])
         decision['started'] = decision['action'] in ('manual', 'scheduled')
         if decision['started']:
             callback()

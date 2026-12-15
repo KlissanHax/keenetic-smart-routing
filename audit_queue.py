@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 
-from audit_schedule import Schedule, dispatch
+from audit_schedule import Schedule, dispatch, save_state
 from audit_report import export
 from compare_selected import validate_interfaces
 from inventory_diff import load_snapshot, snapshot_fingerprint
@@ -62,6 +62,9 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         return result
     if expected != result['digest']:
         raise ValueError('plan has changed')
+    if source.resolve() in {(directory / name).resolve() for name in
+                            ('queue-status.json', 'last-slot.utc', 'audit.lock', 'schedule.lock')}:
+        raise ValueError('input collides with reserved state file')
     if not manual and schedule.frequency == 'off':
         raise ValueError('no schedule selected')
     if browser_confirm:
@@ -81,7 +84,23 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         return stop_marker(marker, directory_identity) or (
             stop_file is not None and stop_marker(stop_file, pause_parent))
 
+    def publish(state, batch):
+        data = dict(version=1, snapshot=result['job']['snapshot'], digest=result['digest'],
+                    updated=clock().isoformat(), state=state, batch=batch, total=len(result['batches']),
+                    completed=result['completed_rows'], rows=result['rows'],
+                    summary=result.get('summary_available', False))
+        save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True))
+
     def task():
+        result['position'] = 0
+        try:
+            process()
+        except (Exception, KeyboardInterrupt):
+            publish('failed', result['position'])
+            raise
+        publish(result['outcome'], result['position'])
+
+    def process():
         validate_interfaces(first, second)
         if stopping():
             result.update(outcome='stopped')
@@ -102,6 +121,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                 result['outcome'] = 'snapshot_changed'
                 return
             plan = prepare(snapshot, batch['group'], offset=batch['offset'])
+            result['position'] = index
+            publish('checking', index)
             report = worker(plan, first, second, stop_requested=stopping,
                             progress=print_progress)
             path = output / f'batch-{index:02}.json'

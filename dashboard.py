@@ -769,6 +769,43 @@ def progress_bar(label, recorded, total):
             '</progress></label></div>')
 
 
+def queue_status(path, fingerprint, now):
+    """Render the most recent saved milestone without claiming the worker is alive."""
+    labels = {'checking': 'Начата проверка части списка', 'reports_complete': 'Проверка завершена',
+              'stopped': 'Проверка остановлена', 'interrupted': 'Проверка прервана',
+              'time_limit': 'Время проверки истекло', 'paths_unverified': 'Не удалось различить подключения',
+              'review_required': 'Проверьте результаты вручную', 'snapshot_changed': 'Снимок изменился',
+              'archive_full': 'Перенесите старые отчёты в архив', 'low_disk_space': 'Недостаточно места',
+              'probe_failures': 'Несколько проверок подряд не удались', 'clock_changed': 'Изменилось время',
+              'failed': 'Ошибка проверки'}
+    try:
+        data = json.loads(read_bounded_file(path, 1024, require_stable=True).decode('ascii'),
+                          object_pairs_hook=unique_fields)
+        if (not isinstance(data, dict) or type(data['version']) is not int or data['version'] != 1
+                or data['snapshot'] != fingerprint or not re.fullmatch('[a-f0-9]{64}', data['digest'])
+                or any(type(data[k]) is not int for k in ('batch', 'total', 'completed', 'rows'))
+                or not 1 <= data['total'] <= 32 or not 0 <= data['batch'] <= data['total']
+                or not data['total'] <= data['rows'] <= data['total'] * 30
+                or not 0 <= data['completed'] <= data['rows'] or type(data['summary']) is not bool
+                or data['state'] == 'reports_complete' and
+                (data['completed'] != data['rows'] or not data['summary'] or data['batch'] != data['total'])):
+            raise ValueError('invalid progress')
+        updated = datetime.fromisoformat(data['updated'])
+        age = (now - updated).total_seconds()
+        if age < 0:
+            raise ValueError('future progress')
+        title = labels[data['state']]
+        if data['state'] == 'checking' and age > 1500:
+            title = 'Давно нет обновлений. Проверьте, продолжается ли проверка'
+        return ('<h2>Очередь проверок</h2><p>' + title + ' · часть ' + str(data['batch']) +
+                ' из ' + str(data['total']) + '</p>' +
+                progress_bar('Записей в завершённых частях', data['completed'], data['rows']) +
+                '<p>Последняя запись в журнале · ' + updated.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC') +
+                '. Обновите страницу для сверки.' + (' Итог сохранён в report.html.' if data['summary'] else '') + '</p>')
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return '<p>Нет данных об очереди для этого снимка.</p>'
+
+
 def sequence_preview(inventory_path, group_names, paths):
     """Read the report chain once before serving, outside the control request loop."""
     checked_at = datetime.now(timezone.utc)
@@ -815,6 +852,7 @@ class Dashboard(HTTPServer):
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.addition_result_path = None
         self.sequence_preview = None
+        self.queue_status_path = None
         self.demo_mode = False
         self.pending_rehearsal = None
         self.pending_proposal = None
@@ -1184,6 +1222,9 @@ class Handler(BaseHTTPRequestHandler):
                 sequence_html += (preview_html if fingerprint == snapshot['fingerprint'] else
                                   '<p>Снимок изменён. Очередь при запуске панели устарела.</p>')
             recovery, recovery_message = None, ''
+            if self.server.queue_status_path is not None:
+                sequence_html += queue_status(self.server.queue_status_path, snapshot['fingerprint'],
+                                              datetime.now(timezone.utc))
             batch, batch_message = None, ''
             removal_message = ''
             if self.server.addition_result_path is not None:
@@ -2226,6 +2267,7 @@ def main():
     parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
     parser.add_argument('--dns-overlap-resolver', help='resolver shared by the two DNS answer reports')
     parser.add_argument("--maintenance-stop-file", type=Path, help="private path matching the active scan --stop-file")
+    parser.add_argument('--queue-status', type=Path, help='optional saved queue-status.json for maintenance')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -2265,6 +2307,7 @@ def main():
     server.required_controls = args.require_controls
     server.addition_result_path = args.addition_result
     server.sequence_preview = sequence
+    server.queue_status_path = args.queue_status
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
