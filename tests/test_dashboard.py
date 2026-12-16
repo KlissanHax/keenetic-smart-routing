@@ -1223,6 +1223,17 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('резолвер: 1.1.1.1', page)
         self.assertIn('&lt;wan&gt;: код DNS: 0', page)
         self.assertIn('vpn: ошибка: TimeoutError', page)
+        data['dns_advice'] = dict(state='dns_path_disagreement')
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertNotIn('Сначала проверьте DNS', self.request()[2])
+        data['results'][0]['result'].update(public_answer=True, advertised_answer_count=2)
+        data['results'][1] = dict(interface='vpn', result=dict(rcode=3, truncated=False,
+                                  answers_validated=False, advertised_answer_count=0, public_answer=False))
+        path.write_text(json.dumps(data), encoding='utf-8')
+        rendered = self.request()[2]
+        self.assertIn('Сначала проверьте DNS', rendered)
+        self.assertIn('&lt;wan&gt;', rendered)
+        self.assertNotIn('<wan>', rendered)
         data['domain'] = 'example.ru'
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])

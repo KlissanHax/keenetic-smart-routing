@@ -31,8 +31,31 @@ def parse_response(data, name, qtype, ident):
     expected = question(name, qtype)
     if response_id != ident or not flags & 0x8000 or flags & 0x7800 or qd != 1 or data[12:12 + len(expected)].lower() != expected:
         raise ValueError('mismatched DNS response')
-    return {'rcode': flags & 15, 'truncated': bool(flags & 0x0200), 'advertised_answer_count': an,
-            'answers_validated': False}
+    from dns_answers import parse_response as parse_addresses
+    parsed = parse_addresses(data, name, ident, qtype)
+    addresses = [ipaddress.ip_address(a) for a in parsed['addresses']]
+    public = bool(addresses) and all(ip.is_global and not ip.is_multicast for ip in addresses)
+    return dict(rcode=parsed['rcode'], truncated=parsed['truncated'], advertised_answer_count=an,
+                public_answer=public, answers_validated=False)
+
+
+def dns_advice(results):
+    # Saved reports are untrusted. Never act on a diagnosis supplied by a file.
+    if len(results) != 2 or results[0].get('interface') == results[1].get('interface'):
+        return None
+    for negative, positive in (results, results[::-1]):
+        if 'error' in negative or 'error' in positive:
+            return None
+        a, b = negative.get('result', {}), positive.get('result', {})
+        count = b.get('advertised_answer_count')
+        if (a.get('truncated') is False and b.get('truncated') is False
+                and a.get('rcode') == 3 and a.get('public_answer') is False
+                and type(b.get('rcode')) is int and b['rcode'] == 0
+                and b.get('public_answer') is True and type(count) is int and 1 <= count <= 128):
+            return dict(state='dns_path_disagreement', nxdomain_interface=negative['interface'],
+                        address_interface=positive['interface'], automatic_route_change=False,
+                        blocking_confirmed=False)
+    return None
 
 
 def measure_one(interface, resolver, name, qtype):
@@ -67,8 +90,8 @@ def compare(name, resolver, interfaces, qtype=1):
             results.append({'interface': interface, 'error': type(exc).__name__})
     return {'domain': name, 'resolver': str(address), 'created_at': datetime.now(timezone.utc).isoformat(),
             'question_type': 'A' if qtype == 1 else 'AAAA',
-            'results': results, 'network_changes': False,
-            'note': ('Unencrypted DNS replies are not authenticated; answer records, actual egress, '
+            'results': results, 'dns_advice': dns_advice(results), 'network_changes': False,
+            'note': ('Unencrypted DNS replies are not authenticated; address ownership, actual egress, '
                      'VPN health and censorship are not established. No TCP fallback is performed.')}
 
 

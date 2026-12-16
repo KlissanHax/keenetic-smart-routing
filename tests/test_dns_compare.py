@@ -6,6 +6,29 @@ import dns_compare
 
 
 class DnsCompareTests(unittest.TestCase):
+    def test_public_cname_against_nxdomain_is_dns_only(self):
+        name = 'www.example.org'
+        def reply(code, answers, body):
+            wire = struct.pack('!HHHHHH', 10, 0x8180 | code, 1, answers, 0, 0)
+            return dns_compare.parse_response(wire + dns_compare.question(name, 1) + body, name, 1, 10)
+        alias = b'\x03cdn\x07example\x03net\0'
+        cname = b'\xc0\x0c' + struct.pack('!HHIH', 5, 1, 90, len(alias)) + alias
+        record = alias + struct.pack('!HHIH', 1, 1, 90, 4)
+        wan = dict(interface='wan', result=reply(0, 2, cname + record + bytes([1, 1, 1, 1])))
+        vpn = dict(interface='vpn', result=reply(3, 0, b''))
+        for rows in ([wan, vpn], [vpn, wan]):
+            result = dns_compare.dns_advice(rows)
+            self.assertEqual(result['nxdomain_interface'], 'vpn')
+            self.assertEqual(result['address_interface'], 'wan')
+            self.assertFalse(result['automatic_route_change'])
+            self.assertFalse(result['blocking_confirmed'])
+        for response in (reply(0, 0, b''), reply(0, 1, cname),
+                         reply(0, 2, cname + record + bytes([192, 168, 1, 1])),
+                         dict(wan['result'], truncated=True), dict(wan['result'], rcode=2)):
+            self.assertIsNone(dns_compare.dns_advice([dict(wan, result=response), vpn]))
+        self.assertIsNone(dns_compare.dns_advice([wan, dict(vpn, error='TimeoutError')]))
+        self.assertIsNone(dns_compare.dns_advice([wan, dict(vpn, interface='wan')]))
+
     def test_transaction_question_and_truncation_are_checked(self):
         q = dns_compare.question('example.com', 1)
         packet = struct.pack('!HHHHHH', 10, 0x8383, 1, 0, 0, 0) + q

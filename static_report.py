@@ -548,6 +548,16 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
         dns_section = '<section><h2>Сохранённое сравнение DNS</h2><p>Не удалось прочитать результат.</p></section>'
     elif dns_comparison is not None:
         observations = []
+        from dns_compare import dns_advice
+        advice = dns_advice(dns_comparison['results'])
+        guidance = ''
+        if advice:
+            guidance = ('<p><strong>Сначала проверьте DNS.</strong> Через <code>' +
+                        text(advice['nxdomain_interface']) + '</code> сервер вернул NXDOMAIN '
+                        '(имя не найдено), а через <code>' + text(advice['address_interface']) +
+                        '</code> тот же сервер вернул публичный адрес. Повторите проверку через защищённый DNS. '
+                        'Если сайт с правильным адресом работает напрямую, достаточно исправить DNS для домена. '
+                        'Добавлять его в VPN по этому признаку не нужно.</p>')
         for item in dns_comparison['results']:
             if 'error' in item:
                 status = 'ошибка: ' + item['error']
@@ -559,7 +569,7 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                        text(dns_comparison['question_type']) + '), резолвер: ' + text(dns_comparison['resolver']) +
                        ', время: ' + text(dns_comparison['created_at']) +
                        '. Результат из локального файла, самостоятельно панель его не проверяла. '
-                       'Данные ответа и фактический путь не подтверждены.</p><ul>' + ''.join(observations) + '</ul></section>')
+                       'Данные ответа и фактический путь не подтверждены.</p><ul>' + ''.join(observations) + '</ul>' + guidance + '</section>')
     if overlap_review is not None:
         rows = []
         for overlap in overlap_review['overlaps']:
