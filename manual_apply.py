@@ -104,7 +104,14 @@ class ControlCheckFailed(ValueError):
 def check_controls(options, domain, expected=None, *, now=None):
     """Rebuild the verdict from a local paired series. Never trust its saved label."""
     from control_review import DeferredCandidate, review_candidate
-    path, context, first, second = options
+    path, context, first, second, *dns = options
+    if dns:
+        from dns_compare import dns_proposal_guard, read_dns_comparison
+        dns_path, dns_digest = dns
+        comparison = read_dns_comparison(Path(dns_path), expected=dns_digest)
+        moment = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
+        if comparison['domain'] != domain or dns_proposal_guard(comparison, domain, (first, second), moment):
+            raise ControlCheckFailed('Review DNS answers for the selected domain and interfaces before adding a route.')
     raw = read_bounded_file(Path(path), 512 * 1024, require_stable=True)
     digest = hashlib.sha256(raw).hexdigest()
     if expected is not None and digest != expected:
@@ -385,6 +392,8 @@ def main():
     parser.add_argument('--expected-proposal-sha256', help='bind a manual addition to an independently reviewed preview')
     parser.add_argument('--require-controls', nargs=4, metavar=('FILE', 'CONTEXT', 'WAN', 'VPN'),
                         help='re-evaluate a trusted local target and control series')
+    parser.add_argument('--require-dns', nargs=2, metavar=('FILE', 'SHA256'),
+                        help='require this exact DNS comparison with the paired controls')
     parser.add_argument('--expected-series-sha256', help='paired file digest from strict preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
     mode = parser.add_mutually_exclusive_group()
@@ -398,6 +407,10 @@ def main():
     parser.add_argument('--result', type=Path, help='trusted JSON result of the addition or removal')
     args = parser.parse_args()
     try:
+        if args.require_dns:
+            if not args.require_controls or not re.fullmatch('[a-f0-9]{64}', args.require_dns[1]):
+                parser.error('DNS comparison requires controls and the reviewed SHA256')
+            args.require_controls.extend(args.require_dns)
         if args.cleanup_route is not None:
             if not args.require_cleanup or args.cleanup_route != args.interface:
                 parser.error('cleanup route must match the selected Keenetic interface')

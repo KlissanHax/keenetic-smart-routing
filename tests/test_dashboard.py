@@ -464,6 +464,45 @@ class DashboardTests(unittest.TestCase):
         self.log.write_text('')
         self.assertIn('Строгая проверка пройдена', preview())
         token = self.server.pending_proposal[0]
+        dns_path = root / 'dns-check.json'
+        self.server.dns_result_path = dns_path
+        report = dict(domain='new.example', question_type='A', resolver='9.9.9.9',
+                      created_at=now.isoformat(), network_changes=False,
+                      results=[dict(interface=i, result=dict(rcode=code, public_answer=code == 0,
+                                    advertised_answer_count=1 if not code else 0,
+                                    truncated=False, answers_validated=False)) for i, code in [('wan',0),('vpn',3)]])
+        dns_path.write_text(json.dumps(report))
+        self.assertIn('DNS давал разные ответы', preview())
+        self.assertIsNone(self.server.pending_proposal)
+        report['domain'] = 'another.example'
+        dns_path.write_text(json.dumps(report))
+        self.assertIn('Строгая проверка пройдена', preview())
+        token = self.server.pending_proposal[0]
+        report['domain'] = 'new.example'
+        dns_path.write_text(json.dumps(report))
+        self.assertEqual(self.request('POST', '/proposal', headers=headers, body='token=' + token)[0], 409)
+        from manual_apply import check_controls, ControlCheckFailed
+        def verify_dns():
+            return check_controls((str(path),'home','wan','vpn',str(dns_path),
+                                   hashlib.sha256(dns_path.read_bytes()).hexdigest()), 'new.example')
+        with self.assertRaises(ControlCheckFailed):
+            verify_dns()
+        report['results'][1] = dict(interface='vpn',error='TimeoutError')
+        dns_path.write_text(json.dumps(report))
+        self.assertIn('отчёт типа A', preview())
+        with self.assertRaises(ControlCheckFailed):
+            verify_dns()
+        report['results'][1] = dict(report['results'][0], interface='vpn')
+        dns_path.write_text(json.dumps(report))
+        sha = hashlib.sha256(dns_path.read_bytes()).hexdigest()
+        self.assertIn('--require-dns comparison.json ' + sha, preview())
+        self.assertEqual(verify_dns(), hashlib.sha256(path.read_bytes()).hexdigest())
+        dns_path.write_text(json.dumps(report) + ' ')
+        with self.assertRaises(ValueError):
+            check_controls((str(path),'home','wan','vpn',str(dns_path),sha), 'new.example')
+        self.server.dns_result_path = None
+        preview()
+        token = self.server.pending_proposal[0]
         paired['comparisons'][-1]['observations'][0]['attempts'] = [{'http_status': 200}]
         path.write_text(json.dumps(paired))
         self.assertEqual(self.request('POST', '/proposal', headers=headers, body='token=' + token)[0], 409)

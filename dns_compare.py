@@ -191,6 +191,96 @@ def repeat_comparison(name, resolver, interfaces, qtype, *, sleep=time.sleep, se
     return dict(rows[-1], rounds=rows, dns_series_state=series_state(rows, datetime.now(timezone.utc)))
 
 
+def read_dns_comparison(path, *, expected=None):
+    from inventory_diff import read_bounded_file
+    from manual_apply import unique_fields
+    import hashlib
+    raw = read_bounded_file(path, 65536, require_stable=True)
+    data = validate_dns_comparison(json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields))
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected is not None and digest != expected:
+        raise ValueError('DNS comparison changed')
+    data['source_sha256'] = digest
+    data.pop('dns_series_state', None)
+    if 'rounds' in data:
+        rows = data['rounds']
+        if not isinstance(rows, list) or len(rows) != 3:
+            raise ValueError('invalid DNS history')
+        for row in rows:
+            validate_dns_comparison(row)
+            if 'rounds' in row:
+                raise ValueError('nested comparison')
+        if any(data[k] != rows[-1][k] for k in ('domain','resolver','created_at','question_type','results')):
+            raise ValueError('different last DNS measurement')
+        data['dns_series_state'] = series_state(rows, datetime.now(timezone.utc))
+    return data
+
+
+def validate_dns_comparison(data):
+    if (not isinstance(data, dict) or data.get('network_changes') is not False
+            or data.get('question_type') not in ('A', 'AAAA') or not isinstance(data.get('created_at'), str)
+            or len(data['created_at']) > 40 or domain_name(data.get('domain')) != data['domain']
+            or not isinstance(data.get('results'), list) or len(data['results']) != 2):
+        raise ValueError('invalid DNS comparison')
+    for item in data['results']:
+        if not isinstance(item, dict) or not isinstance(item.get('interface'), str) or not 1 <= len(item['interface']) <= 15:
+            raise ValueError('invalid DNS observation')
+        if 'tls_error' in item and (not isinstance(item['tls_error'], str)
+                or len(item['tls_error']) > 80 or 'tls_result' in item):
+            raise ValueError('invalid secure response')
+        if 'tls_result' in item:
+            tls = item['tls_result']
+            if (not isinstance(tls, dict) or type(tls.get('rcode')) is not int
+                    or not 0 <= tls['rcode'] <= 15 or type(tls.get('public_answer')) is not bool
+                    or type(tls.get('truncated')) is not bool or tls.get('answers_validated') is not False
+                    or type(tls.get('advertised_answer_count')) is not int
+                    or not 0 <= tls['advertised_answer_count'] <= 128
+                    or tls['public_answer'] and (tls['rcode'] or tls['truncated'] or not tls['advertised_answer_count'])):
+                raise ValueError('invalid secure response')
+        if 'error' in item:
+            if not isinstance(item['error'], str) or len(item['error']) > 80:
+                raise ValueError('invalid DNS error')
+        else:
+            result = item.get('result')
+            if (not isinstance(result, dict) or not isinstance(result.get('rcode'), int) or isinstance(result['rcode'], bool)
+                    or not 0 <= result['rcode'] <= 15 or not isinstance(result.get('truncated'), bool)
+                    or result.get('answers_validated') is not False):
+                raise ValueError('invalid DNS response')
+    if not isinstance(data.get('resolver'), str):
+        raise ValueError('invalid resolver')
+    resolver = ipaddress.ip_address(data['resolver'])
+    if resolver.version != 4 or not resolver.is_global or resolver.is_multicast:
+        raise ValueError('invalid resolver')
+    return data
+
+
+def dns_proposal_guard(comparison, name, interfaces, now):
+    """Use a linked DNS report only as a reason to defer, never as approval."""
+    if comparison['domain'] != name:
+        return None
+    if {r['interface'] for r in comparison['results']} != set(interfaces):
+        return 'dns_interfaces'
+    stamp = datetime.fromisoformat(comparison['created_at'])
+    if stamp.utcoffset() is None or not 0 <= (now - stamp).total_seconds() <= 3600:
+        return 'dns_expired'
+    if comparison.get('dns_series_state') == 'expired':
+        return 'dns_expired'
+    incomplete = comparison['question_type'] != 'A'
+    for row in comparison.get('rounds', [comparison]):
+        if dns_advice(row['results']):
+            return 'dns_difference'
+        for item in row['results']:
+            udp = item.get('result', {})
+            if udp.get('rcode') == 3 and not udp.get('truncated') and item.get('tls_result', {}).get('public_answer'):
+                return 'dns_difference'
+            count = udp.get('advertised_answer_count')
+            if ('error' in item or udp.get('public_answer') is not True or udp.get('rcode') != 0
+                    or udp.get('truncated') is not False or type(count) is not int or not 1 <= count <= 128
+                    or 'tls_error' in item or 'tls_result' in item and item['tls_result']['public_answer'] is not True):
+                incomplete = True
+    return 'dns_incomplete' if incomplete else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('domain')

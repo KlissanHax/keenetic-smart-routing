@@ -37,6 +37,7 @@ from verify_import import verify as verify_import, snapshot_source, timestamps_o
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
 from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
+from dns_compare import read_dns_comparison, dns_proposal_guard
 from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, unique_fields, check_proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
 from html import escape
@@ -403,63 +404,6 @@ def read_maintenance_report(path, now, data=None):
             'snapshot_fingerprint': fingerprint, 'needs_repeat': needs_repeat}
 
 
-def read_dns_comparison(path):
-    from dns_compare import series_state
-    raw = read_bounded_file(path, 65536, require_stable=True)
-    data = validate_dns_comparison(json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields))
-    data.pop('dns_series_state', None)
-    if 'rounds' in data:
-        rows = data['rounds']
-        if not isinstance(rows, list) or len(rows) != 3:
-            raise ValueError('invalid DNS history')
-        for row in rows:
-            validate_dns_comparison(row)
-            if 'rounds' in row:
-                raise ValueError('nested comparison')
-        if any(data[k] != rows[-1][k] for k in ('domain','resolver','created_at','question_type','results')):
-            raise ValueError('different last DNS measurement')
-        data['dns_series_state'] = series_state(rows, datetime.now(timezone.utc))
-    return data
-
-
-def validate_dns_comparison(data):
-    if (not isinstance(data, dict) or data.get('network_changes') is not False
-            or data.get('question_type') not in ('A', 'AAAA') or not isinstance(data.get('created_at'), str)
-            or len(data['created_at']) > 40 or domain_name(data.get('domain')) != data['domain']
-            or not isinstance(data.get('results'), list) or len(data['results']) != 2):
-        raise ValueError('invalid DNS comparison')
-    for item in data['results']:
-        if not isinstance(item, dict) or not isinstance(item.get('interface'), str) or not 1 <= len(item['interface']) <= 15:
-            raise ValueError('invalid DNS observation')
-        if 'tls_error' in item and (not isinstance(item['tls_error'], str)
-                or len(item['tls_error']) > 80 or 'tls_result' in item):
-            raise ValueError('invalid secure response')
-        if 'tls_result' in item:
-            tls = item['tls_result']
-            if (not isinstance(tls, dict) or type(tls.get('rcode')) is not int
-                    or not 0 <= tls['rcode'] <= 15 or type(tls.get('public_answer')) is not bool
-                    or type(tls.get('truncated')) is not bool or tls.get('answers_validated') is not False
-                    or type(tls.get('advertised_answer_count')) is not int
-                    or not 0 <= tls['advertised_answer_count'] <= 128
-                    or tls['public_answer'] and (tls['rcode'] or tls['truncated'] or not tls['advertised_answer_count'])):
-                raise ValueError('invalid secure response')
-        if 'error' in item:
-            if not isinstance(item['error'], str) or len(item['error']) > 80:
-                raise ValueError('invalid DNS error')
-        else:
-            result = item.get('result')
-            if (not isinstance(result, dict) or not isinstance(result.get('rcode'), int) or isinstance(result['rcode'], bool)
-                    or not 0 <= result['rcode'] <= 15 or not isinstance(result.get('truncated'), bool)
-                    or result.get('answers_validated') is not False):
-                raise ValueError('invalid DNS response')
-    if not isinstance(data.get('resolver'), str):
-        raise ValueError('invalid resolver')
-    resolver = ipaddress.ip_address(data['resolver'])
-    if resolver.version != 4 or not resolver.is_global or resolver.is_multicast:
-        raise ValueError('invalid resolver')
-    return data
-
-
 def read_dns_answers(path):
     data = json.loads(read_bounded_file(path, 65536).decode('utf-8-sig'))
     if (not isinstance(data, dict) or data.get('network_changes') is not False
@@ -573,6 +517,10 @@ def read_connection_delta(path):
 
 def deferred_message(reason):
     return {
+        'dns_difference': 'DNS давал разные ответы. Сначала проверьте доступ с защищённым DNS по прямому подключению. Затем повторите сравнение.',
+        'dns_incomplete': 'Для сверки IPv4 нужен отчёт типа A с публичным адресом на обоих подключениях. Повторите сравнение DNS.',
+        'dns_interfaces': 'Сравнение DNS относится к другим подключениям. Проверьте выбранные интерфейсы.',
+        'dns_expired': 'Сравнение DNS устарело. Повторите проверку имени.',
         'context': 'Проверьте метку сети и наличие контрольной серии.',
         'incomplete': 'Нужны три завершённые пары замеров сайта и контрольного адреса.',
         'domain': 'Замеры относятся к другому домену. Проверьте выбранное имя.',
@@ -1830,6 +1778,15 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         data = json.loads(payload)
         name = data['domain']
+        dns_record = None
+        if server.dns_result_path is not None:
+            dns_record = read_dns_comparison(server.dns_result_path)
+            if dns_record['domain'] != name:
+                dns_record = None
+        if dns_record is not None:
+            reason = dns_proposal_guard(dns_record, name, server.required_controls[1:], datetime.now(timezone.utc))
+            if reason:
+                raise DeferredCandidate(reason)
         raw_series = read_bounded_file(server.confirmation_path, 65536, require_stable=True)
         series = json.loads(raw_series.decode('utf-8-sig'), object_pairs_hook=unique_fields)
         verdict = review_candidate(series, name, *server.required_controls, datetime.now(timezone.utc).isoformat())
@@ -1863,8 +1820,8 @@ class Handler(BaseHTTPRequestHandler):
                         or row.get('latest_includes_2xx') is not False
                         or row.get('last_result') not in ('tcp_error', 'tls_error', 'http_issue_needs_review')):
                     raise DeferredCandidate('history')
-        return (proposal_digest([manifest, first, current, data]), hashlib.sha256(raw_series).hexdigest(),
-                verdict['evidence_deadline_utc'])
+        return (proposal_digest([manifest, first, current, data, dns_record]), hashlib.sha256(raw_series).hexdigest(),
+                verdict['evidence_deadline_utc'], dns_record['source_sha256'] if dns_record else None)
 
     def decisions(self, digest, form=None):
         from audit_report import collect
@@ -2366,11 +2323,20 @@ class Handler(BaseHTTPRequestHandler):
                         verification_html += '<p>Не удалось разобрать операцию; повтор команды и автоматический откат не разрешены.</p>'
             except (OSError, UnicodeError, ValueError, TypeError):
                 verification_html = '<p>Не удалось сверить снимки или найти указанную группу; результат неизвестен.</p>'
+        if proposal_text and self.server.dns_result_path is not None and not self.server.required_controls:
+            try:
+                dns_record = read_dns_comparison(self.server.dns_result_path)
+                reason = dns_proposal_guard(dns_record, json.loads(proposal_text)['domain'],
+                                            [i['interface'] for i in dns_record['results']], datetime.now(timezone.utc))
+                if reason:
+                    candidate_guard_html += '<p><strong>Перед добавлением.</strong> ' + deferred_message(reason) + '</p>'
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                candidate_guard_html += '<p>Сравнение DNS недоступно. Проверьте имя перед ручным добавлением.</p>'
         if proposal_text and self.server.required_controls:
             self.server.control_stamp = None
             try:
                 self.server.control_stamp = self.checked_evidence(proposal_text)
-                _, digest, deadline = self.server.control_stamp
+                _, digest, deadline, dns_digest = self.server.control_stamp
                 candidate_guard_html += (
                     '<p>Строгая проверка пройдена для ручного просмотра. Причина отказа пока неизвестна.</p>'
                     '<p>Замеры действительны до <time datetime="' + deadline + '">' +
@@ -2395,6 +2361,10 @@ class Handler(BaseHTTPRequestHandler):
             preview_command = 'python3 manual_apply.py --proposal proposal.json'
             if self.server.required_controls:
                 preview_command += ' --require-controls paired.json ' + ' '.join(self.server.required_controls)
+                if dns_digest:
+                    preview_command += ' --require-dns comparison.json ' + dns_digest
+                    candidate_guard_html += ('<p>Для сверки нужен тот же файл сравнения DNS. '
+                                             'В команде он обозначен как comparison.json.</p>')
             self.server.pending_proposal = (download_token, proposal_text, time.monotonic())
             candidate_guard_html += (
                 '<h2>Сверка с роутером</h2><p>Файл содержит выбранный домен и параметры группы. '
