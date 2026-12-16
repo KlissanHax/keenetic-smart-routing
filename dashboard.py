@@ -811,6 +811,38 @@ def progress_bar(label, recorded, total):
             '</progress></label></div>')
 
 
+def configuration_status(path, now):
+    """Render a local advisory only. The writer always rechecks the router independently."""
+    heading = '<h2>Настройки после перезагрузки</h2>'
+    areas = {'dns': 'служба DNS', 'lists': 'списки доменов', 'other': 'другие настройки',
+             'order': 'порядок разделов'}
+    messages = {'match': 'При проверке текущие и загрузочные настройки совпали.',
+                'different': 'Обнаружены различия. После перезагрузки часть настроек может измениться.',
+                'unavailable': 'Не удалось прочитать обе конфигурации. Проверьте поддержку команд на роутере.',
+                'unstable': 'Во время чтения настройки менялись. Повторите проверку позже.'}
+    try:
+        raw = read_bounded_file(path, 1024, require_stable=True)
+        data = json.loads(raw.decode('ascii'), object_pairs_hook=unique_fields)
+        if (not isinstance(data, dict) or set(data) != {'version', 'created_at', 'configuration', 'sections', 'network_changes'}
+                or type(data['version']) is not int or data['version'] != 1 or data['network_changes'] is not False):
+            raise ValueError()
+        state, sections = data['configuration'], data['sections']
+        if (state not in messages or not isinstance(sections, list) or len(sections) != len(set(sections))
+                or any(name not in areas for name in sections) or bool(sections) != (state == 'different')
+                or 'order' in sections and len(sections) != 1):
+            raise ValueError()
+        stamp = datetime.fromisoformat(data['created_at'])
+        if stamp.tzinfo != timezone.utc or not 0 <= (now - stamp).total_seconds() <= 900:
+            return heading + '<p>Проверьте время и повторите сверку. Для панели нужен отчёт за последние 15 минут.</p>'
+        note = messages[state]
+        if sections:
+            note += ' Где проверить — ' + ', '.join(areas[key] for key in sections) + '. Не сохраняйте чужие правки.'
+        return (heading + '<p>' + note + '</p><small>Проверено ' + stamp.strftime('%Y-%m-%d %H:%M UTC') +
+                '. Сохранённый отчёт не разрешает запись. Перед изменением сканер сверит настройки заново.</small>')
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
+        return heading + '<p>Не удалось проверить отчёт. Получите новую сводку на роутере.</p>'
+
+
 def queue_status(path, fingerprint, now):
     """Render the most recent saved milestone without claiming the worker is alive."""
     labels = {'checking': 'Начата проверка части списка', 'reports_complete': 'Проверка завершена',
@@ -917,6 +949,7 @@ class Dashboard(HTTPServer):
         self.cleanup_review = None
         self.sequence_preview = None
         self.queue_status_path = None
+        self.configuration_status_path = None
         self.calendar_path = None
         self.pending_decisions = None
         self.protect_file = None
@@ -1337,6 +1370,8 @@ class Handler(BaseHTTPRequestHandler):
                 sequence_html += (preview_html if fingerprint == snapshot['fingerprint'] else
                                   '<p>Снимок изменён. Очередь при запуске панели устарела.</p>')
             recovery, recovery_message = None, ''
+            if self.server.configuration_status_path is not None:
+                sequence_html += configuration_status(self.server.configuration_status_path, datetime.now(timezone.utc))
             if self.server.queue_status_path is not None:
                 sequence_html += queue_status(self.server.queue_status_path, snapshot['fingerprint'],
                                               datetime.now(timezone.utc))
@@ -2534,6 +2569,7 @@ def main():
     parser.add_argument('--schedule-file', type=Path, help='optional calendar for read-only preview')
     parser.add_argument('--protect-file', type=Path, help='local protected domains for cleanup decisions')
     parser.add_argument('--queue-status', type=Path, help='optional saved queue-status.json for maintenance')
+    parser.add_argument('--configuration-status', type=Path, help='optional summary from save_guard.py --out')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
@@ -2553,6 +2589,8 @@ def main():
         parser.error("refresh must be 0 or between 30 and 300 seconds")
     if args.control_dir is not None and args.log is None and not args.from_log:
         parser.error('control requires the observer log')
+    if args.configuration_status and not args.inventory_full:
+        parser.error('configuration status requires --inventory-full')
     if args.inventory_before is not None and args.inventory_full is None:
         parser.error('before snapshot requires --inventory-full')
     if args.managed_declaration is not None and (args.inventory_before is None or args.inventory_full is None):
@@ -2586,6 +2624,7 @@ def main():
     server.cleanup_review = args.cleanup_review
     server.sequence_preview = sequence
     server.queue_status_path = args.queue_status
+    server.configuration_status_path = args.configuration_status
     server.protect_file = args.protect_file
     server.calendar_path = args.schedule_file
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)

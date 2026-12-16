@@ -17,6 +17,20 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_configuration_summary_integrated_in_maintenance(self):
+        from demo_dashboard import demo_files
+        root = Path(self.temp.name)
+        now = datetime.now(timezone.utc)
+        self.server.inventory_full_path, _ = demo_files(root, now)
+        path = root / 'settings.json'
+        self.server.configuration_status_path = path
+        path.write_text(json.dumps(dict(version=1, created_at=now.isoformat(), configuration='different',
+                                        network_changes=False, sections=['dns'])))
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('служба DNS', page)
+        self.assertIn('Не сохраняйте чужие правки', page)
+        self.assertNotIn('настройки совпали', page)
+
     def test_decision_sheet_bound_to_report_and_allowed_choices(self):
         from demo_dashboard import demo_files
         root = Path(self.temp.name) / 'decisions'

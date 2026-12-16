@@ -1,4 +1,6 @@
 import os
+import json
+from datetime import datetime, timedelta, timezone
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +21,32 @@ def config(present=False, extra=b'', agent=b'cli'):
 
 
 class SaveGuardTests(unittest.TestCase):
+    def test_section_summary_omits_raw_data_and_fingerprints(self):
+        from save_guard import report
+        from dashboard import configuration_status
+        baseline = config()
+        for contents, categories in ((config(extra=b'    https private.example\n'), ['dns']),
+                                     (config(True), ['lists']),
+                                     (config(extra=b'interface Other\n'), ['other']),
+                                     (baseline, [])):
+            with patch('save_guard._read', side_effect=[contents, baseline]*2):
+                result = report()
+            self.assertEqual(result['sections'], categories)
+            self.assertNotIn('example', json.dumps(result))
+            self.assertEqual(set(result), {'version','configuration','sections','created_at','network_changes'})
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'status.json'
+            path.write_text(json.dumps(result))
+            self.assertIn('совпали', configuration_status(path, now))
+            self.assertNotIn('совпали', configuration_status(path, now + timedelta(minutes=16)))
+            for change in (dict(network_changes=True), dict(sections=['dns']), dict(version=True),
+                           dict(extra='sensitive'), dict(created_at=None), dict(configuration='<script>')):
+                path.write_text(json.dumps(dict(result, **change)))
+                page = configuration_status(path, now)
+                self.assertIn('Не удалось проверить отчёт', page)
+                self.assertNotIn('<script>', page)
+
     def test_comparison_ignores_only_metadata(self):
         baseline = config()
         alt = config(agent=b'other').replace(b'\n', b'\r\n') + b'\x1b[K'
