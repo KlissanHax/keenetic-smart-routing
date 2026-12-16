@@ -29,6 +29,40 @@ class DnsCompareTests(unittest.TestCase):
         self.assertIsNone(dns_compare.dns_advice([wan, dict(vpn, error='TimeoutError')]))
         self.assertIsNone(dns_compare.dns_advice([wan, dict(vpn, interface='wan')]))
 
+    def test_serial_dns_history(self):
+        from datetime import datetime, timedelta, timezone
+        from dashboard import read_dns_comparison
+        import tempfile
+        import json
+        from pathlib import Path
+        now = datetime.now(timezone.utc)
+        common = dict(answers_validated=False, truncated=False)
+        good = dict(interface='direct', result=dict(common, rcode=0, public_answer=True, advertised_answer_count=1))
+        bad = dict(interface='tunnel', result=dict(common, rcode=3, public_answer=False, advertised_answer_count=0))
+        rows = [dict(domain='example.org', resolver='1.1.1.1', question_type='A', network_changes=False,
+                     created_at=(now-timedelta(minutes=m)).isoformat(), results=order)
+                for m, order in [(10,[good,bad]),(5,[bad,good]),(0,[good,bad])]]
+        waits = []
+        with patch('dns_compare.compare', side_effect=rows) as measure:
+            data = dns_compare.repeat_comparison('example.org','1.1.1.1',['direct','tunnel'],1,sleep=waits.append)
+        self.assertEqual(waits,[300,300])
+        self.assertEqual(measure.call_args_list[1].args[2], ['tunnel','direct'])
+        self.assertEqual(data['dns_series_state'],'consistent_difference')
+        self.assertEqual(dns_compare.series_state(rows,now+timedelta(hours=1)),'expired')
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/'history.json'
+            path.write_text(json.dumps(data))
+            self.assertEqual(read_dns_comparison(path)['dns_series_state'],'consistent_difference')
+            rows[1]['results'] = [dict(interface='tunnel',error='TimeoutError'), good]
+            path.write_text(json.dumps(data))
+            self.assertEqual(read_dns_comparison(path)['dns_series_state'],'unstable_difference')
+            rows[1]['resolver']='8.8.8.8'
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                read_dns_comparison(path)
+        with self.assertRaises(ValueError):
+            dns_compare.series_state([rows[0]]*3,now)
+
     def test_transaction_question_and_truncation_are_checked(self):
         q = dns_compare.question('example.com', 1)
         packet = struct.pack('!HHHHHH', 10, 0x8383, 1, 0, 0, 0) + q

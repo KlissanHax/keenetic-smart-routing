@@ -558,6 +558,15 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                         '</code> тот же сервер вернул публичный адрес. Повторите проверку через защищённый DNS. '
                         'Если сайт с правильным адресом работает напрямую, достаточно исправить DNS для домена. '
                         'Добавлять его в VPN по этому признаку не нужно.</p>')
+        series = dns_comparison.get('dns_series_state')
+        if series == 'consistent_difference':
+            guidance = '<p>Разница повторилась на одном подключении во всех трёх раундах.</p>' + guidance
+        elif series:
+            guidance = '<p>' + {
+                'expired': 'Замеры устарели или часы расходятся. Повторите проверку DNS.',
+                'unstable_difference': 'Разница в DNS непостоянна. Оставьте маршруты без изменений и проверьте позже.',
+                'inconclusive': 'Серия не выявила устойчивого расхождения NXDOMAIN и публичного адреса.'
+            }[series] + '</p>'
         for item in dns_comparison['results']:
             if 'error' in item:
                 status = 'ошибка: ' + item['error']

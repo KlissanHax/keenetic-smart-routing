@@ -6,6 +6,7 @@ import json
 import secrets
 import socket
 import struct
+import time
 
 from export_selection import domain_name
 
@@ -95,6 +96,48 @@ def compare(name, resolver, interfaces, qtype=1):
                      'VPN health and censorship are not established. No TCP fallback is performed.')}
 
 
+def series_state(series, now):
+    """Derive a DNS-only hint from three independent observations, never a route decision."""
+    from confirmation import _time
+    if not isinstance(series, list) or len(series) != 3:
+        raise ValueError('expected three comparisons')
+    previous = scope = None
+    directions = []
+    for row in series:
+        if not isinstance(row, dict) or row.get('network_changes') is not False:
+            raise ValueError('invalid comparison')
+        stamp = _time(row.get('created_at'))
+        if not 0 <= (now - stamp).total_seconds() <= 3600:
+            return 'expired'
+        if previous is not None and (stamp - previous).total_seconds() < 300:
+            raise ValueError('observations too close or reversed')
+        previous = stamp
+        results = row.get('results')
+        if not isinstance(results, list) or len(results) != 2 or not all(isinstance(i, dict) for i in results):
+            raise ValueError('invalid observations')
+        current = (row.get('domain'), row.get('resolver'), row.get('question_type'),
+                   tuple(sorted(i['interface'] for i in results)))
+        if scope is not None and current != scope:
+            raise ValueError('mixed observations')
+        scope = current
+        advice = dns_advice(results)
+        directions.append(advice['nxdomain_interface'] if advice else None)
+    if all(directions) and len(set(directions)) == 1:
+        return 'consistent_difference'
+    if any(directions):
+        return 'unstable_difference'
+    return 'inconclusive'
+
+
+def repeat_comparison(name, resolver, interfaces, qtype, *, sleep=time.sleep):
+    rows = []
+    for index in range(3):
+        if index:
+            sleep(300)
+        rows.append(compare(name, resolver, interfaces[::-1] if index == 1 else interfaces, qtype))
+    return dict(rows[-1], rounds=rows, dns_series_state=series_state(rows, datetime.now(timezone.utc)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('domain')
@@ -102,9 +145,11 @@ def main():
     parser.add_argument('first_interface')
     parser.add_argument('second_interface')
     parser.add_argument('--type', choices=('A', 'AAAA'), default='A')
+    parser.add_argument('--repeat', action='store_true', help='three serial comparisons five minutes apart')
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.domain, args.resolver, [args.first_interface, args.second_interface],
+        run = repeat_comparison if args.repeat else compare
+        print(json.dumps(run(args.domain, args.resolver, [args.first_interface, args.second_interface],
                                  1 if args.type == 'A' else 28), ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:
         parser.exit(1, 'DNS comparison failed: %s\n' % exc)

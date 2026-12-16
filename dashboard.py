@@ -404,8 +404,25 @@ def read_maintenance_report(path, now, data=None):
 
 
 def read_dns_comparison(path):
-    raw = read_bounded_file(path, 65536)
-    data = json.loads(raw.decode('utf-8-sig'))
+    from dns_compare import series_state
+    raw = read_bounded_file(path, 65536, require_stable=True)
+    data = validate_dns_comparison(json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields))
+    data.pop('dns_series_state', None)
+    if 'rounds' in data:
+        rows = data['rounds']
+        if not isinstance(rows, list) or len(rows) != 3:
+            raise ValueError('invalid DNS history')
+        for row in rows:
+            validate_dns_comparison(row)
+            if 'rounds' in row:
+                raise ValueError('nested comparison')
+        if any(data[k] != rows[-1][k] for k in ('domain','resolver','created_at','question_type','results')):
+            raise ValueError('different last DNS measurement')
+        data['dns_series_state'] = series_state(rows, datetime.now(timezone.utc))
+    return data
+
+
+def validate_dns_comparison(data):
     if (not isinstance(data, dict) or data.get('network_changes') is not False
             or data.get('question_type') not in ('A', 'AAAA') or not isinstance(data.get('created_at'), str)
             or len(data['created_at']) > 40 or domain_name(data.get('domain')) != data['domain']
@@ -1736,7 +1753,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.dns_result_path is not None:
                 try:
                     dns_comparison = read_dns_comparison(self.server.dns_result_path)
-                except (OSError, ValueError, UnicodeError, TypeError):
+                except (OSError, ValueError, UnicodeError, TypeError, RecursionError, OverflowError):
                     dns_comparison = False
             if self.server.dns_answers_path is not None:
                 try:
