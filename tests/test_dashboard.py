@@ -1787,6 +1787,8 @@ class DashboardTests(unittest.TestCase):
         code, _, page = self.request('POST', '/selection', headers=headers,
                                      body='token=' + token + '&manual_domain=new.example&target_group=vpn')
         self.assertEqual(code, 200)
+        self.assertIn('dns_compare.py new.example 9.9.9.9 WAN_IF VPN_IF', page)
+        self.assertIn('--dns-result comparison.json', page)
         self.assertIn('confirmation_runner.py new.example WAN_IF VPN_IF', page)
         self.assertIn('--browser-confirm --panel-identity UID GID', page)
         self.assertIn('ожидаемые изменения совпали', page)

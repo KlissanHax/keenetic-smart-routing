@@ -125,6 +125,18 @@ class Handler(BaseHTTPRequestHandler):
                                     'через оба подключения. Проверка может занять несколько часов. Правила VPN '
                                     'не меняются. Для остановки создайте файл STOP в папке состояния.',
                                     'Проверить сейчас')
+        if view.get('kind') == 'dns':
+            rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(view[field]) + '</dd>'
+                           for field, label in [('domain', 'Проверяемое имя'), ('record', 'Тип записи'),
+                                                ('resolver', 'Сервер DNS'), ('first', 'Первый путь'),
+                                                ('second', 'Второй путь')])
+            count = (6 if view['repeat'] else 2) * (2 if view['secure'] else 1)
+            rows += '<dt>Максимум запросов</dt><dd>' + str(count) + '</dd>'
+            method = 'Обычный DNS и DNS с проверкой сертификата.' if view['secure'] else 'Только обычный DNS.'
+            timing = 'Три раунда с паузами по пять минут.' if view['repeat'] else 'Один раунд.'
+            return self.show_choice('Сравнить ответы DNS?', rows, method + ' ' + timing +
+                                    ' Сервер увидит имя сайта. Сканер не откроет сайт и не изменит маршруты.',
+                                    'Проверить сейчас')
         if view.get('kind') == 'domain':
             rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(view[field]) + '</dd>'
                            for field, label in [('domain', 'Проверяемый домен'), ('control', 'Контрольный сайт'),
@@ -214,6 +226,16 @@ def parse_view(raw):
                 or not isinstance(data['digest'], str) or not re.fullmatch('[a-f0-9]{64}', data['digest'])):
             raise ValueError('invalid queue')
         return data
+    if isinstance(data, dict) and data.get('kind') == 'dns':
+        if (set(data) != {'kind','first','second','domain','resolver','record','secure','repeat'}
+                or type(data['secure']) is not bool or type(data['repeat']) is not bool
+                or data['record'] not in ('A','AAAA') or data['first'] == data['second']
+                or not all(isinstance(data[k], str) and re.fullmatch(r'[A-Za-z0-9._-]{1,15}', data[k])
+                           for k in ('first','second'))
+                or not isinstance(data['domain'], str) or not re.fullmatch(r'[a-z0-9.-]{1,253}', data['domain'])
+                or not isinstance(data['resolver'], str) or not re.fullmatch(r'[0-9.]{7,15}', data['resolver'])):
+            raise ValueError('invalid DNS query')
+        return data
     if isinstance(data, dict) and data.get('kind') == 'domain':
         if (set(data) != {'kind', 'first', 'second', 'domain', 'control'}
                 or not all(isinstance(v, str) and 1 <= len(v) <= 253 and v.isascii() and v.isprintable()
@@ -239,7 +261,7 @@ def parse_view(raw):
 
 def main():
     data = parse_view(sys.stdin.buffer.read(16385))
-    if data.get('kind') in ('batch', 'domain', 'queue', 'change') and (os.name != 'posix' or os.geteuid() == 0
+    if data.get('kind') in ('batch', 'domain', 'queue', 'change', 'dns') and (os.name != 'posix' or os.geteuid() == 0
                                         or os.getegid() == 0 or 0 in os.getgroups()):
         raise PermissionError('non-root panel required')
     with Panel(data) as server:

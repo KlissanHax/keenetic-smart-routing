@@ -2384,6 +2384,14 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>' + escape(response_warning) + '</p>' if response_warning else '')
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>'
+                           '<details><summary>Проверить ошибку DNS</summary>'
+                           '<p>Если браузер не находит адрес сайта, начните со сравнения DNS. '
+                           'Это пример команды для роутера. Укажите два интерфейса и свободные UID и GID '
+                           'для окна подтверждения. Quad9 увидит проверяемое имя.</p>'
+                           '<code style="overflow-wrap:anywhere">python3 dns_compare.py ' + escape(manual) +
+                           ' 9.9.9.9 WAN_IF VPN_IF --secure --out comparison.json --browser-confirm '
+                           '--panel-identity UID GID</code><p>Для трёх раундов добавьте --repeat. '
+                           'Передайте отчёт панели через --dns-result comparison.json.</p></details>'
                            '<details><summary>Как проверить этот сайт до добавления?</summary>'
                            '<p>Панель пока только показывает инструкцию. На роутере замените WAN_IF и VPN_IF '
                            'именами прямого и VPN-интерфейсов, UID и GID — номерами непривилегированного '

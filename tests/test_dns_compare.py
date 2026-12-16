@@ -91,6 +91,33 @@ class DnsCompareTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             dns_compare.read_exact(stream,1,0)
 
+    def test_dns_prompt_cancel_and_private_export(self):
+        import sys, tempfile, json
+        from io import StringIO
+        from contextlib import redirect_stdout, redirect_stderr
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as work, patch('confirm_change.prompt') as prompt, \
+                patch('confirm_change.require_operator'), patch('dns_compare.compare') as measure, \
+                patch('dns_compare.socket.if_nametoindex', return_value=1), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            path = Path(work)/'dns.json'
+            argv = ['dns_compare.py','site.example','9.9.9.9','wan','vpn','--secure','--out',
+                    str(path),'--browser-confirm','--panel-identity','123','123']
+            with patch.object(sys, 'argv', argv):
+                for choice in ('expired','cancel','invalid'):
+                    prompt.return_value = choice
+                    self.assertEqual(dns_compare.main(),2)
+                    measure.assert_not_called()
+                    self.assertFalse(path.exists())
+                prompt.return_value = 'confirm'
+                measure.return_value = dict(network_changes=False)
+                self.assertEqual(dns_compare.main(),0)
+                self.assertEqual(json.loads(path.read_text()),measure.return_value)
+                self.assertNotIn(str(path), str(prompt.call_args))
+                with self.assertRaises(SystemExit):
+                    dns_compare.main()
+                measure.assert_called_once()
+
     def test_transaction_question_and_truncation_are_checked(self):
         q = dns_compare.question('example.com', 1)
         packet = struct.pack('!HHHHHH', 10, 0x8383, 1, 0, 0, 0) + q

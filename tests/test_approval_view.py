@@ -50,6 +50,20 @@ class PanelTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_view(json.dumps(dict(view, **change)).encode())
 
+    def test_dns_confirmation_is_fixed(self):
+        from approval_view import parse_view
+        view = dict(kind='dns', domain='site.example', resolver='9.9.9.9', first='wan', second='vpn',
+                    record='A', secure=True, repeat=True)
+        self.server.view = parse_view(json.dumps(view).encode())
+        status, page = self.request()
+        self.assertEqual(status, 200)
+        for word in ('site.example','9.9.9.9','12</dd>','пять минут','сертификата','не откроет сайт'):
+            self.assertIn(word, page)
+        for change in (dict(domain='<script>'),dict(first='vpn'),dict(record='MX'),dict(secure=1),
+                       dict(repeat='yes'),dict(path='secret')):
+            with self.assertRaises(ValueError):
+                parse_view(json.dumps(dict(view,**change)).encode())
+
     def test_domain_view_accepts_only_preselected_values(self):
         from approval_view import parse_view
         view = dict(kind='domain', domain='site.example', control='check.example', first='wan', second='vpn')

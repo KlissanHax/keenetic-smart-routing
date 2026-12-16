@@ -8,6 +8,8 @@ import socket
 import struct
 import time
 import ssl
+import os
+from pathlib import Path
 
 from export_selection import domain_name
 
@@ -117,7 +119,7 @@ def measure_one(interface, resolver, name, qtype):
         return parse_response(sock.recv(4096), name, qtype, ident)
 
 
-def compare(name, resolver, interfaces, qtype=1, *, secure=False):
+def validate_request(name, resolver, interfaces, qtype, secure):
     import re
     name = domain_name(name)
     address = ipaddress.ip_address(resolver)
@@ -131,6 +133,11 @@ def compare(name, resolver, interfaces, qtype=1, *, secure=False):
     question(name, qtype)  # validate before any socket is opened
     for interface in interfaces:
         socket.if_nametoindex(interface)
+    return name, address
+
+
+def compare(name, resolver, interfaces, qtype=1, *, secure=False):
+    name, address = validate_request(name, resolver, interfaces, qtype, secure)
     results = []
     for interface in interfaces:
         try:
@@ -290,14 +297,41 @@ def main():
     parser.add_argument('--type', choices=('A', 'AAAA'), default='A')
     parser.add_argument('--repeat', action='store_true', help='three serial comparisons five minutes apart')
     parser.add_argument('--secure', action='store_true', help='also compare DNS over TLS on both paths')
+    parser.add_argument('--out', type=Path, help='new private report, existing files refused')
+    parser.add_argument('--browser-confirm', action='store_true')
+    parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID','GID'))
     args = parser.parse_args()
+    if args.browser_confirm != bool(args.panel_identity) or args.browser_confirm and not args.out:
+        parser.error('browser confirmation requires a panel identity and new output path')
     try:
+        if args.out and (os.path.lexists(args.out) or not args.out.parent.is_dir()):
+            raise ValueError('choose a new path in an existing directory')
+        qtype = 1 if args.type == 'A' else 28
+        interfaces = [args.first_interface, args.second_interface]
+        if args.browser_confirm:
+            from confirm_change import require_operator, prompt
+            require_operator(args.panel_identity)
+            name, address = validate_request(args.domain, args.resolver, interfaces, qtype, args.secure)
+            view = dict(kind='dns', domain=name, first=interfaces[0], second=interfaces[1],
+                        resolver=str(address), record=args.type, secure=args.secure, repeat=args.repeat)
+            if prompt(view, identity=args.panel_identity) != 'confirm':
+                print('Not confirmed. No DNS queries sent.')
+                return 2
         run = repeat_comparison if args.repeat else compare
-        print(json.dumps(run(args.domain, args.resolver, [args.first_interface, args.second_interface],
-                                 1 if args.type == 'A' else 28, secure=args.secure), ensure_ascii=False, indent=2))
+        result = run(args.domain, args.resolver, interfaces, qtype, secure=args.secure)
+        body = json.dumps(result, ensure_ascii=False, indent=2)
+        if args.out:
+            from private_file import write_private_new
+            write_private_new(args.out, body + '\n', sync=True)
+            print('Saved DNS comparison. No network settings changed.')
+        else:
+            print(body)
+        return 0
+    except KeyboardInterrupt:
+        return 130
     except (OSError, ValueError) as exc:
         parser.exit(1, 'DNS comparison failed: %s\n' % exc)
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
