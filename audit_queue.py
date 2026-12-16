@@ -14,9 +14,56 @@ import tempfile
 from audit_schedule import Schedule, dispatch, save_state
 from audit_report import export
 from compare_selected import validate_interfaces
-from inventory_diff import load_snapshot, snapshot_fingerprint
+from confirmation import _time
+from inventory_diff import load_snapshot, snapshot_fingerprint, read_bounded_file
+from manual_apply import unique_fields
+from private_file import write_private_new
 from maintenance_scan import (prepare, print_progress, run, save_report, sequence_progress,
-                              stop_marker, check_step, MAX_REPORT_BYTES)
+                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan)
+
+
+def scope(job):
+    return {key: job[key] for key in ('version', 'snapshot', 'groups', 'interfaces')}
+
+
+def saved_part(folder, index, digest):
+    raw = read_bounded_file(folder / f'batch-{index:02}.json', MAX_REPORT_BYTES, require_stable=True)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('saved part changed')
+    return raw
+
+
+def restore(folder, snapshot, result, now):
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError('invalid prior folder')
+    raw = read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
+    data = json.loads(raw.decode('ascii'), object_pairs_hook=unique_fields)
+    if (not isinstance(data, dict) or data.get('scope') != scope(result['job'])
+            or not isinstance(data.get('parts'), list)
+            or not 1 <= len(data['parts']) <= len(result['batches'])):
+        raise ValueError('incompatible saved queue')
+    parts = data['parts']
+    if {p.name for p in folder.glob('batch-*.json')} != {f'batch-{i:02}.json' for i in range(1, len(parts)+1)}:
+        raise ValueError('incomplete saved queue')
+    pair = result['job']['interfaces']
+    end = partial = None
+    done = unclear = 0
+    for index, digest in enumerate(parts, 1):
+        report = json.loads(saved_part(folder, index, digest).decode('utf8'), object_pairs_hook=unique_fields)
+        batch = result['batches'][index-1]
+        if not isinstance(report, dict):
+            raise ValueError('invalid part')
+        status, _, end, count = check_step(snapshot, batch, report, now, pair, end, allow_inconclusive=True)
+        if status == 'resume_batch' and index == len(parts):
+            _, partial = resume_plan(snapshot, batch['group'], report, now)
+        elif status == 'next_batch':
+            done += batch['count']
+            unclear += count
+        else:
+            raise ValueError('saved queue needs manual review')
+    if done == result['rows']:
+        raise ValueError('queue already completed')
+    return parts[:len(parts)-int(partial is not None)], partial, done, unclear, hashlib.sha256(raw).hexdigest()
 
 
 def notice(result):
@@ -48,10 +95,18 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
 
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
             expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
-            browser_confirm=False, identity=None, stop_file=None, cancelled=None):
+            browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
     result.update(started=False, completed_rows=0, action='preview')
+    if resume is not None:
+        if not manual or not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', resume):
+            raise ValueError('resume requires a manual run and a local audit folder name')
+        prior = directory / resume
+        parts, partial, done, _, revision = restore(prior, snapshot, result, clock())
+        result.update(resume=resume, reuse_rows=done, reuse_batches=len(parts),
+                      reuse_samples=sum(map(len, partial['histories'].values())) if partial else 0)
+        result['digest'] = hashlib.sha256((result['digest'] + ':' + resume + ':' + revision).encode()).hexdigest()
     if stop_file is not None:
         if (not manual or not stop_file.is_absolute()
                 or not re.fullmatch(r'pause-[0-9a-f]{32}', stop_file.name)):
@@ -74,9 +129,11 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         from confirm_change import require_operator, prompt
         require_operator(identity)
         validate_interfaces(first, second)
-        choice = prompt(dict(kind='queue', groups=groups, first=first, second=second,
-                             rows=result['rows'], batches=len(result['batches']),
-                             digest=result['digest']), identity=identity)
+        view = dict(kind='queue', groups=groups, first=first, second=second,
+                    rows=result['rows'], batches=len(result['batches']), digest=result['digest'])
+        if resume is not None:
+            view['reused'] = 3 * result['reuse_rows'] + result['reuse_samples']
+        choice = prompt(view, identity=identity)
         if choice != 'confirm':
             result.update(action='not_confirmed')
             return result
@@ -114,9 +171,34 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         reports = []
         digests = []
         previous_end = None
+        partial = None
+        if resume is not None:
+            parts, partial, done, unclear, current = restore(prior, snapshot, result, clock())
+            if current != revision or snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
+                raise ValueError('resume inputs changed during confirmation')
+            result.update(completed_rows=done, inconclusive_rows=unclear)
         output = Path(tempfile.mkdtemp(dir=directory, prefix='audit-'))
         result.update(folder=output.name, outcome='stopped')
+        def remember():
+            save_state(output / 'progress.json', json.dumps(dict(scope=scope(result['job']), parts=digests)))
+        if resume is not None:
+            for index, digest in enumerate(parts, 1):
+                if stopping():
+                    return
+                if shutil.disk_usage(directory).free < MAX_REPORT_BYTES + 8 * 1024 * 1024:
+                    result['outcome'] = 'low_disk_space'
+                    return
+                raw = saved_part(prior, index, digest)
+                path = output / f'batch-{index:02}.json'
+                write_private_new(path, raw.decode('utf8'), sync=True)
+                previous_end = _time(json.loads(raw)['created_at'])
+                reports.append(path)
+                digests.append(digest)
+            if digests:
+                remember()
         for index, batch in enumerate(result['batches'], 1):
+            if index <= len(reports):
+                continue
             if stopping():
                 break
             if shutil.disk_usage(directory).free < MAX_REPORT_BYTES + 8 * 1024 * 1024:
@@ -128,11 +210,14 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             plan = prepare(snapshot, batch['group'], offset=batch['offset'])
             result['position'] = index
             publish('checking', index)
+            options = dict(resumed=partial, spacing=partial['spacing']) if partial else {}
             report = worker(plan, first, second, stop_requested=stopping,
-                            progress=print_progress)
+                            progress=print_progress, **options)
+            partial = None
             path = output / f'batch-{index:02}.json'
             digests.append(save_report(path, report))
             reports.append(path)
+            remember()
             if report['reason'] != 'completed':
                 result['outcome'] = report['reason']
                 break
@@ -171,6 +256,7 @@ def main():
     parser.add_argument('--at', default='03:00')
     parser.add_argument('--day', type=int)
     parser.add_argument('--run-plan')
+    parser.add_argument('--resume', help='prior audit folder name inside the state directory, with --now')
     parser.add_argument('--browser-confirm', action='store_true')
     parser.add_argument('--stop-file', type=Path, help='optional absolute dashboard pause path for --now')
     parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
@@ -187,7 +273,7 @@ def main():
         result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
                          schedule, manual=args.now, expected=args.run_plan,
                          browser_confirm=args.browser_confirm, identity=args.panel_identity,
-                         stop_file=args.stop_file, cancelled=lambda: cancelled)
+                         stop_file=args.stop_file, cancelled=lambda: cancelled, resume=args.resume)
     except KeyboardInterrupt:
         print('Audit interrupted. Check saved reports before restarting.', file=sys.stderr)
         return 130

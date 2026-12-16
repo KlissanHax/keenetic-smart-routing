@@ -22,7 +22,12 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(status, 200)
         for label in ('a&lt;b', 'next', '126', view['digest'], 'STOP', 'Проверить сейчас'):
             self.assertIn(label, page)
-        for change in (dict(rows=61), dict(groups=['x', 'x']), dict(digest='<script>'), dict(path='x')):
+        self.server.view = parse_view(json.dumps(dict(view, reused=100)).encode())
+        page = self.request()[1]
+        self.assertIn('Продолжить проверку?', page)
+        self.assertIn('Осталось не более</dt><dd>26', page)
+        for change in (dict(rows=61), dict(groups=['x', 'x']), dict(digest='<script>'), dict(path='x'),
+                       dict(reused=127), dict(reused=True)):
             with self.assertRaises(ValueError):
                 parse_view(json.dumps(dict(view, **change)).encode())
 

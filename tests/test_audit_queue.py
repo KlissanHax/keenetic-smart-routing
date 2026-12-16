@@ -101,6 +101,52 @@ class QueueTest(unittest.TestCase):
             self.job(digest)
         self.assertFalse(self.calls)
 
+    def interrupted(self, count):
+        return self.job(self.job()['digest'], cancelled=lambda: len(self.calls) >= count)['folder']
+
+    def test_resume_reuses_full_and_partial_results(self):
+        prior = self.interrupted(4)
+        original = (self.root / prior / 'batch-02.json').read_bytes()
+        plan = self.job(manual=True, resume=prior)
+        self.assertEqual((plan['reuse_rows'], plan['reuse_samples']), (1, 1))
+        self.assertEqual(len(self.calls), 4)
+        final = self.job(plan['digest'], manual=True, resume=prior)
+        self.assertEqual(final['outcome'], 'reports_complete')
+        self.assertNotEqual(prior, final['folder'])
+        self.assertEqual((self.root / prior / 'batch-02.json').read_bytes(), original)
+        self.assertEqual(self.calls, ['first.example.com']*3 + ['second.example.com']*3)
+        self.assertTrue((self.root / final['folder'] / 'report.html').exists())
+        with self.assertRaises(ValueError):
+            self.job(manual=True, resume=final['folder'])
+
+    def test_resume_blocks_mismatch_and_old_data(self):
+        prior = self.interrupted(2)
+        for name in ('../' + prior, str(self.root / prior)):
+            with self.assertRaises(ValueError):
+                self.job(manual=True, resume=name)
+        with self.assertRaises(ValueError):
+            self.job(resume=prior)
+        self.groups.reverse()
+        with self.assertRaises(ValueError):
+            self.job(manual=True, resume=prior)
+        self.groups.reverse()
+        self.elapsed += 86401
+        with self.assertRaises(ValueError):
+            self.job(manual=True, resume=prior)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_resume_revalidates_after_confirmation(self):
+        prior = self.interrupted(2)
+        plan = self.job(manual=True, resume=prior)
+        def edited(*args, **kwargs):
+            path = self.root / prior / 'batch-01.json'
+            path.write_bytes(path.read_bytes() + b' ')
+            return 'confirm'
+        with patch('confirm_change.require_operator'), patch('confirm_change.prompt', side_effect=edited):
+            with self.assertRaises(ValueError):
+                self.job(plan['digest'], manual=True, resume=prior, browser_confirm=True)
+        self.assertEqual(len(self.calls), 2)
+
     def test_large_plan_estimate_and_capacity(self):
         sizes = [299, 275, 19]
         self.groups = ['one', 'two', 'three']

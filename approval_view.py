@@ -99,7 +99,10 @@ class Handler(BaseHTTPRequestHandler):
                     '</dd><dt>Максимум сравнений</dt><dd>' + str(3 * view['rows']) +
                     '</dd><dt>Частей по 30 записей или меньше</dt><dd>' + str(view['batches']) +
                     '</dd><dt>Код плана</dt><dd>' + view['digest'] + '</dd>')
-            return self.show_choice('Проверить списки сейчас?', rows,
+            if 'reused' in view:
+                rows += ('<dt>Сохранено сравнений</dt><dd>' + str(view['reused']) +
+                         '</dd><dt>Осталось не более</dt><dd>' + str(3 * view['rows'] - view['reused']) + '</dd>')
+            return self.show_choice('Продолжить проверку?' if 'reused' in view else 'Проверить списки сейчас?', rows,
                                     'Сканер по очереди обратится к сайтам из выбранных списков и к api.ipify.org '
                                     'через оба подключения. Проверка может занять несколько часов. Правила VPN '
                                     'не меняются. Для остановки создайте файл STOP в папке состояния.',
@@ -170,13 +173,14 @@ def parse_view(raw):
         raise ValueError('oversized view')
     data = json.loads(raw.decode('utf-8'))
     if isinstance(data, dict) and data.get('kind') == 'queue':
-        if (set(data) != {'kind', 'first', 'second', 'groups', 'rows', 'batches', 'digest'}
+        if (set(data) - {'reused'} != {'kind', 'first', 'second', 'groups', 'rows', 'batches', 'digest'}
                 or not isinstance(data['groups'], list) or not 1 <= len(data['groups']) <= 32
                 or not all(isinstance(s, str) and 1 <= len(s) <= 253 and s.isprintable()
                            for s in [data['first'], data['second'], *data['groups']])
                 or len(set(data['groups'])) != len(data['groups']) or data['first'] == data['second']
                 or type(data['batches']) is not int or not 1 <= data['batches'] <= 32
                 or type(data['rows']) is not int or not data['batches'] <= data['rows'] <= 30 * data['batches']
+                or 'reused' in data and (type(data['reused']) is not int or not 0 <= data['reused'] <= 3 * data['rows'])
                 or not isinstance(data['digest'], str) or not re.fullmatch('[a-f0-9]{64}', data['digest'])):
             raise ValueError('invalid queue')
         return data
