@@ -29,6 +29,18 @@ class AuditReportTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             export(self.snapshot, self.report, self.out, self.now)
 
+    def test_incomplete_batch_cannot_inflate_recovery_count(self):
+        from audit_report import overview
+        batch = dict(reason='interrupted', source_group='A&B',
+                     states={'a.example': 'repeated_root_responses_review_manually',
+                             'b.example': 'rate_limited'})
+        page = overview([batch], {'a.example': {}, 'b.example': {}}, set())
+        self.assertIn('Проверить вручную — 0', page)
+        self.assertIn('Проверить позже — 1', page)
+        self.assertIn('Недостаточно данных — 1', page)
+        self.assertIn('проверка не завершена', page)
+        self.assertIn('A&amp;B', page)
+
     def test_related_rules_require_a_label_boundary(self):
         from rule_review import CoverageIndex
         coverage = CoverageIndex({'group': {'entries': ['service.example', 'cdn.service.example'],
@@ -65,6 +77,10 @@ class AuditReportTests(unittest.TestCase):
                 export(self.snapshot, order, self.out, later)
         export(self.snapshot, [self.report, second], self.out, later)
         page = self.out.read_text(encoding='utf-8')
+        for index in (1, 2):
+            self.assertIn(f'href="#batch-{index}"', page)
+            self.assertIn(f'id="batch-{index}"', page)
+        self.assertEqual(page.count('href="#top"'), 2)
         self.assertIn('Результаты расходятся', page)
         self.assertIn('Записей — 4. Разных доменов — 3', page)
         self.assertIn('Проверить вручную — 0', page)

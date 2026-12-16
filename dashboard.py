@@ -236,21 +236,20 @@ def schedule_preview(query, now, *, download=False):
              if frequency == 'monthly' and chosen > 28 else ''))
 
 
+def review_outcome(reason, state):
+    if state == 'rate_limited':
+        return 'limited'
+    if reason != 'completed':
+        return 'unknown'
+    return {'repeated_root_responses_review_manually': 'check',
+            'repeated_difference_review_manually': 'keep'}.get(state, 'unknown')
+
+
 def maintenance_summary(batch, coverage=None):
     """Render only recomputed outcomes, never a saved recommendation."""
     groups = {key: [] for key in ('check', 'keep', 'limited', 'unknown')}
     for domain, state in batch['states'].items():
-        if state == 'rate_limited':
-            key = 'limited'
-        elif batch['reason'] != 'completed':
-            key = 'unknown'
-        elif state == 'repeated_root_responses_review_manually':
-            key = 'check'
-        elif state == 'repeated_difference_review_manually':
-            key = 'keep'
-        else:
-            key = 'unknown'
-        groups[key].append(domain)
+        groups[review_outcome(batch['reason'], state)].append(domain)
     advice = {
         'check': ('Проверить вручную', 'Страница ответила по обоим путям трижды. Перед исключением из VPN проверьте нужную функцию без него, например вход в игру или просмотр видео.'),
         'keep': ('Оставить в VPN', 'На первом пути сбой повторился, на втором страница отвечала. Если первый путь прямой, исключение из VPN может нарушить доступ.'),

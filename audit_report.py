@@ -60,16 +60,26 @@ def collect(snapshot, reports, now, *, expected_hash=None, expected_hashes=None)
 
 
 def overview(batches, memberships, conflicts):
-    counts = Counter(state for batch in batches for state in batch['states'].values())
+    from dashboard import review_outcome
+    counts = Counter(review_outcome(batch['reason'], state)
+                     for batch in batches for state in batch['states'].values())
     rows = sum(counts.values())
-    checks = counts['repeated_root_responses_review_manually']
-    kept = counts['repeated_difference_review_manually']
-    delayed = counts['rate_limited']
+    checks = counts['check']
+    kept = counts['keep']
+    delayed = counts['limited']
     html = ('<h1>Сводка по выбранным отчётам</h1><p>Порций — ' + str(len(batches)) +
             '. Записей — ' + str(rows) + '. Разных доменов — ' + str(len(memberships)) +
             '.</p><p>Проверить вручную — ' + str(checks) + '. Оставить в VPN — ' + str(kept) +
             '. Проверить позже — ' + str(delayed) + '. Недостаточно данных — ' +
             str(rows - checks - kept - delayed) + '.</p>')
+    html += '<nav aria-label="Перейти к части отчёта"><h2>По спискам</h2><ol>'
+    for index, batch in enumerate(batches, 1):
+        outcomes = Counter(review_outcome(batch['reason'], state) for state in batch['states'].values())
+        html += (f'<li><a href="#batch-{index}">' + escape(batch['source_group']) +
+                 '</a> · записей ' + str(len(batch['states'])) +
+                 ' · проверить вручную ' + str(outcomes['check']) +
+                 (' · проверка не завершена' if batch['reason'] != 'completed' else '') + '</li>')
+    html += '</ol></nav>'
     repeated = sorted(name for name, groups in memberships.items() if len(groups) > 1)
     if repeated:
         html += ('<details open><summary>Общие домены нескольких списков · ' + str(len(repeated)) +
@@ -94,11 +104,11 @@ def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queu
 <title>Ревизия списка VPN</title><style>
 body{background:#0e1821;color:#e5eff8;font:1rem/1.55 system-ui,sans-serif;margin:0}
 main{width:min(46rem,90%);margin:3rem auto;overflow-wrap:anywhere}
-header{color:#8fe5d6;font-size:.88rem}h2{font-size:1.55rem}
+a{color:#8fe5d6}nav li{padding:.35rem 0}article:target{border-top:2px solid #8fe5d6}header{color:#8fe5d6;font-size:.88rem}h2{font-size:1.55rem}
 details{background:#192d3c;margin:.8rem 0;padding:1rem;border-radius:.9rem}
 summary{cursor:pointer;color:#a6e5dc}code{font-size:1rem}
 footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid currentColor}
-</style></head><body><main><header>KEENETIC SMART ROUTING · """ + stamp + """</header>"""
+</style></head><body><main id="top"><header>KEENETIC SMART ROUTING · """ + stamp + """</header>"""
     if demo:
         page += '<p><strong>Демонстрация. Все данные вымышлены.</strong></p>'
     if queue_notice:
@@ -107,8 +117,10 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
         page += overview(batches, memberships, conflicts)
     for index, batch in enumerate(batches, 1):
         if len(batches) > 1:
-            page += '<hr><p>Порция ' + str(index) + ' · ' + batch['stamp'] + '</p>'
+            page += f'<article id="batch-{index}"><hr><p>Порция ' + str(index) + ' · ' + batch['stamp'] + '</p>'
         page += maintenance_summary(batch, coverage)
+        if len(batches) > 1:
+            page += '<a href="#top">Вернуться к сводке</a></article>'
     page += ('<footer>Включены только переданные отчёты. Проверено по сохранённому снимку. '
              'Текущая доступность сайтов может измениться. Файл содержит имена доменов.</footer></main></body></html>')
     return page
