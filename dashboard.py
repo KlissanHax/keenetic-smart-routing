@@ -263,10 +263,14 @@ def review_outcome(reason, state):
 
 def maintenance_summary(batch, coverage=None, protected=frozenset()):
     """Render only recomputed outcomes, never a saved recommendation."""
-    groups = {key: [] for key in ('check', 'keep', 'limited', 'unknown')}
+    groups = {key: [] for key in ('check', 'guarded', 'keep', 'limited', 'unknown')}
     for domain, state in batch['states'].items():
-        groups[review_outcome(batch['reason'], state)].append(domain)
+        outcome = review_outcome(batch['reason'], state)
+        if outcome == 'check' and (protected_scope(domain, protected) or service_check(domain)):
+            outcome = 'guarded'
+        groups[outcome].append(domain)
     advice = {
+        'guarded': ('Сохранить маршрут', 'Страница ответила по обоим путям трижды. Исключение из VPN недоступно. Причина указана под каждым именем.'),
         'check': ('Проверить вручную', 'Страница ответила по обоим путям трижды. Перед исключением из VPN проверьте нужную функцию без него, например вход в игру или просмотр видео.'),
         'keep': ('Оставить в VPN', 'На первом пути сбой повторился, на втором страница отвечала. Если первый путь прямой, исключение из VPN может нарушить доступ.'),
         'limited': ('Проверить позже', 'Сайт попросил сократить частоту запросов. Повторите проверку позже.'),
@@ -294,7 +298,7 @@ def maintenance_summary(batch, coverage=None, protected=frozenset()):
         if not names:
             continue
         title, note = advice[key]
-        parts.append('<details' + (' open' if key == 'check' else '') +
+        parts.append('<details' + (' open' if key in ('check', 'guarded') else '') +
                      '><summary><strong>' + title + ' · ' + str(len(names)) +
                      '</strong></summary><p>' + note + '</p><ul>' +
                      ''.join(entry(name) for name in sorted(names)) + '</ul></details>')

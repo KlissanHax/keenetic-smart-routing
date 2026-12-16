@@ -49,6 +49,8 @@ class DashboardTests(unittest.TestCase):
         policy.write_text('sub.recovered.example')
         summary = self.request(path='/maintenance')[2]
         self.assertIn('Под личной защитой в снимке — 1', summary)
+        self.assertIn('Сохранить маршрут · 1', summary)
+        self.assertNotIn('Перед исключением из VPN', summary)
         self.assertIn('личная защита — оставить в VPN', summary)
         self.assertNotIn('sub.recovered.example', summary)
         self.assertEqual(send(token + '&0=k&1=r&2=m')[0], 409)
