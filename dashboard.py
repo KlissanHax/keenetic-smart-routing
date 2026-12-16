@@ -252,24 +252,28 @@ def schedule_preview(query, now, *, download=False):
              if frequency == 'monthly' and chosen > 28 else ''))
 
 
-def review_outcome(reason, state):
+def review_outcome(reason, state, domain=None, protected=frozenset(), coverage=None):
     if state == 'rate_limited':
         return 'limited'
     if reason != 'completed':
         return 'unknown'
+    if state == 'repeated_root_responses_review_manually' and domain and (
+            protected_scope(domain, protected) or service_check(domain)):
+        return 'guarded'
+    if state == 'repeated_root_responses_review_manually' and domain and coverage and coverage.warnings(domain):
+        return 'overlap'
     return {'repeated_root_responses_review_manually': 'check',
             'repeated_difference_review_manually': 'keep'}.get(state, 'unknown')
 
 
 def maintenance_summary(batch, coverage=None, protected=frozenset()):
     """Render only recomputed outcomes, never a saved recommendation."""
-    groups = {key: [] for key in ('check', 'guarded', 'keep', 'limited', 'unknown')}
+    groups = {key: [] for key in ('check', 'guarded', 'overlap', 'keep', 'limited', 'unknown')}
     for domain, state in batch['states'].items():
-        outcome = review_outcome(batch['reason'], state)
-        if outcome == 'check' and (protected_scope(domain, protected) or service_check(domain)):
-            outcome = 'guarded'
+        outcome = review_outcome(batch['reason'], state, domain, protected, coverage)
         groups[outcome].append(domain)
     advice = {
+        'overlap': ('Сверить пересечения', 'Страница ответила по обоим путям, но есть связанные правила. Исключение через форму недоступно до устранения пересечений.'),
         'guarded': ('Сохранить маршрут', 'Страница ответила по обоим путям трижды. Исключение из VPN недоступно. Причина указана под каждым именем.'),
         'check': ('Проверить вручную', 'Страница ответила по обоим путям трижды. Перед исключением из VPN проверьте нужную функцию без него, например вход в игру или просмотр видео.'),
         'keep': ('Оставить в VPN', 'На первом пути сбой повторился, на втором страница отвечала. Если первый путь прямой, исключение из VPN может нарушить доступ.'),
@@ -298,7 +302,7 @@ def maintenance_summary(batch, coverage=None, protected=frozenset()):
         if not names:
             continue
         title, note = advice[key]
-        parts.append('<details' + (' open' if key in ('check', 'guarded') else '') +
+        parts.append('<details' + (' open' if key in ('check', 'guarded', 'overlap') else '') +
                      '><summary><strong>' + title + ' · ' + str(len(names)) +
                      '</strong></summary><p>' + note + '</p><ul>' +
                      ''.join(entry(name) for name in sorted(names)) + '</ul></details>')
@@ -1950,9 +1954,7 @@ class Handler(BaseHTTPRequestHandler):
         batch = batches[0]
         fields, choices = [], []
         for index, (domain, state) in enumerate(batch['states'].items()):
-            eligible = (batch['reason'] == 'completed' and state == 'repeated_root_responses_review_manually'
-                        and not coverage.warnings(domain) and not service_check(domain)
-                        and not protected_scope(domain, protected))
+            eligible = review_outcome(batch['reason'], state, domain, protected, coverage) == 'check'
             allowed = {'k': 'keep', 'r': 'recheck'}
             if eligible:
                 allowed['m'] = 'review_for_removal'

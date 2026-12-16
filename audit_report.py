@@ -60,10 +60,13 @@ def collect(snapshot, reports, now, *, expected_hash=None, expected_hashes=None)
     return batches, memberships, conflicts, CoverageIndex(normalize(inventory))
 
 
-def overview(batches, memberships, conflicts):
+def overview(batches, memberships, conflicts, protected=frozenset(), coverage=None):
     from dashboard import review_outcome
-    counts = Counter(review_outcome(batch['reason'], state)
-                     for batch in batches for state in batch['states'].values())
+    per_batch = [Counter(review_outcome(batch['reason'], state, name, protected, coverage)
+                         for name, state in batch['states'].items()) for batch in batches]
+    counts = Counter()
+    for outcomes in per_batch:
+        counts.update(outcomes)
     rows = sum(counts.values())
     checks = counts['check']
     kept = counts['keep']
@@ -71,14 +74,17 @@ def overview(batches, memberships, conflicts):
     html = ('<h1>Сводка по выбранным отчётам</h1><p>Порций — ' + str(len(batches)) +
             '. Записей — ' + str(rows) + '. Разных доменов — ' + str(len(memberships)) +
             '.</p><p>Проверить вручную — ' + str(checks) + '. Оставить в VPN — ' + str(kept) +
+            '. Сохранить маршрут — ' + str(counts['guarded']) +
+            '. Сверить пересечения — ' + str(counts['overlap']) +
             '. Проверить позже — ' + str(delayed) + '. Недостаточно данных — ' +
-            str(rows - checks - kept - delayed) + '.</p>')
+            str(counts['unknown']) + '.</p>')
     html += '<nav aria-label="Перейти к части отчёта"><h2>По спискам</h2><ol>'
-    for index, batch in enumerate(batches, 1):
-        outcomes = Counter(review_outcome(batch['reason'], state) for state in batch['states'].values())
+    for index, (batch, outcomes) in enumerate(zip(batches, per_batch), 1):
         html += (f'<li><a href="#batch-{index}">' + escape(batch['source_group']) +
                  '</a> · записей ' + str(len(batch['states'])) +
                  ' · проверить вручную ' + str(outcomes['check']) +
+                 (' · сохранить маршрут ' + str(outcomes['guarded']) if outcomes['guarded'] else '') +
+                 (' · сверить пересечения ' + str(outcomes['overlap']) if outcomes['overlap'] else '') +
                  (' · проверка не завершена' if batch['reason'] != 'completed' else '') + '</li>')
     html += '</ol></nav>'
     repeated = sorted(name for name, groups in memberships.items() if len(groups) > 1)
@@ -115,7 +121,7 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     if queue_notice:
         page += '<p><strong>' + escape(queue_notice) + '</strong></p>'
     if len(batches) > 1:
-        page += overview(batches, memberships, conflicts)
+        page += overview(batches, memberships, conflicts, protected, coverage)
     for index, batch in enumerate(batches, 1):
         if len(batches) > 1:
             page += f'<article id="batch-{index}"><hr><p>Порция ' + str(index) + ' · ' + batch['stamp'] + '</p>'

@@ -21,7 +21,7 @@ class AuditReportTests(unittest.TestCase):
         with patch('socket.socket', side_effect=AssertionError), patch('subprocess.Popen', side_effect=AssertionError):
             export(self.snapshot, self.report, self.out, self.now)
         page = self.out.read_text(encoding='utf-8')
-        for label in ('Проверить вручную · 1', 'Оставить в VPN · 1', 'Проверить позже · 1'):
+        for label in ('Сверить пересечения · 1', 'Оставить в VPN · 1', 'Проверить позже · 1'):
             self.assertIn(label, page)
         self.assertIn('Домен есть в нескольких списках', page)
         for hidden in ('<script', '<form', '1.1.1.1', 'demo-2', 'direct.example.ru'):
@@ -40,6 +40,17 @@ class AuditReportTests(unittest.TestCase):
         self.assertIn('Недостаточно данных — 1', page)
         self.assertIn('проверка не завершена', page)
         self.assertIn('A&amp;B', page)
+
+    def test_guarded_counts_match_individual_reports(self):
+        from audit_report import overview
+        batches = [dict(reason='completed', source_group=name,
+                        states={domain:'repeated_root_responses_review_manually' for domain in names})
+                   for name, names in [('one', ['a.example', 'b.example']), ('two', ['voice.discord.com'])]]
+        page = overview(batches, {}, set(), {'login.a.example'})
+        for label in ('Сохранить маршрут — 2', 'Проверить вручную — 1', 'Недостаточно данных — 0'):
+            self.assertIn(label, page)
+        self.assertEqual(page.count('сохранить маршрут 1'), 2)
+        self.assertNotIn('login.a.example', page)
 
     def test_related_rules_require_a_label_boundary(self):
         from rule_review import CoverageIndex
