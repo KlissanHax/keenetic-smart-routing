@@ -831,6 +831,16 @@ def queue_status(path, fingerprint, now):
         age = (now - updated).total_seconds()
         if age < 0:
             raise ValueError('future progress')
+        details = ''
+        if 'folder' in data:
+            folder = data['folder']
+            if not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', folder) or type(data.get('checkpoint')) is not bool:
+                raise ValueError('invalid audit folder')
+            details = '<p>Папка проверки · <code>' + folder + '</code></p>'
+            if data['checkpoint'] and data['state'] in ('stopped', 'interrupted', 'time_limit', 'failed'):
+                details += ('<p>Часть данных сохранена. Чтобы проверить возможность продолжения, '
+                            'добавьте к исходной команде предпросмотра без запуска '
+                            '<code>--now --resume ' + folder + '</code>. Если данные устарели, начните заново.</p>')
         title = labels[data['state']]
         if data['state'] == 'checking' and age > 1500:
             title = 'Давно нет обновлений. Проверьте, продолжается ли проверка'
@@ -838,7 +848,7 @@ def queue_status(path, fingerprint, now):
                 ' из ' + str(data['total']) + '</p>' +
                 progress_bar('Записей в завершённых частях', data['completed'], data['rows']) +
                 '<p>Последняя запись в журнале · ' + updated.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC') +
-                '. Обновите страницу для сверки.' + (' Итог сохранён в report.html.' if data['summary'] else '') + '</p>')
+                '. Обновите страницу для сверки.' + (' Итог сохранён в report.html.' if data['summary'] else '') + '</p>' + details)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return '<p>Нет данных об очереди для этого снимка.</p>'
 

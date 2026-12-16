@@ -149,6 +149,9 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                     updated=clock().isoformat(), state=state, batch=batch, total=len(result['batches']),
                     completed=result['completed_rows'], rows=result['rows'],
                     summary=result.get('summary_available', False))
+        if 'folder' in result:
+            data['folder'] = result['folder']
+            data['checkpoint'] = result.get('checkpoint', False)
         save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True))
 
     def task():
@@ -181,6 +184,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         result.update(folder=output.name, outcome='stopped')
         def remember():
             save_state(output / 'progress.json', json.dumps(dict(scope=scope(result['job']), parts=digests)))
+            result['checkpoint'] = True
         if resume is not None:
             for index, digest in enumerate(parts, 1):
                 if stopping():
