@@ -206,6 +206,22 @@ def run():
     q = question('example.com', 1)
     dns = struct.pack('!HHHHHH', 10, 0x8183, 1, 0, 0, 0) + q
     results['dns_response_parser'] = parse_response(dns, 'example.com', 1, 10)['rcode'] == 3
+    from dns_compare import dns_advice, dns_proposal_guard, parse_response as parse_bound
+    from dns_report import section
+    positive = struct.pack('!HHHHHH', 10, 0x8180, 1, 1, 0, 0) + q + struct.pack(
+        '!HHHIH4B', 0xc00c, 1, 1, 60, 4, 1, 1, 1, 1)
+    good = parse_bound(positive, 'example.com', 1, 10)
+    bad = parse_bound(dns, 'example.com', 1, 10)
+    observations = [dict(interface='wan', result=good, tls_result=good),
+                    dict(interface='vpn', result=bad, tls_result=good)]
+    note = dns_advice(observations)
+    results['dns_only_disagreement'] = (note['nxdomain_interface'] == 'vpn' and
+                                         not note['blocking_confirmed'] and not note['automatic_route_change'])
+    comparison = dict(domain='example.com', resolver='9.9.9.9', created_at=base.isoformat(),
+                      results=observations, question_type='A')
+    results['dns_conflict_defers_route'] = (dns_proposal_guard(comparison, 'example.com', ['wan','vpn'], base)
+                                           == 'dns_difference')
+    results['dns_guidance_on_copy'] = 'NXDOMAIN' in section(comparison, standalone=True)
     udp = struct.pack('!HHHH', 53, 50000, len(dns) + 8, 0) + dns
     ip = b'\x45\x00' + struct.pack('!H', len(udp) + 20) + b'\x00\x00\x00\x00\x40\x11\x00\x00' + b'\x01\x01\x01\x01\xc0\xa8\x01\x01'
     frame = b'\x00' * 12 + b'\x08\x00' + ip + udp
@@ -277,6 +293,17 @@ def run():
     declaration = dict(version=1, group='managed', interface='Wireguard0', entries=[])
     refreshed = reconcile(declaration, guard_before, guard_after, receipt, changed, saved)
     results['refresh_declaration_on_copy'] = refreshed['entries'] == ['new.example'] and not declaration['entries']
+    removal_backup = dict(changed, created_at='2026-01-01T10:03:00+00:00')
+    removed = dict(guard_after, created_at='2026-01-01T10:04:00+00:00')
+    removed_saved = dict(removed, source_commands=saved['source_commands'])
+    removal_receipt = dict(receipt, kind='manual-remove-v1', before=receipt['after'], after=receipt['before'])
+    reduced = reconcile(refreshed, changed, removal_backup, removal_receipt, removed, removed_saved, removal=True)
+    results['remove_declaration_on_copy'] = reduced == declaration and refreshed['entries'] == ['new.example']
+    try:
+        reconcile(refreshed, changed, removal_backup, removal_receipt, removed, saved, removal=True)
+        results['unverified_removal_rejected'] = False
+    except ValueError:
+        results['unverified_removal_rejected'] = True
     passive = passive_choices({'passive_dns_observations': [
         {'domain': 'example.ru', 'replies': {'A NXDOMAIN': 1}},
         {'domain': 'example.com', 'replies': {'A NXDOMAIN': 1}}]})
