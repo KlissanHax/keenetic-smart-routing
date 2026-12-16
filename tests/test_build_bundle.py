@@ -41,6 +41,8 @@ class BuildBundleTests(unittest.TestCase):
             self.assertNotIn('/maintenance', page)
             self.assertEqual(page.count('<table>'), 7)
             self.assertIn('один внешний IP', page)
+            self.assertIn('id="dns"', page)
+            self.assertIn('NXDOMAIN', page)
             self.assertIn('Прошло больше десяти минут', page)
             self.assertIn("default-src 'none'", page)
             for value in ('<script', 'http://', 'https://', '<form', '8.8.8.8', '1.1.1.1'):

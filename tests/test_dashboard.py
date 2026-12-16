@@ -152,10 +152,16 @@ class DashboardTests(unittest.TestCase):
 
     def test_examples_are_local_and_only_visible_in_demo(self):
         self.assertEqual(self.request(path='/demo-cycle')[0], 404)
+        self.assertEqual(self.request(path='/demo-dns')[0], 404)
         from demo_cases import CASES
         self.assertEqual(self.request(path='/examples/recovery')[0], 404)
         self.server.demo_mode = True
         with patch('subprocess.Popen', side_effect=AssertionError):
+            status, _, page = self.request(path='/demo-dns')
+            self.assertEqual(status, 200)
+            self.assertIn('NXDOMAIN', page)
+            self.assertNotIn('<form', page)
+            self.assertEqual(self.request('POST', '/demo-dns')[0], 405)
             status, _, page = self.request(path='/demo-cycle')
             self.assertEqual(status, 200)
             self.assertEqual(page.count('<summary>'), 4)
@@ -1234,6 +1240,23 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('Сначала проверьте DNS', rendered)
         self.assertIn('&lt;wan&gt;', rendered)
         self.assertNotIn('<wan>', rendered)
+        for item in data['results']:
+            item['tls_result'] = dict(data['results'][0]['result'])
+        path.write_text(json.dumps(data), encoding='utf-8')
+        self.assertIn('Защищённый DNS вернул публичный адрес по обоим путям', self.request()[2])
+        now = datetime.now(timezone.utc)
+        data['created_at'] = now.isoformat()
+        data['rounds'] = [dict(data, created_at=(now - timedelta(minutes=m)).isoformat()) for m in (10, 5, 0)]
+        path.write_text(json.dumps(data), encoding='utf-8')
+        history = self.request()[2]
+        self.assertIn('во всех трёх раундах', history)
+        self.assertIn('Раунд 3', history)
+        self.assertEqual(history.count('получен публичный адрес'), 3)
+        data['rounds'][1]['results'] = [dict(interface='<wan>', error='TimeoutError'), data['results'][1]]
+        path.write_text(json.dumps(data), encoding='utf-8')
+        history = self.request()[2]
+        self.assertIn('Разница в DNS непостоянна', history)
+        self.assertNotIn('Сначала проверьте DNS', history)
         data['domain'] = 'example.ru'
         path.write_text(json.dumps(data), encoding='utf-8')
         self.assertIn('Не удалось прочитать результат', self.request()[2])

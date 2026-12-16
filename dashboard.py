@@ -431,6 +431,18 @@ def validate_dns_comparison(data):
     for item in data['results']:
         if not isinstance(item, dict) or not isinstance(item.get('interface'), str) or not 1 <= len(item['interface']) <= 15:
             raise ValueError('invalid DNS observation')
+        if 'tls_error' in item and (not isinstance(item['tls_error'], str)
+                or len(item['tls_error']) > 80 or 'tls_result' in item):
+            raise ValueError('invalid secure response')
+        if 'tls_result' in item:
+            tls = item['tls_result']
+            if (not isinstance(tls, dict) or type(tls.get('rcode')) is not int
+                    or not 0 <= tls['rcode'] <= 15 or type(tls.get('public_answer')) is not bool
+                    or type(tls.get('truncated')) is not bool or tls.get('answers_validated') is not False
+                    or type(tls.get('advertised_answer_count')) is not int
+                    or not 0 <= tls['advertised_answer_count'] <= 128
+                    or tls['public_answer'] and (tls['rcode'] or tls['truncated'] or not tls['advertised_answer_count'])):
+                raise ValueError('invalid secure response')
         if 'error' in item:
             if not isinstance(item['error'], str) or len(item['error']) > 80:
                 raise ValueError('invalid DNS error')
@@ -1536,7 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
                               '</p>' + plan_link + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
             action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Примеры проверки</a>'
-                      '<a href="/demo-cycle">Как вернуть домен</a>' if self.server.demo_mode
+                      '<a href="/demo-dns">Ошибка DNS</a><a href="/demo-cycle">Как вернуть домен</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action +
                     '<a href="/schedule">Расписание</a></nav>'
@@ -1624,6 +1636,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
+        if self.server.demo_mode and self.path == '/demo-dns':
+            from demo_cases import dns_example
+            return self.reply(200, CONTROL_STYLE + REVIEW_STYLE +
+                              '<nav class="review"><a href="/maintenance">К ревизии</a></nav>'
+                              '<h1>Пример проверки DNS</h1><p>Все данные вымышлены.</p>' + dns_example())
         if self.server.demo_mode and self.path == '/demo-cycle':
             from demo_cases import render_cycle
             try:

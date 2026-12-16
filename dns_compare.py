@@ -7,6 +7,7 @@ import secrets
 import socket
 import struct
 import time
+import ssl
 
 from export_selection import domain_name
 
@@ -59,19 +60,64 @@ def dns_advice(results):
     return None
 
 
+TLS_NAMES = {'9.9.9.9': 'dns.quad9.net', '149.112.112.112': 'dns.quad9.net',
+             '8.8.8.8': 'dns.google', '8.8.4.4': 'dns.google',
+             '1.1.1.1': 'cloudflare-dns.com', '1.0.0.1': 'cloudflare-dns.com'}
+
+
+def read_exact(stream, length, deadline):
+    data = bytearray()
+    while len(data) < length:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('DNS read expired')
+        stream.settimeout(remaining)
+        chunk = stream.recv(length - len(data))
+        if not chunk:
+            raise ValueError('incomplete DNS frame')
+        data.extend(chunk)
+    return bytes(data)
+
+
+def measure_tls(interface, resolver, name, qtype):
+    from interface_compare import verify_binding, verify_source
+    if resolver not in TLS_NAMES or not hasattr(socket, 'SO_BINDTODEVICE'):
+        raise ValueError('unsupported secure comparison')
+    ident = secrets.randbelow(65536)
+    wire = query_packet(name, qtype, ident)
+    context = ssl.create_default_context()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+        raw.settimeout(4)
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode('ascii') + b'\0')
+        verify_binding(raw, interface)
+        raw.connect((resolver, 853))
+        verify_binding(raw, interface)
+        verify_source(raw, interface)
+        with context.wrap_socket(raw, server_hostname=TLS_NAMES[resolver]) as stream:
+            stream.sendall(struct.pack('!H', len(wire)) + wire)
+            deadline = time.monotonic() + 4
+            length, = struct.unpack('!H', read_exact(stream, 2, deadline))
+            if not 12 <= length < 4096:
+                raise ValueError('invalid DNS message length')
+            return parse_response(read_exact(stream, length, deadline), name, qtype, ident)
+
+
 def measure_one(interface, resolver, name, qtype):
     if not hasattr(socket, 'SO_BINDTODEVICE'):
         raise OSError('interface binding is unavailable')
     ident = secrets.randbelow(65536)
+    from interface_compare import verify_binding, verify_source
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(4)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode('ascii') + b'\0')
         sock.connect((resolver, 53))
+        verify_binding(sock, interface)
+        verify_source(sock, interface)
         sock.sendall(query_packet(name, qtype, ident))
         return parse_response(sock.recv(4096), name, qtype, ident)
 
 
-def compare(name, resolver, interfaces, qtype=1):
+def compare(name, resolver, interfaces, qtype=1, *, secure=False):
     import re
     name = domain_name(name)
     address = ipaddress.ip_address(resolver)
@@ -80,6 +126,8 @@ def compare(name, resolver, interfaces, qtype=1):
     if (len(interfaces) != 2 or interfaces[0] == interfaces[1]
             or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', interface) for interface in interfaces)):
         raise ValueError('select two different interface names')
+    if secure and str(address) not in TLS_NAMES:
+        raise ValueError('no trusted TLS name configured for this resolver')
     question(name, qtype)  # validate before any socket is opened
     for interface in interfaces:
         socket.if_nametoindex(interface)
@@ -89,6 +137,11 @@ def compare(name, resolver, interfaces, qtype=1):
             results.append({'interface': interface, 'result': measure_one(interface, str(address), name, qtype)})
         except (OSError, ValueError) as exc:
             results.append({'interface': interface, 'error': type(exc).__name__})
+        if secure:
+            try:
+                results[-1]['tls_result'] = measure_tls(interface, str(address), name, qtype)
+            except (OSError, ValueError) as exc:
+                results[-1]['tls_error'] = type(exc).__name__
     return {'domain': name, 'resolver': str(address), 'created_at': datetime.now(timezone.utc).isoformat(),
             'question_type': 'A' if qtype == 1 else 'AAAA',
             'results': results, 'dns_advice': dns_advice(results), 'network_changes': False,
@@ -129,12 +182,12 @@ def series_state(series, now):
     return 'inconclusive'
 
 
-def repeat_comparison(name, resolver, interfaces, qtype, *, sleep=time.sleep):
+def repeat_comparison(name, resolver, interfaces, qtype, *, sleep=time.sleep, secure=False):
     rows = []
     for index in range(3):
         if index:
             sleep(300)
-        rows.append(compare(name, resolver, interfaces[::-1] if index == 1 else interfaces, qtype))
+        rows.append(compare(name, resolver, interfaces[::-1] if index == 1 else interfaces, qtype, secure=secure))
     return dict(rows[-1], rounds=rows, dns_series_state=series_state(rows, datetime.now(timezone.utc)))
 
 
@@ -146,11 +199,12 @@ def main():
     parser.add_argument('second_interface')
     parser.add_argument('--type', choices=('A', 'AAAA'), default='A')
     parser.add_argument('--repeat', action='store_true', help='three serial comparisons five minutes apart')
+    parser.add_argument('--secure', action='store_true', help='also compare DNS over TLS on both paths')
     args = parser.parse_args()
     try:
         run = repeat_comparison if args.repeat else compare
         print(json.dumps(run(args.domain, args.resolver, [args.first_interface, args.second_interface],
-                                 1 if args.type == 'A' else 28), ensure_ascii=False, indent=2))
+                                 1 if args.type == 'A' else 28, secure=args.secure), ensure_ascii=False, indent=2))
     except (OSError, ValueError) as exc:
         parser.exit(1, 'DNS comparison failed: %s\n' % exc)
 

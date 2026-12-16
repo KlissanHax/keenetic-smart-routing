@@ -136,6 +136,28 @@ def sample_summary():
         return maintenance_summary(batch)
 
 
+def dns_example():
+    """Use the same comparison decision as the CLI without issuing any requests."""
+    from dns_compare import dns_advice
+    positive = dict(truncated=False, rcode=0, public_answer=True, advertised_answer_count=2)
+    negative = dict(truncated=False, rcode=3, public_answer=False, advertised_answer_count=0)
+    rows = [dict(interface='direct', result=positive, tls_result=positive),
+            dict(interface='vpn', result=negative, tls_result=positive)]
+    advice = dns_advice(rows)
+    if not advice or advice['nxdomain_interface'] != 'vpn' or advice['automatic_route_change']:
+        raise ValueError('unexpected DNS example')
+    return ('<section id="dns"><h2>Сайт работает, но браузер не находит адрес</h2>'
+            '<p>Допустим, браузер пишет NXDOMAIN при открытии news.example. Это значит, что сервер DNS '
+            'сообщил об отсутствии имени. Сравним ответы одного сервера по двум подключениям.</p>'
+            '<ol><li><strong>Напрямую</strong>Обычный и защищённый DNS возвращают адрес.</li>'
+            '<li><strong>Через VPN</strong>Обычный DNS сообщает, что имени нет. Защищённый возвращает адрес.</li>'
+            '<li><strong>Проверка сайта</strong>С полученным адресом сайт открывается напрямую. '
+            'Браузер принимает сертификат сайта.</li></ol>'
+            '<p><strong>Решение в этом примере</strong> — использовать защищённый DNS для этого имени. '
+            'Сам сайт можно оставить на прямом подключении. Сканер не меняет настройки и не определяет, '
+            'кто сформировал ошибочный ответ.</p></section>')
+
+
 def offline_page():
     """Standalone, no scripts, external resources, examples of real hosts or session data."""
     cards = []
@@ -190,9 +212,9 @@ p,.err,.ok,footer,caption,header b,summary span{color:black}summary::after{displ
 <ol><li><strong>1. Заметить сбой</strong>Наблюдатель отмечает проблемы с DNS. Можно и самому указать домен. Запись в очереди не меняет маршрут.</li>
 <li><strong>2. Сравнить два пути</strong>По запросу сканер открывает главную страницу напрямую и через VPN. Второй сайт помогает заметить общий сбой.</li>
 <li><strong>3. Проверить повторно</strong>В строгом режиме нужны три пары замеров с интервалами от пяти минут. Если доступ вернулся, заявка откладывается.</li></ol>
-<nav><a href="#cases">Примеры сбоев</a><a href="#results">Результаты ревизии</a><a href="#restore">Возврат домена</a></nav>
+<nav><a href="#cases">Примеры сбоев</a><a href="#dns">Ошибка DNS</a><a href="#results">Результаты ревизии</a><a href="#restore">Возврат домена</a></nav>
 <h2 id="cases">Как меняется решение</h2>
-<p>Раскройте любой пример. HTTP 200 означает, что страница ответила. Видео, звонки и вход в аккаунт могут работать иначе.</p></header>""" + ''.join(cards) + """
+<p>Раскройте любой пример. HTTP 200 означает, что страница ответила. Видео, звонки и вход в аккаунт могут работать иначе.</p></header>""" + ''.join(cards) + dns_example() + """
 <section id="results"><h2>Что делать с уже добавленными доменами</h2>
 <p>Пример проверки трёх записей. Раскройте рекомендацию, чтобы увидеть причину и адрес сайта.</p>
 """ + sample_summary() + '</section>' + render_cycle(offline=True) + """

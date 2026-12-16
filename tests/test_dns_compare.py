@@ -63,6 +63,34 @@ class DnsCompareTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dns_compare.series_state([rows[0]]*3,now)
 
+    @patch('dns_compare.socket.if_nametoindex', return_value=1)
+    @patch('dns_compare.measure_tls')
+    @patch('dns_compare.measure_one')
+    def test_secure_check_opt_in_and_failures(self, udp, tls, index):
+        udp.side_effect = TimeoutError()
+        tls.side_effect = [OSError(), {'rcode':0}]
+        args = ('example.org', '9.9.9.9', ['wan','vpn'])
+        dns_compare.compare(*args)
+        tls.assert_not_called()
+        rows = dns_compare.compare(*args, secure=True)['results']
+        self.assertIn('tls_error', rows[0])
+        self.assertEqual(rows[1]['tls_result']['rcode'], 0)
+        self.assertEqual(udp.call_count,4)
+        with self.assertRaises(ValueError):
+            dns_compare.compare('example.org', '8.8.8.7', args[2], secure=True)
+        self.assertEqual(udp.call_count,4)
+
+    def test_fragmented_dns_read_and_deadline(self):
+        from unittest.mock import Mock
+        stream = Mock()
+        stream.recv.side_effect = [b'a', b'bc', b'']
+        deadline = dns_compare.time.monotonic() + 10
+        self.assertEqual(dns_compare.read_exact(stream,3,deadline), b'abc')
+        with self.assertRaises(ValueError):
+            dns_compare.read_exact(stream,1,deadline)
+        with self.assertRaises(TimeoutError):
+            dns_compare.read_exact(stream,1,0)
+
     def test_transaction_question_and_truncation_are_checked(self):
         q = dns_compare.question('example.com', 1)
         packet = struct.pack('!HHHHHH', 10, 0x8383, 1, 0, 0, 0) + q
