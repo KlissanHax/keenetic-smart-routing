@@ -96,6 +96,25 @@ class CleanupTests(unittest.TestCase):
         self.receipt['domain'] = 'another.example'
         self.assertIn('Оставьте запись', self.page())
 
+    def test_explicit_route_alias_does_not_override_probe_pair(self):
+        import hashlib
+        batch = json.loads(self.files.maintenance_report_path.read_text())
+        batch['interfaces'][1] = 'nwg0'
+        for data in (batch['results'][0], self.series, self.series['control_series']):
+            for item in data['comparisons']:
+                item['observations'][1]['interface'] = 'nwg0'
+        raw = json.dumps(batch).encode()
+        self.files.maintenance_report_path.write_bytes(raw)
+        self.notes['report_sha256'] = hashlib.sha256(raw).hexdigest()
+        self.files.cleanup_review[3] = 'nwg0'
+        self.assertIn('Оставьте запись', self.page())
+        self.files.cleanup_review.append('vpn')
+        self.assertIn('Файлы согласуются', self.page())
+        self.files.cleanup_review[3] = 'nwg1'
+        self.assertIn('Оставьте запись', self.page())
+        self.files.cleanup_review[3:] = ['nwg0', 'wrong']
+        self.assertIn('Оставьте запись', self.page())
+
     def test_control_failure_even_with_success_label(self):
         self.series['control_review'] = dict(state='recovery_manual_review')
         self.series['control_series']['comparisons'][1]['observations'][1]['attempts'][0]['http_status'] = 503

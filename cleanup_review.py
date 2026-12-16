@@ -17,12 +17,13 @@ class Deferred(ValueError):
     """Fixed, user-facing reason. Never include a path or untrusted input."""
 
 
-def review(before, current, receipt, notes_path, report_path, series, context, direct, vpn, now):
+def review(before, current, receipt, notes_path, report_path, series, context, direct, vpn, now, *, route=None):
     name, group = receipt['domain'], receipt['group']
+    route = vpn if route is None else route
     if (snapshot_source(before) != 'rc' or snapshot_source(current) != 'rc'
-            or not timestamps_ordered(before, current) or receipt['interface'] != vpn):
+            or not timestamps_ordered(before, current) or receipt['interface'] != route or direct in (vpn, route)):
         raise Deferred('Проверьте порядок снимков и выбранное VPN-подключение.')
-    plan = undo_plan(before, current, receipt, group, vpn, name)
+    plan = undo_plan(before, current, receipt, group, route, name)
     groups = normalize(current)
     if len(plan['routes']) != 1 or groups[group]['excluded_entries'] or CoverageIndex(groups).warnings(name):
         raise Deferred('Есть пересечения, исключения или несколько привязок к маршрутам.')
@@ -51,14 +52,16 @@ def review(before, current, receipt, notes_path, report_path, series, context, d
 
 
 def check_files(original, receipt, options, expected=None, *, now=None):
-    current_path, notes, report, history, context, direct, vpn = options
+    current_path, notes, report, history, context, direct, vpn, *route = options
+    if len(route) > 1:
+        raise ValueError('unexpected interface mapping')
     current = load_snapshot(current_path)
     series = json.loads(read_bounded_file(history, 65536, require_stable=True).decode('utf-8-sig'),
                         object_pairs_hook=unique_fields)
     if not isinstance(series, dict):
         raise ValueError('invalid recovery input')
     result = review(original, current, receipt, notes, report, series, context, direct, vpn,
-                    now or datetime.now(timezone.utc))
+                    now or datetime.now(timezone.utc), route=route[0] if route else None)
     if expected is not None and result['cleanup_sha256'] != expected:
         raise Deferred('Решение или данные проверки изменились. Повторите сверку.')
     return result['cleanup_sha256']
@@ -70,12 +73,12 @@ def render(server, fingerprint, now):
         current = load_snapshot(server.inventory_full_path)
         if snapshot_fingerprint(current) != fingerprint:
             raise Deferred('Снимок изменился. Обновите страницу.')
-        notes, context, direct, vpn = server.cleanup_review
+        notes, context, direct, vpn, *route = server.cleanup_review
         series = json.loads(read_bounded_file(server.confirmation_path, 65536, require_stable=True)
                             .decode('utf-8-sig'), object_pairs_hook=unique_fields)
         result = review(load_snapshot(server.inventory_before_path), current,
                         read_receipt(server.addition_result_path), notes, server.maintenance_report_path,
-                        series, context, direct, vpn, now)
+                        series, context, direct, vpn, now, route=route[0] if route else None)
     except Deferred as exc:
         reason = str(exc)
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError):
@@ -84,7 +87,10 @@ def render(server, fingerprint, now):
         return (title + '<p>Файлы согласуются для <code>' + escape(result['domain']) +
                 '</code> в списке <code>' + escape(result['group']) +
                 '</code>. После исключения останется записей — ' + str(result['remaining']) +
-                '.</p><p>Код сверки для сравнения с предпросмотром на роутере</p><code style="overflow-wrap:anywhere">' +
+                '.</p><p>Маршрут Keenetic — <code>' + escape(route[0] if route else vpn) +
+                '</code>. VPN в Linux — <code>' + escape(vpn) +
+                '</code>. Проверьте, что это один туннель. Соответствие указано оператором.</p>'
+                '<p>Код сверки для сравнения с предпросмотром на роутере</p><code style="overflow-wrap:anywhere">' +
                 result['cleanup_sha256'] + '</code><p>Проверьте нужную функцию без VPN и текущие правила на роутере. '
                 'Сверка выполнена по файлам. Список не изменён.</p>')
     return title + '<p>Оставьте запись в VPN. ' + escape(reason) + '</p>'

@@ -13,6 +13,25 @@ from manual_apply import prepare, proposal
 
 
 class PanelTests(unittest.TestCase):
+    def test_real_change_shows_action_and_whole_config_warning(self):
+        from approval_view import parse_view
+        view = dict(kind='change', domain='site.example', interface='wg', group='vpn', rows_used=12,
+                    revision='b' * 64, later_edits=False)
+        for action, basis, title, count in (('add', 'manual', 'Добавить', 13),
+                                            ('remove', 'cleanup', 'Исключить', 11),
+                                            ('restore', 'receipt', 'Вернуть', 13)):
+            view.update(operation=action, basis=basis, later_edits=action == 'restore')
+            self.server.view = parse_view(json.dumps(view).encode())
+            status, page = self.request()
+            self.assertEqual(status, 200)
+            for label in (title + ' домен на роутере?', 'всю текущую конфигурацию', 'site.example',
+                          f'12 → {count}', view['revision']):
+                self.assertIn(label, page)
+            self.assertEqual('более поздние изменения' in page, action == 'restore')
+        for change in (dict(operation='edit'), dict(rows_used=300), dict(basis='cleanup'), dict(group='x<script>')):
+            with self.assertRaises(ValueError):
+                parse_view(json.dumps(dict(view, **change)).encode())
+
     def test_queue_consent_shows_only_fixed_summary(self):
         from approval_view import parse_view
         view = dict(kind='queue', groups=['a<b', 'next'], first='wan', second='vpn',

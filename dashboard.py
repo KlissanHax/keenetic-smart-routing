@@ -2373,6 +2373,7 @@ def main():
     receipts.add_argument('--removal-result', type=Path, help='trusted successful removal result for offline restore preview')
     parser.add_argument('--cleanup-review', nargs=4, metavar=('NOTES', 'CONTEXT', 'WAN', 'VPN'),
                         help='cross-check a removal decision against saved measurements and receipt')
+    parser.add_argument('--cleanup-route', help='Keenetic interface corresponding to the Linux VPN device')
     parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
     parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
@@ -2407,12 +2408,16 @@ def main():
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
     if (args.addition_result or args.removal_result) and not (args.inventory_before and args.inventory_full):
         parser.error('operation result requires both before and full inventory snapshots')
+    if args.cleanup_route is not None and not args.cleanup_review:
+        parser.error('cleanup route requires cleanup review')
     if args.cleanup_review:
         notes, context, direct, vpn = args.cleanup_review
         if (not all((notes, args.addition_result, args.maintenance_report, args.confirmation))
                 or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context) or direct == vpn
                 or args.require_controls and args.require_controls != [context, direct, vpn]):
             parser.error('cleanup requires matching context, interfaces, addition result, batch and confirmation')
+        if args.cleanup_route is not None:
+            args.cleanup_review.append(args.cleanup_route)
     sequence = None
     if args.sequence_group or args.sequence_report:
         if not args.inventory_full or not args.sequence_group:

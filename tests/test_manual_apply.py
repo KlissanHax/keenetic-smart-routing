@@ -19,6 +19,35 @@ def snapshot(entries=None, interface='Wireguard0'):
 
 
 class ManualApplyTests(unittest.TestCase):
+    def test_browser_decision_before_reserving_files(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            data = snapshot()
+            revision = dns_configuration_revision(data)
+            argv = ['manual_apply.py', '--apply', '--browser-confirm', '--panel-identity', '42000', '42000',
+                    '--result-out', str(root / 'result.json'), '--backup', str(root / 'backup.json'),
+                    '--group', 'vpn', '--interface', 'Wireguard0', '--domain', 'site.example',
+                    '--expected-revision', revision]
+            for decision in ('expired', 'cancel', 'invalid', 'confirm'):
+                with patch.object(sys, 'argv', argv), patch('manual_apply.stable_inventory', return_value=data), \
+                        patch('manual_apply.os.geteuid', return_value=0, create=True), redirect_stdout(StringIO()), \
+                        patch('confirm_change.require_operator') as gate, patch('confirm_change.prompt', return_value=decision) as prompt, \
+                        patch('manual_apply.apply', return_value={'status': 'saved_dns_fields_match'}) as apply_mock:
+                    self.assertEqual(main(), 0 if decision == 'confirm' else 2)
+                    gate.assert_called_once_with([42000, 42000])
+                    self.assertEqual(prompt.call_args.args[0]['operation'], 'add')
+                    self.assertEqual(prompt.call_args.args[0]['revision'], revision)
+                    self.assertEqual(apply_mock.call_count, int(decision == 'confirm'))
+                    self.assertEqual(len(list(root.iterdir())), int(decision == 'confirm'))
+
+    def test_browser_requires_unprivileged_panel_identity(self):
+        for flags in (['--browser-confirm', '--apply'], ['--panel-identity', '12', '13']):
+            with patch.object(sys, 'argv', ['manual_apply.py', *flags]), redirect_stderr(StringIO()), \
+                    patch('manual_apply.stable_inventory') as read, self.assertRaises(SystemExit) as exc:
+                main()
+            self.assertEqual(exc.exception.code, 2)
+            read.assert_not_called()
+
     def test_expired_after_backup_prevents_write(self):
         before = snapshot()
         with tempfile.TemporaryDirectory() as work, patch(

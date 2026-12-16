@@ -341,6 +341,37 @@ def run_with_result_file(path, operation):
     return result, True
 
 
+def confirm_operation(args, original, receipt):
+    """Ask about an immutable change before reserving output or acquiring the write lock."""
+    from confirm_change import require_operator, prompt
+    require_operator(args.panel_identity)
+    if any(os.path.lexists(path) for path in (args.backup, args.result_out)):
+        raise ValueError('output already exists')
+    current = stable_inventory(source='rc')
+    params = (args.group, args.interface, args.domain)
+    if args.restore:
+        plan = restore_plan(original, current, receipt, *params)
+        basis = 'receipt'
+    elif args.undo:
+        plan = undo_plan(original, current, receipt, *params)
+        basis = 'receipt'
+        if args.require_cleanup:
+            from cleanup_review import check_files
+            check_files(original, receipt, args.require_cleanup, args.expected_cleanup_sha256)
+            basis = 'cleanup'
+    else:
+        plan = prepare(current, *params)
+        if plan['already_present'] or len(plan['routes']) != 1:
+            raise ValueError('no unique addition')
+        basis = 'controls' if args.require_controls else 'manual'
+    if plan['dns_configuration_revision'] != args.expected_revision:
+        raise ValueError('stale preview')
+    view = dict(kind='change', operation=plan.get('operation', 'add'), basis=basis,
+                revision=args.expected_revision, rows_used=plan['rows_used'], domain=args.domain,
+                group=args.group, interface=args.interface, later_edits=plan.get('other_dns_edits', False))
+    return prompt(view, identity=args.panel_identity)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--group')
@@ -348,6 +379,8 @@ def main():
     parser.add_argument('--domain')
     parser.add_argument('--proposal', type=Path, help='preview a single dashboard proposal against running DNS')
     parser.add_argument('--apply', action='store_true', help='explicitly perform the one-domain change')
+    parser.add_argument('--browser-confirm', action='store_true', help='require one-time confirmation before applying')
+    parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
     parser.add_argument('--expected-revision', help='DNS configuration revision from the preview')
     parser.add_argument('--expected-proposal-sha256', help='bind a manual addition to an independently reviewed preview')
     parser.add_argument('--require-controls', nargs=4, metavar=('FILE', 'CONTEXT', 'WAN', 'VPN'),
@@ -360,10 +393,17 @@ def main():
     parser.add_argument('--require-cleanup', nargs=7,
                         metavar=('SNAPSHOT', 'NOTES', 'REPORT', 'SERIES', 'CONTEXT', 'WAN', 'VPN'))
     parser.add_argument('--expected-cleanup-sha256', help='reviewed cleanup digest for one undo')
+    parser.add_argument('--cleanup-route', help='explicitly map the Linux VPN device to this Keenetic interface')
     parser.add_argument('--result-out', type=Path, help='new private JSON operation result for later review or undo')
     parser.add_argument('--result', type=Path, help='trusted JSON result of the addition or removal')
     args = parser.parse_args()
     try:
+        if args.cleanup_route is not None:
+            if not args.require_cleanup or args.cleanup_route != args.interface:
+                parser.error('cleanup route must match the selected Keenetic interface')
+            args.require_cleanup.append(args.cleanup_route)
+        if args.browser_confirm != bool(args.panel_identity) or args.browser_confirm and not (args.apply and args.result_out):
+            parser.error('browser confirmation requires apply, panel identity and result output')
         if args.restore and (args.proposal or args.expected_proposal_sha256 or args.require_controls
                              or args.apply and not args.result_out):
             parser.error('restore requires its own preview and a new result output for apply')
@@ -399,6 +439,7 @@ def main():
             parser.error('group, interface and domain are required')
         if bool(args.undo or args.restore) != bool(args.result):
             raise ValueError('reversal requires both original backup and result')
+        original = receipt = None
         if args.undo or args.restore:
             original = load_snapshot(args.undo or args.restore)
             receipt = read_receipt(args.result, removal=bool(args.restore))
@@ -415,6 +456,9 @@ def main():
                     raise ValueError('reviewed proposal does not match')
             if args.require_controls:
                 check_controls(args.require_controls, args.domain, args.expected_series_sha256)
+            if args.browser_confirm and confirm_operation(args, original, receipt) != 'confirm':
+                print('Not confirmed. No change requested.')
+                return 2
             def operation():
                 if args.restore:
                     return restore(original, receipt, *params)

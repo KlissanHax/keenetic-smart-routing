@@ -91,6 +91,24 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid():
             return
         view = self.server.view
+        if view.get('kind') == 'change':
+            action = view['operation']
+            button = {'add': 'Добавить домен', 'remove': 'Исключить домен', 'restore': 'Вернуть домен'}[action]
+            count = view['rows_used']
+            after = count + (-1 if action == 'remove' else 1)
+            fields = [('Домен', view['domain']), ('Список', view['group']), ('Подключение', view['interface']),
+                      ('Строк с исключениями', f'{count} → {after}'), ('Код текущих правил', view['revision'])]
+            rows = ''.join('<dt>' + label + '</dt><dd>' + html.escape(value) + '</dd>' for label, value in fields)
+            extra = {'cleanup': 'Сверены решение, квитанция и контрольные замеры.',
+                     'controls': 'Сверены заявка и контрольные замеры.',
+                     'receipt': 'Сверена квитанция. Доступность сайта не проверялась.',
+                     'manual': 'Ручное добавление без проверки доступности.'}[view['basis']]
+            if view['later_edits']:
+                extra += ' Есть более поздние изменения правил. Они сохранятся.'
+            return self.show_choice(button + ' на роутере?', rows,
+                                    'Изменение затронет устройства, использующие список. Роутер сохранит '
+                                    'всю текущую конфигурацию, включая другие несохранённые настройки. '
+                                    'Копия сканера содержит только списки DNS и их маршруты. ' + extra, button)
         if view.get('kind') == 'queue':
             rows = ('<dt>Списки по порядку</dt><dd>' +
                     ' → '.join(html.escape(group) for group in view['groups']) +
@@ -172,6 +190,18 @@ def parse_view(raw):
     if len(raw) > 16384:
         raise ValueError('oversized view')
     data = json.loads(raw.decode('utf-8'))
+    if isinstance(data, dict) and data.get('kind') == 'change':
+        bases = {'add': ('manual', 'controls'), 'remove': ('receipt', 'cleanup'), 'restore': ('receipt',)}
+        if (set(data) != {'kind', 'operation', 'domain', 'group', 'interface', 'revision', 'rows_used', 'basis', 'later_edits'}
+                or not all(isinstance(data[k], str) for k in ('operation', 'domain', 'group', 'interface', 'revision', 'basis'))
+                or data['basis'] not in bases.get(data['operation'], ())
+                or type(data['later_edits']) is not bool or data['later_edits'] and data['operation'] != 'restore'
+                or not re.fullmatch('[a-f0-9]{64}', data['revision'])
+                or any(not re.fullmatch('[a-zA-Z0-9_.-]{1,253}', data[k]) for k in ('domain', 'interface', 'group'))
+                or type(data['rows_used']) is not int
+                or data['rows_used'] not in (range(1, 301) if data['operation'] == 'remove' else range(300))):
+            raise ValueError('invalid change view')
+        return data
     if isinstance(data, dict) and data.get('kind') == 'queue':
         if (set(data) - {'reused'} != {'kind', 'first', 'second', 'groups', 'rows', 'batches', 'digest'}
                 or not isinstance(data['groups'], list) or not 1 <= len(data['groups']) <= 32
@@ -209,7 +239,7 @@ def parse_view(raw):
 
 def main():
     data = parse_view(sys.stdin.buffer.read(16385))
-    if data.get('kind') in ('batch', 'domain', 'queue') and (os.name != 'posix' or os.geteuid() == 0
+    if data.get('kind') in ('batch', 'domain', 'queue', 'change') and (os.name != 'posix' or os.geteuid() == 0
                                         or os.getegid() == 0 or 0 in os.getgroups()):
         raise PermissionError('non-root panel required')
     with Panel(data) as server:
