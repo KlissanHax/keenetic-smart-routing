@@ -53,3 +53,32 @@ def gaming_platform_scope(domain):
         if name == suffix or name.endswith('.' + suffix):
             return {'platform': suffix, 'scope': 'root' if name == suffix else 'subdomain'}
     return None
+
+
+# User-facing checks for recovery only. No claim about the role of a specific host.
+SERVICE_CHECKS = (
+    (('googlevideo.com', 'youtube.com', 'youtu.be', 'ytimg.com', 'netflix.com', 'nflxvideo.net'),
+     'Проверьте запуск и переключение видео, затем несколько минут воспроизведения в нужном качестве.'),
+    (('discord.com', 'discord.gg', 'discord.media', 'discordapp.com', 'discordapp.net'),
+     'Проверьте вход в голосовой канал и звук в обе стороны.'),
+    (('whatsapp.com', 'whatsapp.net', 'telegram.org', 't.me'),
+     'Проверьте отправку нового сообщения и загрузку медиа на телефоне.'),
+    (('openai.com', 'chatgpt.com', 'oaistatic.com', 'oaiusercontent.com'),
+     'Проверьте вход, загрузку истории и получение нового ответа.'),
+    (('login.live.com', 'login.microsoftonline.com'),
+     'Проверьте вход в нужное приложение и обновление сеанса.'),
+)
+
+
+def service_check(domain):
+    """Return a manual check for services whose root page is insufficient."""
+    if gaming_platform_scope(domain):
+        return 'Для игры проверьте вход, обновления и подключение к матчу отдельно.'
+    if shared_platform_scope(domain):
+        return 'Общая платформа. Изменение может затронуть другие сервисы.'
+    if isinstance(domain, str):
+        name = domain.lower().rstrip('.')
+        for suffixes, instruction in SERVICE_CHECKS:
+            if any(name == suffix or name.endswith('.' + suffix) for suffix in suffixes):
+                return instruction
+    return None

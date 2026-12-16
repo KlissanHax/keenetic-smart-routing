@@ -104,6 +104,12 @@ class CleanupTests(unittest.TestCase):
         self.files.cleanup_review[1] = 'office'
         self.assertIn('Сверьте домен', self.page())
 
+    def test_protected_service_stays_in_the_list(self):
+        self.receipt['domain'] = 'video.googlevideo.com'
+        page = self.page()
+        self.assertIn('Оставьте запись в VPN',page)
+        self.assertIn('переключение видео',page)
+
     def test_modified_receipt(self):
         self.receipt['domain'] = 'another.example'
         self.assertIn('Оставьте запись', self.page())

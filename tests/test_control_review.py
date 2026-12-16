@@ -32,6 +32,24 @@ class ControlTests(unittest.TestCase):
             self.assertFalse(result[key])
         return result['state']
 
+    def test_recovery_requires_service_function(self):
+        from control_review import recovery_context
+        from domain_policy import service_check
+        self.target.update(purpose='recovery', control_series=self.control)
+        for domain, expected in [('edge.googlevideo.com','видео'), ('voice.discord.media','звук'),
+                                 ('cdn.whatsapp.net','медиа'), ('xboxlive.com','матчу'),
+                                 ('api.openai.com','истории'), ('login.live.com','сеанса'),
+                                 ('x.cloudfront.net','платформа')]:
+            self.assertIn(expected,service_check(domain.upper()+'.'))
+            for row in self.target['comparisons']:
+                row['domain'] = domain
+                row['observations'][0]['attempts'] = [{'http_status':200}]
+            result = recovery_context(self.target,self.now)
+            self.assertEqual(result['state'],'sensitive_scope_review')
+            self.assertFalse(result['automatic_removal_allowed'])
+        for domain in ('notwhatsapp.net','youtube.com.example','fakegooglevideo.com','live.com'):
+            self.assertIsNone(service_check(domain))
+
     def test_denial_transport_and_recovery(self):
         self.assertEqual(self.state(), 'http_policy_review')
         for row in self.target['comparisons']:

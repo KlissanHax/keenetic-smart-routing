@@ -31,7 +31,7 @@ from managed_group_guard import inspect_candidate as inspect_managed_candidate
 from mutation_audit import audit as audit_mutation
 from recovery_review import assess as assess_recovery
 from rehearsal import rehearse
-from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name
+from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name, service_check
 from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
@@ -278,10 +278,9 @@ def maintenance_summary(batch, coverage=None):
              str(len(batch['states'])) + '. Результаты относятся к моменту проверки.</p>']
     def entry(name):
         warnings = coverage.warnings(name) if coverage else []
-        if gaming_platform_scope(name):
-            warnings.append('Для игры проверьте вход, обновления и подключение к матчу отдельно.')
-        if shared_platform_scope(name):
-            warnings.append('Общая платформа. Изменение может затронуть другие сервисы.')
+        instruction = service_check(name)
+        if instruction:
+            warnings.append(instruction)
         label = '<li><code style="overflow-wrap:anywhere">' + escape(name) + '</code>'
         if warnings:
             label += '<br><small>' + escape(' '.join(warnings)) + '</small>'
@@ -1242,6 +1241,8 @@ class Handler(BaseHTTPRequestHandler):
                 notes.append('общая платформа')
             if gaming_platform_scope(entry):
                 notes.append('игровой сервис')
+            if service_check(entry) and not gaming_platform_scope(entry) and not shared_platform_scope(entry):
+                notes.append(service_check(entry))
             if any(entry in other['entries'] for key, other in groups.items() if key != name):
                 notes.append('повтор в другой группе')
             items.append('<li><code>' + escape(entry) + '</code> ' + ' · '.join(notes) + '</li>')
@@ -1482,6 +1483,8 @@ class Handler(BaseHTTPRequestHandler):
                                 {'repeated_root_responses_review_manually', 'repeated_difference_review_manually'}):
                             category = 'conflict'
                             notes.append('результаты расходятся — повторить проверку в одинаковых условиях')
+                    if service_check(entry):
+                        notes.append(service_check(entry))
                     description = '<small>' + escape('; '.join(notes)) + '</small>' if notes else ''
                     buckets.setdefault(category, []).append('<li><code>' + escape(entry) + '</code>' +
                                                             description + '</li>')
@@ -1848,8 +1851,7 @@ class Handler(BaseHTTPRequestHandler):
         fields, choices = [], []
         for index, (domain, state) in enumerate(batch['states'].items()):
             eligible = (batch['reason'] == 'completed' and state == 'repeated_root_responses_review_manually'
-                        and not coverage.warnings(domain) and not gaming_platform_scope(domain)
-                        and not shared_platform_scope(domain))
+                        and not coverage.warnings(domain) and not service_check(domain))
             allowed = {'k': 'keep', 'r': 'recheck'}
             if eligible:
                 allowed['m'] = 'review_for_removal'
@@ -1876,7 +1878,7 @@ class Handler(BaseHTTPRequestHandler):
                           '<p>Сохраните заметки в файл за 10 минут. Сайты не проверяются повторно, '
                           'задания не создаются. Данные не отправляются на роутер. '
                           'Рассмотреть исключение можно после трёх успешных проверок без известных '
-                          'пересечений, игровых или общих платформ. Перед изменением проверьте сам сервис.</p>'
+                          'пересечений и предупреждений о функциях сервиса. Перед изменением проверьте сам сервис.</p>'
                           '<form action="/decisions" method="post"><input type="hidden" name="token" value="' +
                           token + '">' + ''.join(fields) + '<button>Скачать решения</button></form>'
                           '<a href="/maintenance">Вернуться к ревизии</a>', referrer_policy='same-origin')

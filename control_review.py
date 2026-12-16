@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from confirmation import evaluate, _time
-from domain_policy import gaming_platform_scope, shared_platform_scope
+from domain_policy import gaming_platform_scope, shared_platform_scope, service_check
 from inventory_diff import read_bounded_file
 from manual_apply import unique_fields
 
@@ -101,7 +101,7 @@ def recovery_context(series, now):
             result['state'] = 'recovery_timing_invalid'
             return result
     domain = result['domain']
-    result['state'] = ('sensitive_scope_review' if gaming_platform_scope(domain) or shared_platform_scope(domain)
+    result['state'] = ('sensitive_scope_review' if service_check(domain)
                        else 'recovery_manual_review')
     return result
 

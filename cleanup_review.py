@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 
 from confirmation import _time
+from domain_policy import service_check
 from control_review import healthy_pair, recovery_context
 from inventory_diff import load_snapshot, normalize, read_bounded_file, snapshot_fingerprint
 from maintenance_scan import checked_notes
@@ -19,6 +20,8 @@ class Deferred(ValueError):
 
 def review(before, current, receipt, notes_path, report_path, series, context, direct, vpn, now, *, route=None):
     name, group = receipt['domain'], receipt['group']
+    if service_check(name):
+        raise Deferred(service_check(name))
     route = vpn if route is None else route
     if (snapshot_source(before) != 'rc' or snapshot_source(current) != 'rc'
             or not timestamps_ordered(before, current) or receipt['interface'] != route or direct in (vpn, route)):
