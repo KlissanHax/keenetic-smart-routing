@@ -103,8 +103,8 @@ def batch_digest(plan):
                                      separators=(',', ':')).encode('ascii')).hexdigest()
 
 
-def recheck_plan(snapshot, group, notes_path, report_path, now):
-    """Only turn explicit rechecks into a new probe plan. Notes never authorize edits."""
+def checked_notes(snapshot, group, notes_path, report_path, now):
+    """Validate all decisions against the exact saved report and its snapshot."""
     from manual_apply import unique_fields
     raw = read_bounded_file(report_path, MAX_REPORT_BYTES, require_stable=True)
     report = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
@@ -122,11 +122,19 @@ def recheck_plan(snapshot, group, notes_path, report_path, now):
     if (not checked['created_at'] <= _time(notes['created_at']) <= now
             or len(notes['choices']) != len(original['selected'])):
         raise ValueError('incomplete or mistimed decisions')
-    selected, delayed = [], []
     for domain, row in zip(original['selected'], notes['choices']):
         if (not isinstance(row, dict) or set(row) != {'domain', 'decision'} or row['domain'] != domain
                 or row['decision'] not in ('keep', 'review_for_removal', 'recheck')):
             raise ValueError('unexpected decision')
+    return notes, report, checked
+
+
+def recheck_plan(snapshot, group, notes_path, report_path, now):
+    """Only turn explicit rechecks into a new probe plan. Notes never authorize edits."""
+    notes, _, checked = checked_notes(snapshot, group, notes_path, report_path, now)
+    selected, delayed = [], []
+    for row in notes['choices']:
+        domain = row['domain']
         if row['decision'] == 'recheck':
             if checked['errors'].get(domain) == 'RateLimited':
                 delayed.append(domain)

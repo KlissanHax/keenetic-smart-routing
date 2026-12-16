@@ -851,6 +851,7 @@ class Dashboard(HTTPServer):
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.addition_result_path = None
+        self.cleanup_review = None
         self.sequence_preview = None
         self.queue_status_path = None
         self.pending_decisions = None
@@ -1239,7 +1240,10 @@ class Handler(BaseHTTPRequestHandler):
                                               datetime.now(timezone.utc))
             batch, batch_message = None, ''
             removal_message = ''
-            if self.server.addition_result_path is not None:
+            if self.server.cleanup_review:
+                from cleanup_review import render as render_cleanup
+                removal_message = render_cleanup(self.server, snapshot['fingerprint'], datetime.now(timezone.utc))
+            elif self.server.addition_result_path is not None:
                 removal_message = undo_preview(self.server.inventory_before_path, self.server.inventory_full_path,
                                                self.server.addition_result_path, snapshot['fingerprint'])
             elif self.server.inventory_before_path is not None:
@@ -1258,7 +1262,7 @@ class Handler(BaseHTTPRequestHandler):
                         removal_message = '<p>По сохранённым снимкам нельзя однозначно выделить одно удаление.</p>'
                 except (OSError, ValueError, UnicodeError, TypeError, OverflowError):
                     removal_message = '<p>Не удалось сопоставить снимки удаления.</p>'
-            if self.server.confirmation_path is not None:
+            if self.server.confirmation_path is not None and not self.server.cleanup_review:
                 try:
                     raw = read_bounded_file(self.server.confirmation_path, 65536, require_stable=True)
                     series = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
@@ -1451,7 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
                     '<p>Ответ главной страницы не подтверждает работу всего сервиса. Время замеров, '
                     'маршруты пакетов и полнота истории независимо не проверялись.</p></details>' +
                     ('<p><a href="/pause">Приостановить ревизию</a></p>' if self.server.maintenance_stop_file else '') +
-                    sequence_html + recovery_message + batch_message + removal_message + navigation + ''.join(groups) +
+                    sequence_html + removal_message + recovery_message + batch_message + navigation + ''.join(groups) +
                     ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
                      if self.server.dns_overlap_paths else '') + '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
@@ -2335,6 +2339,8 @@ def main():
                         help='restrict single proposal downloads to a recent controlled transport comparison')
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
     parser.add_argument('--addition-result', type=Path, help='trusted successful addition result for offline undo preview')
+    parser.add_argument('--cleanup-review', nargs=4, metavar=('NOTES', 'CONTEXT', 'WAN', 'VPN'),
+                        help='cross-check a removal decision against saved measurements and receipt')
     parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
     parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
@@ -2369,6 +2375,12 @@ def main():
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
     if args.addition_result and not (args.inventory_before and args.inventory_full):
         parser.error('addition result requires both before and full inventory snapshots')
+    if args.cleanup_review:
+        notes, context, direct, vpn = args.cleanup_review
+        if (not all((notes, args.addition_result, args.maintenance_report, args.confirmation))
+                or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context) or direct == vpn
+                or args.require_controls and args.require_controls != [context, direct, vpn]):
+            parser.error('cleanup requires matching context, interfaces, addition result, batch and confirmation')
     sequence = None
     if args.sequence_group or args.sequence_report:
         if not args.inventory_full or not args.sequence_group:
@@ -2380,6 +2392,7 @@ def main():
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
     server.required_controls = args.require_controls
     server.addition_result_path = args.addition_result
+    server.cleanup_review = args.cleanup_review
     server.sequence_preview = sequence
     server.queue_status_path = args.queue_status
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)

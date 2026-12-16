@@ -1,0 +1,90 @@
+"""Reconcile one removal candidate offline. No live access or write authority."""
+import hashlib
+import json
+from datetime import datetime, timezone
+from html import escape
+
+from confirmation import _time
+from control_review import healthy_pair, recovery_context
+from inventory_diff import load_snapshot, normalize, read_bounded_file, snapshot_fingerprint
+from maintenance_scan import checked_notes
+from manual_apply import read_receipt, undo_plan, unique_fields
+from rule_review import CoverageIndex
+from verify_import import snapshot_source, timestamps_ordered
+
+
+class Deferred(ValueError):
+    """Fixed, user-facing reason. Never include a path or untrusted input."""
+
+
+def review(before, current, receipt, notes_path, report_path, series, context, direct, vpn, now):
+    name, group = receipt['domain'], receipt['group']
+    if (snapshot_source(before) != 'rc' or snapshot_source(current) != 'rc'
+            or not timestamps_ordered(before, current) or receipt['interface'] != vpn):
+        raise Deferred('Проверьте порядок снимков и выбранное VPN-подключение.')
+    plan = undo_plan(before, current, receipt, group, vpn, name)
+    groups = normalize(current)
+    if len(plan['routes']) != 1 or groups[group]['excluded_entries'] or CoverageIndex(groups).warnings(name):
+        raise Deferred('Есть пересечения, исключения или несколько привязок к маршрутам.')
+    notes, report, saved = checked_notes(current, group, notes_path, report_path, now)
+    if not any(row == {'domain': name, 'decision': 'review_for_removal'} for row in notes['choices']):
+        raise Deferred('В решениях этот домен не отмечен для рассмотрения.')
+    samples = saved['histories'][name]
+    if (report['reason'] != 'completed' or saved['errors'] or saved['paths_unverified']
+            or saved['interfaces'] != [direct, vpn] or len(samples) != 3
+            or _time(samples[0]['started_at']) < _time(current['created_at'])
+            or not all(healthy_pair(item) for item in samples)):
+        raise Deferred('Исходная проверка не подтверждает три успешных ответа на обоих подключениях.')
+    verdict = recovery_context(series, now.isoformat())
+    if (verdict['domain'] != name or verdict['state'] != 'recovery_manual_review'
+            or series.get('context_label') != context
+            or [item['interface'] for item in series['comparisons'][0]['observations']] != [direct, vpn]):
+        raise Deferred('Сверьте домен, сеть, порядок подключений и ответы контрольного сайта.')
+    if _time(series['comparisons'][0]['started_at']) <= _time(notes['created_at']):
+        raise Deferred('После сохранения решения нужна новая проверка с контрольным сайтом.')
+    if (now - _time(series['comparisons'][-1]['started_at'])).total_seconds() > 600:
+        raise Deferred('Последний замер старше десяти минут. Повторите проверку перед исключением.')
+    payload = ['cleanup-v1', snapshot_fingerprint(before), receipt, notes, series, context, direct, vpn]
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return dict(domain=name, group=group, remaining=plan['rows_used'] - 1, cleanup_sha256=digest,
+                network_changes=False, automatic_removal_allowed=False, actual_route_verified=False)
+
+
+def check_files(original, receipt, options, expected=None, *, now=None):
+    current_path, notes, report, history, context, direct, vpn = options
+    current = load_snapshot(current_path)
+    series = json.loads(read_bounded_file(history, 65536, require_stable=True).decode('utf-8-sig'),
+                        object_pairs_hook=unique_fields)
+    if not isinstance(series, dict):
+        raise ValueError('invalid recovery input')
+    result = review(original, current, receipt, notes, report, series, context, direct, vpn,
+                    now or datetime.now(timezone.utc))
+    if expected is not None and result['cleanup_sha256'] != expected:
+        raise Deferred('Решение или данные проверки изменились. Повторите сверку.')
+    return result['cleanup_sha256']
+
+
+def render(server, fingerprint, now):
+    title = '<h2>Сверка решения об исключении</h2>'
+    try:
+        current = load_snapshot(server.inventory_full_path)
+        if snapshot_fingerprint(current) != fingerprint:
+            raise Deferred('Снимок изменился. Обновите страницу.')
+        notes, context, direct, vpn = server.cleanup_review
+        series = json.loads(read_bounded_file(server.confirmation_path, 65536, require_stable=True)
+                            .decode('utf-8-sig'), object_pairs_hook=unique_fields)
+        result = review(load_snapshot(server.inventory_before_path), current,
+                        read_receipt(server.addition_result_path), notes, server.maintenance_report_path,
+                        series, context, direct, vpn, now)
+    except Deferred as exc:
+        reason = str(exc)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError):
+        reason = 'Проверьте квитанцию, снимки, дату замеров и соответствие решения исходному отчёту.'
+    else:
+        return (title + '<p>Файлы согласуются для <code>' + escape(result['domain']) +
+                '</code> в списке <code>' + escape(result['group']) +
+                '</code>. После исключения останется записей — ' + str(result['remaining']) +
+                '.</p><p>Код сверки для сравнения с предпросмотром на роутере</p><code style="overflow-wrap:anywhere">' +
+                result['cleanup_sha256'] + '</code><p>Проверьте нужную функцию без VPN и текущие правила на роутере. '
+                'Сверка выполнена по файлам. Список не изменён.</p>')
+    return title + '<p>Оставьте запись в VPN. ' + escape(reason) + '</p>'

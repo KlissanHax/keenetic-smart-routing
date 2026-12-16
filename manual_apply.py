@@ -217,14 +217,23 @@ def undo_plan(original, current, receipt, group, interface, domain):
 
 
 def undo(original, receipt, group, interface, domain, expected_revision, backup_path, *,
-         read=stable_inventory, command=ndmc, lock=scanner_write_lock):
+         read=stable_inventory, command=ndmc, lock=scanner_write_lock, cleanup=None, expected_cleanup=None):
+    recheck = None
+    if cleanup is not None or expected_cleanup is not None:
+        if not cleanup or not expected_cleanup:
+            raise ValueError('cleanup requires both evidence and reviewed digest')
+        from cleanup_review import check_files
+        def recheck():
+            check_files(original, receipt, cleanup, expected_cleanup)
     with lock():
         current = read(source='rc')
         plan = undo_plan(original, current, receipt, group, interface, domain)
         if expected_revision != plan['dns_configuration_revision']:
             raise ValueError('stale undo preview')
+        if recheck:
+            recheck()
         return _commit_change(current, normalize(original), backup_path, read, command,
-                              'object-group fqdn ' + group + ' no include ' + domain)
+                              'object-group fqdn ' + group + ' no include ' + domain, recheck=recheck)
 
 
 def _commit_change(before, expected, backup_path, read, command, change, recheck=None):
@@ -311,10 +320,18 @@ def main():
     parser.add_argument('--expected-series-sha256', help='paired file digest from strict preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
     parser.add_argument('--undo', type=Path, help='original backup from the successful addition')
+    parser.add_argument('--require-cleanup', nargs=7,
+                        metavar=('SNAPSHOT', 'NOTES', 'REPORT', 'SERIES', 'CONTEXT', 'WAN', 'VPN'))
+    parser.add_argument('--expected-cleanup-sha256', help='reviewed cleanup digest for one undo')
     parser.add_argument('--result-out', type=Path, help='new private JSON operation result for later review or undo')
     parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
     args = parser.parse_args()
     try:
+        if args.require_cleanup is not None or args.expected_cleanup_sha256 is not None:
+            if (not args.require_cleanup or not args.undo or not args.result or args.proposal or args.require_controls
+                    or args.apply != (args.expected_cleanup_sha256 is not None)
+                    or args.apply and (not args.result_out or not re.fullmatch('[a-f0-9]{64}', args.expected_cleanup_sha256))):
+                parser.error('cleanup requires undo and receipt, plus a digest and result output only for apply')
         if args.require_controls:
             if not args.proposal and not (args.apply and args.expected_proposal_sha256 and args.expected_series_sha256):
                 parser.error('controls require proposal preview or a reviewed addition with both digests')
@@ -359,6 +376,9 @@ def main():
             if args.require_controls:
                 check_controls(args.require_controls, args.domain, args.expected_series_sha256)
             def operation():
+                if args.require_cleanup:
+                    return undo(original, receipt, *params, cleanup=args.require_cleanup,
+                                expected_cleanup=args.expected_cleanup_sha256)
                 if args.require_controls:
                     return apply(*params, controls=args.require_controls, expected_series=args.expected_series_sha256)
                 return undo(original, receipt, *params) if args.undo else apply(*params)
@@ -369,6 +389,9 @@ def main():
             current = stable_inventory(source='rc')
             params = (args.group, args.interface, args.domain)
             result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
+            if args.require_cleanup:
+                from cleanup_review import check_files
+                result['cleanup_sha256'] = check_files(original, receipt, args.require_cleanup)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.apply and recorded is False:
             parser.exit(3, 'Result file could not be verified. Preserve JSON from stdout and inspect state. Do not retry blindly.\n')
