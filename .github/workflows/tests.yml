@@ -8,6 +8,7 @@ jobs:
   unit-tests:
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.9', '3.11', '3.13', '3.14']
     steps:
@@ -15,4 +16,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m unittest discover -s tests -v
+      - run: python ci_tests.py
