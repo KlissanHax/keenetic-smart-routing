@@ -120,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
             if 'reused' in view:
                 rows += ('<dt>Сохранено сравнений</dt><dd>' + str(view['reused']) +
                          '</dd><dt>Осталось не более</dt><dd>' + str(3 * view['rows'] - view['reused']) + '</dd>')
+            if view.get('save_rounds'):
+                rows += '<dt>Восстановление</dt><dd>Сохранять промежуточные замеры после каждого раунда при наличии места.</dd>'
             if 'restart' in view:
                 rows += ('<dt>После сбоя подключения</dt><dd>Часть ' + str(view['restart']) +
                          ' проверим с начала. Замеры из неё не используются.</dd>')
@@ -218,7 +220,8 @@ def parse_view(raw):
             raise ValueError('invalid change view')
         return data
     if isinstance(data, dict) and data.get('kind') == 'queue':
-        if (set(data) - {'reused', 'restart'} != {'kind', 'first', 'second', 'groups', 'rows', 'batches', 'digest'}
+        if (set(data) - {'reused', 'restart', 'save_rounds'} != {'kind', 'first', 'second', 'groups', 'rows', 'batches', 'digest'}
+                or 'save_rounds' in data and data['save_rounds'] is not True
                 or not isinstance(data['groups'], list) or not 1 <= len(data['groups']) <= 32
                 or not all(isinstance(s, str) and 1 <= len(s) <= 253 and s.isprintable()
                            for s in [data['first'], data['second'], *data['groups']])

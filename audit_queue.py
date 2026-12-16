@@ -20,7 +20,7 @@ from inventory_diff import load_snapshot, snapshot_fingerprint, read_bounded_fil
 from manual_apply import unique_fields
 from private_file import write_private_new
 from maintenance_scan import (prepare, print_progress, run, save_report, sequence_progress,
-                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan)
+                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan, checkpoint_round)
 
 
 def scope(job):
@@ -44,14 +44,26 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
             or not 1 <= len(data['parts']) <= len(result['batches'])):
         raise ValueError('incompatible saved queue')
     parts = data['parts']
-    if {p.name for p in folder.glob('batch-*.json')} != {f'batch-{i:02}.json' for i in range(1, len(parts)+1)}:
+    active = data.get('round')
+    if 'round' in data and (type(active) is not int or active not in (1, 2) or summary_only):
+        raise ValueError('invalid or incomplete round')
+    final_count = len(parts) - int(active is not None)
+    if {p.name for p in folder.glob('batch-*.json')} != {f'batch-{i:02}.json' for i in range(1, final_count+1)}:
         raise ValueError('incomplete saved queue')
     pair = result['job']['interfaces']
     end = partial = None
     restart = None
     done = unclear = 0
     for index, digest in enumerate(parts, 1):
-        report = json.loads(saved_part(folder, index, digest).decode('utf8'), object_pairs_hook=unique_fields)
+        if index > final_count:
+            sample = read_bounded_file(folder / f'round-{index:02}-{active}.json', MAX_REPORT_BYTES, require_stable=True)
+            if hashlib.sha256(sample).hexdigest() != digest:
+                raise ValueError('saved round changed')
+            report = json.loads(sample.decode('utf8'), object_pairs_hook=unique_fields)
+            if not isinstance(report, dict) or checkpoint_round(report) != active:
+                raise ValueError('round marker mismatch')
+        else:
+            report = json.loads(saved_part(folder, index, digest).decode('utf8'), object_pairs_hook=unique_fields)
         batch = result['batches'][index-1]
         if not isinstance(report, dict):
             raise ValueError('invalid part')
@@ -119,11 +131,15 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
 
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
             expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
-            browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None, protect_file=None):
+            browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None, protect_file=None,
+            save_rounds=False):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
     protected = read_protected(protect_file)
     result.update(started=False, completed_rows=0, action='preview', protected_count=len(protected))
+    if save_rounds:
+        result['save_rounds'] = True
+        result['digest'] = hashlib.sha256((result['digest'] + ':save-rounds').encode()).hexdigest()
     if protected:
         binding = json.dumps(sorted(protected), ensure_ascii=True)
         result['digest'] = hashlib.sha256((result['digest'] + ':protected:' + binding).encode()).hexdigest()
@@ -165,6 +181,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             view['reused'] = 3 * result['reuse_rows'] + result['reuse_samples']
             if restart:
                 view['restart'] = restart
+        if save_rounds:
+            view['save_rounds'] = True
         choice = prompt(view, identity=identity)
         if choice != 'confirm':
             result.update(action='not_confirmed')
@@ -184,6 +202,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         if 'folder' in result:
             data['folder'] = result['folder']
             data['checkpoint'] = result.get('checkpoint', False)
+            if 'saved_round' in result:
+                data['saved_round'] = result['saved_round']
         save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True))
 
     def task():
@@ -216,8 +236,11 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             result.update(completed_rows=done, inconclusive_rows=unclear)
         output = Path(tempfile.mkdtemp(dir=directory, prefix='audit-'))
         result.update(folder=output.name, outcome='stopped')
-        def remember():
-            save_state(output / 'progress.json', json.dumps(dict(scope=scope(result['job']), parts=digests)))
+        def remember(active=None, digest=None):
+            data = dict(scope=scope(result['job']), parts=digests)
+            if active is not None:
+                data.update(round=active, parts=digests + [digest])
+            save_state(output / 'progress.json', json.dumps(data))
             result['checkpoint'] = True
         if resume is not None:
             for index, digest in enumerate(parts, 1):
@@ -249,6 +272,20 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             result['position'] = index
             publish('checking', index)
             options = dict(resumed=partial, spacing=partial['spacing']) if partial else {}
+            saved_rounds = []
+            if save_rounds:
+                def save_round(data):
+                    number = checkpoint_round(data)
+                    if not number or stopping():
+                        return
+                    if shutil.disk_usage(directory).free < 2 * MAX_REPORT_BYTES + 8 * 1024 * 1024:
+                        return
+                    target = output / f'round-{index:02}-{number}.json'
+                    remember(number, save_report(target, data))
+                    saved_rounds.append(target)
+                    result['saved_round'] = number
+                    publish('checking', index)
+                options['checkpoint'] = save_round
             report = worker(plan, first, second, stop_requested=stopping,
                             progress=print_progress, **options)
             partial = None
@@ -256,6 +293,9 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             digests.append(save_report(path, report))
             reports.append(path)
             remember()
+            result.pop('saved_round', None)
+            for target in saved_rounds:
+                target.unlink(missing_ok=True)
             if report['reason'] != 'completed':
                 result['outcome'] = report['reason']
                 break
@@ -327,13 +367,14 @@ def main():
     parser.add_argument('--day', type=int)
     parser.add_argument('--protect-file', type=Path, help='mark protected domains in the summary')
     parser.add_argument('--run-plan')
+    parser.add_argument('--save-rounds', action='store_true', help='checkpoint each completed round for recovery')
     parser.add_argument('--resume', help='prior audit folder name inside the state directory, with --now')
     parser.add_argument('--browser-confirm', action='store_true')
     parser.add_argument('--stop-file', type=Path, help='optional absolute dashboard pause path for --now')
     parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
     args = parser.parse_args()
     if args.rebuild_summary is not None:
-        if (not args.out or args.browser_confirm or any(v is not None for v in (
+        if (not args.out or args.browser_confirm or args.save_rounds or any(v is not None for v in (
                 args.run_plan, args.resume, args.stop_file, args.panel_identity, args.zone, args.at, args.day))):
             parser.error('use --rebuild-summary with --out and no execution options')
         try:
@@ -363,7 +404,8 @@ def main():
         result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
                          schedule, manual=args.now, expected=args.run_plan,
                          browser_confirm=args.browser_confirm, identity=args.panel_identity,
-                         stop_file=args.stop_file, cancelled=lambda: cancelled, resume=args.resume, protect_file=args.protect_file)
+                         stop_file=args.stop_file, cancelled=lambda: cancelled, resume=args.resume, protect_file=args.protect_file,
+                         save_rounds=args.save_rounds)
     except KeyboardInterrupt:
         print('Audit interrupted. Check saved reports before restarting.', file=sys.stderr)
         return 130

@@ -220,6 +220,42 @@ class QueueTest(unittest.TestCase):
     def interrupted(self, count):
         return self.job(self.job()['digest'], cancelled=lambda: len(self.calls) >= count)['folder']
 
+    def test_round_recovery_after_worker_crash(self):
+        from dashboard import queue_status
+        opts = dict(manual=True, save_rounds=True)
+        digest = self.job(**opts)['digest']
+        with self.assertRaises(ValueError):
+            self.job(digest, manual=True)
+        def crash(*args, **kwargs):
+            save = kwargs['checkpoint']
+            def checkpoint(data):
+                save(data)
+                if data['source_group'] == 'second' and data['checkpoint_round'] == 2:
+                    raise RuntimeError('simulated shutdown')
+            kwargs['checkpoint'] = checkpoint
+            return self.worker(*args, **kwargs)
+        with self.assertRaisesRegex(RuntimeError, 'simulated shutdown'):
+            self.job(digest, worker=crash, **opts)
+        path = self.root / 'queue-status.json'
+        status = json.loads(path.read_bytes())
+        self.assertIn('сохранено раундов — 2 из 3', queue_status(path, status['snapshot'], self.now()))
+        folder = self.root / status['folder']
+        self.assertFalse(list(folder.glob('round-01-*')))
+        self.assertEqual(len(self.calls), 5)
+        opts.update(resume=folder.name)
+        preview = self.job(**opts)
+        self.assertEqual((preview['reuse_rows'], preview['reuse_samples']), (1, 2))
+        recovered = self.job(preview['digest'], **opts)
+        self.assertEqual(recovered['outcome'], 'reports_complete')
+        self.assertEqual(self.calls, ['first.example.com'] * 3 + ['second.example.com'] * 3)
+        self.assertFalse(list((self.root / recovered['folder']).glob('round-*')))
+        self.assertNotIn('saved_round', json.loads(path.read_bytes()))
+        sample = folder / 'round-02-2.json'
+        sample.write_bytes(sample.read_bytes() + b' ')
+        with self.assertRaisesRegex(ValueError, 'round changed'):
+            self.job(preview['digest'], **opts)
+        self.assertEqual(len(self.calls), 6)
+
     def test_resume_reuses_full_and_partial_results(self):
         prior = self.interrupted(4)
         original = (self.root / prior / 'batch-02.json').read_bytes()

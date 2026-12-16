@@ -843,6 +843,11 @@ def queue_status(path, fingerprint, now):
             if not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', folder) or type(data.get('checkpoint')) is not bool:
                 raise ValueError('invalid audit folder')
             details = '<p>Папка проверки · <code>' + folder + '</code></p>'
+            if 'saved_round' in data:
+                if (type(data['saved_round']) is not int or data['saved_round'] not in (1, 2)
+                        or not data['checkpoint'] or data['state'] not in ('checking', 'failed')):
+                    raise ValueError('invalid saved round')
+                details += '<p>В текущей части сохранено раундов — ' + str(data['saved_round']) + ' из 3.</p>'
             if data['checkpoint'] and data['state'] == 'paths_unverified':
                 details += ('<p>Проверьте прямой выход и VPN. После восстановления запросите предпросмотр '
                             '<code>--now --resume ' + folder + '</code>. Сбойную часть нужно проверить с начала. '

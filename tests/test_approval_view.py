@@ -47,8 +47,11 @@ class PanelTests(unittest.TestCase):
         self.assertIn('Осталось не более</dt><dd>26', page)
         self.server.view = parse_view(json.dumps(dict(view, reused=60, restart=2)).encode())
         self.assertIn('Часть 2 проверим с начала', self.request()[1])
+        self.server.view = parse_view(json.dumps(dict(view, save_rounds=True)).encode())
+        self.assertIn('после каждого раунда', self.request()[1])
         for change in (dict(rows=61), dict(groups=['x', 'x']), dict(digest='<script>'), dict(path='x'),
                        dict(restart=1), dict(reused=0, restart=True), dict(reused=0, restart=3),
+                       dict(save_rounds=1),
                        dict(reused=127), dict(reused=True)):
             with self.assertRaises(ValueError):
                 parse_view(json.dumps(dict(view, **change)).encode())
