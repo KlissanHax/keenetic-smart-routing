@@ -185,18 +185,21 @@ def _apply_locked(group, interface, domain, expected_revision, backup_path, read
     return result
 
 
-def read_receipt(path):
+def read_receipt(path, *, removal=False):
+    key = 'removal_receipt' if removal else 'receipt'
+    kind = 'manual-remove-v1' if removal else 'manual-add-v1'
     raw = read_bounded_file(path, 8192, require_stable=True)
     data = json.loads(raw.decode('utf-8-sig'), object_pairs_hook=unique_fields)
     if (not isinstance(data, dict) or data.get('status') != 'saved_dns_fields_match'
             or data.get('saved_state_verified') is not True or data.get('network_changes') is not True
-            or data.get('actual_route_verified') is not False or not isinstance(data.get('receipt'), dict)):
-        raise ValueError('missing successful addition result')
-    receipt = data['receipt']
+            or data.get('actual_route_verified') is not False or not isinstance(data.get(key), dict)):
+        raise ValueError('missing verified operation result')
+    receipt = data[key]
     if (set(receipt) != {'kind', 'group', 'interface', 'domain', 'before', 'after'}
-            or receipt['kind'] != 'manual-add-v1'
+            or receipt['kind'] != kind
+            or removal and data.get('verified_revision') != receipt['after']
             or not all(isinstance(value, str) for value in receipt.values())):
-        raise ValueError('invalid addition receipt')
+        raise ValueError('invalid operation receipt')
     return receipt
 
 
@@ -232,8 +235,40 @@ def undo(original, receipt, group, interface, domain, expected_revision, backup_
             raise ValueError('stale undo preview')
         if recheck:
             recheck()
-        return _commit_change(current, normalize(original), backup_path, read, command,
-                              'object-group fqdn ' + group + ' no include ' + domain, recheck=recheck)
+        result = _commit_change(current, normalize(original), backup_path, read, command,
+                                'object-group fqdn ' + group + ' no include ' + domain, recheck=recheck)
+        if result['saved_state_verified']:
+            result['removal_receipt'] = dict(kind='manual-remove-v1', group=group, domain=domain,
+                                             interface=interface, before=expected_revision,
+                                             after=result['verified_revision'])
+        return result
+
+
+def restore_plan(backup, current, receipt, group, interface, domain):
+    """Reconstruct the original removal, preserving unrelated later edits."""
+    original = prepare(backup, group, interface, domain)
+    if not original['already_present'] or len(original['routes']) != 1:
+        raise ValueError('missing or ambiguous prior entry')
+    removed = dict(backup, groups=[
+        dict(item, entries=[name for name in item['entries'] if name != domain])
+        if item['name'] == group else item for item in backup['groups']])
+    after = dns_configuration_revision(removed)
+    if receipt != dict(kind='manual-remove-v1', group=group, interface=interface,
+                       domain=domain, before=original['dns_configuration_revision'], after=after):
+        raise ValueError('removal receipt mismatch')
+    plan = prepare(current, group, interface, domain)
+    if plan['already_present'] or plan['routes'] != original['routes']:
+        raise ValueError('already restored or route changed')
+    return dict(plan, operation='restore', other_dns_edits=plan['dns_configuration_revision'] != after)
+
+
+def restore(backup, receipt, group, interface, domain, expected_revision, backup_path, *,
+            read=stable_inventory, command=ndmc, lock=scanner_write_lock):
+    with lock():
+        plan = restore_plan(backup, read(source='rc'), receipt, group, interface, domain)
+        if expected_revision != plan['dns_configuration_revision']:
+            raise ValueError('stale restore preview')
+        return _apply_locked(group, interface, domain, expected_revision, backup_path, read, command)
 
 
 def _commit_change(before, expected, backup_path, read, command, change, recheck=None):
@@ -319,14 +354,19 @@ def main():
                         help='re-evaluate a trusted local target and control series')
     parser.add_argument('--expected-series-sha256', help='paired file digest from strict preview')
     parser.add_argument('--backup', type=Path, help='new private DNS-only snapshot, required for apply')
-    parser.add_argument('--undo', type=Path, help='original backup from the successful addition')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--undo', type=Path, help='original backup from the successful addition')
+    mode.add_argument('--restore', type=Path, help='snapshot saved immediately before the verified removal')
     parser.add_argument('--require-cleanup', nargs=7,
                         metavar=('SNAPSHOT', 'NOTES', 'REPORT', 'SERIES', 'CONTEXT', 'WAN', 'VPN'))
     parser.add_argument('--expected-cleanup-sha256', help='reviewed cleanup digest for one undo')
     parser.add_argument('--result-out', type=Path, help='new private JSON operation result for later review or undo')
-    parser.add_argument('--result', type=Path, help='trusted JSON result of the original addition')
+    parser.add_argument('--result', type=Path, help='trusted JSON result of the addition or removal')
     args = parser.parse_args()
     try:
+        if args.restore and (args.proposal or args.expected_proposal_sha256 or args.require_controls
+                             or args.apply and not args.result_out):
+            parser.error('restore requires its own preview and a new result output for apply')
         if args.require_cleanup is not None or args.expected_cleanup_sha256 is not None:
             if (not args.require_cleanup or not args.undo or not args.result or args.proposal or args.require_controls
                     or args.apply != (args.expected_cleanup_sha256 is not None)
@@ -357,11 +397,11 @@ def main():
             return 0
         if not (args.group and args.interface and args.domain):
             parser.error('group, interface and domain are required')
-        if bool(args.undo) != bool(args.result):
-            raise ValueError('undo requires both original backup and result')
-        if args.undo:
-            original = load_snapshot(args.undo)
-            receipt = read_receipt(args.result)
+        if bool(args.undo or args.restore) != bool(args.result):
+            raise ValueError('reversal requires both original backup and result')
+        if args.undo or args.restore:
+            original = load_snapshot(args.undo or args.restore)
+            receipt = read_receipt(args.result, removal=bool(args.restore))
         if args.apply:
             if not args.expected_revision or args.backup is None:
                 raise ValueError('apply requires the preview revision and a new backup path')
@@ -376,6 +416,8 @@ def main():
             if args.require_controls:
                 check_controls(args.require_controls, args.domain, args.expected_series_sha256)
             def operation():
+                if args.restore:
+                    return restore(original, receipt, *params)
                 if args.require_cleanup:
                     return undo(original, receipt, *params, cleanup=args.require_cleanup,
                                 expected_cleanup=args.expected_cleanup_sha256)
@@ -388,7 +430,10 @@ def main():
                 raise ValueError('revision and backup are only used with apply')
             current = stable_inventory(source='rc')
             params = (args.group, args.interface, args.domain)
-            result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
+            if args.restore:
+                result = restore_plan(original, current, receipt, *params)
+            else:
+                result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
             if args.require_cleanup:
                 from cleanup_review import check_files
                 result['cleanup_sha256'] = check_files(original, receipt, args.require_cleanup)

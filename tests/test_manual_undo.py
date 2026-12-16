@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from inventory_diff import dns_configuration_revision as revision
-from manual_apply import apply, undo, undo_plan, main
+from manual_apply import apply, undo, undo_plan, main, restore, restore_plan, read_receipt
 
 
 class UndoTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class UndoTests(unittest.TestCase):
                 self.assertEqual(exc.exception.code, 1)
                 write.assert_not_called()
 
-    def test_round_trip(self):
+    def remove_one(self):
         plan = undo_plan(self.original, self.current, self.receipt, *self.params)
         self.assertEqual(plan['operation'], 'remove')
         calls = []
@@ -68,6 +68,65 @@ class UndoTests(unittest.TestCase):
         self.assertEqual(calls, ['object-group fqdn vpn no include added.example', 'system configuration save'])
         self.assertEqual(result['verified_revision'], revision(self.original))
         self.assertNotIn('receipt', result)
+        path = self.directory / 'removed.json'
+        path.write_text(json.dumps(result), encoding='utf-8')
+        return read_receipt(path, removal=True)
+
+    def test_round_trip(self):
+        removal = self.remove_one()
+        plan = restore_plan(self.current, self.original, removal, *self.params)
+        self.assertFalse(plan['other_dns_edits'])
+        self.assertEqual(plan['operation'], 'restore')
+        with self.assertRaises(ValueError):
+            read_receipt(self.directory / 'removed.json')
+
+    def test_restore_keeps_newer_entries_and_produces_fresh_receipt(self):
+        removal = self.remove_one()
+        self.original['groups'][0]['entries'].append('later.example')
+        plan = restore_plan(self.current, self.original, removal, *self.params)
+        self.assertTrue(plan['other_dns_edits'])
+        expected = json.loads(json.dumps(self.original))
+        expected['groups'][0]['entries'].append('added.example')
+        states = iter([self.original] * 4 + [expected, self.original] + [expected] * 3)
+        calls = []
+        backup = self.directory / 'before-restore'
+        result = restore(self.current, removal, *self.params, revision(self.original), backup,
+                         read=lambda **_: next(states), command=lambda cmd: calls.append(cmd) or True,
+                         lock=nullcontext)
+        self.assertEqual(json.loads(backup.read_text()), self.original)
+        self.assertEqual(calls, ['object-group fqdn vpn include added.example', 'system configuration save'])
+        self.assertEqual(result['receipt']['after'], revision(expected))
+        self.assertEqual(undo_plan(self.original, expected, result['receipt'], *self.params)['operation'], 'remove')
+
+    def test_restore_rejects_stale_preview_and_unrelated_receipts(self):
+        removal = self.remove_one()
+        for field in removal:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                restore_plan(self.current, self.original, dict(removal, **{field: 'wrong'}), *self.params)
+        with self.assertRaises(ValueError):
+            restore(self.current, removal, *self.params, '0' * 64, self.directory / 'unexpected',
+                    read=lambda **_: self.original, command=self.fail, lock=nullcontext)
+        self.assertFalse((self.directory / 'unexpected').exists())
+
+    def test_restore_rejects_existing_related_rules_or_changed_route(self):
+        removal = self.remove_one()
+        for rule in ('added.example', 'cdn.added.example'):
+            other = json.loads(json.dumps(self.original))
+            other['groups'][0]['entries'].append(rule)
+            with self.assertRaises(ValueError):
+                restore_plan(self.current, other, removal, *self.params)
+        self.original['groups'][0]['routes'][0]['policy'] = 'another'
+        with self.assertRaises(ValueError):
+            restore_plan(self.current, self.original, removal, *self.params)
+
+    def test_restore_preview_cli(self):
+        self.remove_one()
+        argv = ['manual_apply.py', '--group', 'vpn', '--interface', 'WG', '--domain', 'added.example',
+                '--restore', str(self.directory / 'undo'), '--result', str(self.directory / 'removed.json')]
+        output = StringIO()
+        with patch('sys.argv', argv), patch('manual_apply.stable_inventory', return_value=self.original), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(output.getvalue())['operation'], 'restore')
 
     def test_reject_conflicts_even_with_matching_hash(self):
         self.current['groups'][0]['entries'].append('other.example')

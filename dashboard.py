@@ -737,6 +737,32 @@ def read_recent_events(path, limit=MAX_LOG_LINES):
     return [line[:MAX_LOG_LINE_CHARS] for line in lines[-limit:]]
 
 
+def restore_preview(before_path, after_path, result_path, fingerprint):
+    from manual_apply import restore_plan
+    title = '<h2>Возврат одной записи</h2>'
+    try:
+        before, current = load_snapshot(before_path), load_snapshot(after_path)
+        if (snapshot_fingerprint(current) != fingerprint or snapshot_source(before) != 'rc'
+                or snapshot_source(current) != 'rc' or not timestamps_ordered(before, current)):
+            raise ValueError('incompatible snapshots')
+        receipt = read_receipt(result_path, removal=True)
+        plan = restore_plan(before, current, receipt, receipt['group'], receipt['interface'], receipt['domain'])
+    except RuleConflict:
+        return title + '<p>Есть пересекающееся правило. Проверьте списки и исключения вручную.</p>'
+    except CapacityError:
+        return title + '<p>В списке нет свободного места для возврата записи.</p>'
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError, OverflowError):
+        return title + '<p>Возврат недоступен. Проверьте квитанцию, снимки, маршрут и наличие записи.</p>'
+    later = ('<p>После удаления были другие изменения. Они сохранятся при возврате этой строки.</p>'
+             if plan['other_dns_edits'] else '')
+    return (title + '<p>Предпросмотр по файлам. В список <code>' + escape(plan['group']) +
+            '</code> можно вернуть <code>' + escape(plan['domain']) + '</code> через <code>' +
+            escape(plan['interface']) + '</code>. Записей после возврата — ' + str(plan['rows_used'] + 1) +
+            '.</p>' + later + '<p>Перед возвратом сверьте код текущих правил на роутере. '
+            'Изменений не было.</p><code style="overflow-wrap:anywhere">' +
+            plan['dns_configuration_revision'] + '</code>')
+
+
 def undo_preview(before_path, after_path, result_path, fingerprint):
     try:
         before = load_snapshot(before_path)
@@ -851,6 +877,7 @@ class Dashboard(HTTPServer):
         self.managed_declaration_path = Path(managed_declaration_path) if managed_declaration_path is not None else None
         self.control_dir = Path(control_dir) if control_dir is not None else None
         self.addition_result_path = None
+        self.removal_result_path = None
         self.cleanup_review = None
         self.sequence_preview = None
         self.queue_status_path = None
@@ -1240,7 +1267,10 @@ class Handler(BaseHTTPRequestHandler):
                                               datetime.now(timezone.utc))
             batch, batch_message = None, ''
             removal_message = ''
-            if self.server.cleanup_review:
+            if self.server.removal_result_path:
+                removal_message = restore_preview(self.server.inventory_before_path, self.server.inventory_full_path,
+                                                  self.server.removal_result_path, snapshot['fingerprint'])
+            elif self.server.cleanup_review:
                 from cleanup_review import render as render_cleanup
                 removal_message = render_cleanup(self.server, snapshot['fingerprint'], datetime.now(timezone.utc))
             elif self.server.addition_result_path is not None:
@@ -2338,7 +2368,9 @@ def main():
     parser.add_argument('--require-controls', nargs=3, metavar=('CONTEXT', 'FIRST', 'SECOND'),
                         help='restrict single proposal downloads to a recent controlled transport comparison')
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
-    parser.add_argument('--addition-result', type=Path, help='trusted successful addition result for offline undo preview')
+    receipts = parser.add_mutually_exclusive_group()
+    receipts.add_argument('--addition-result', type=Path, help='trusted successful addition result for offline undo preview')
+    receipts.add_argument('--removal-result', type=Path, help='trusted successful removal result for offline restore preview')
     parser.add_argument('--cleanup-review', nargs=4, metavar=('NOTES', 'CONTEXT', 'WAN', 'VPN'),
                         help='cross-check a removal decision against saved measurements and receipt')
     parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
@@ -2373,8 +2405,8 @@ def main():
         parser.error('managed declaration requires both full snapshots')
     if args.lifetime_seconds != 0 and not 30 <= args.lifetime_seconds <= 600:
         parser.error('dashboard lifetime must be 0 or between 30 and 600 seconds')
-    if args.addition_result and not (args.inventory_before and args.inventory_full):
-        parser.error('addition result requires both before and full inventory snapshots')
+    if (args.addition_result or args.removal_result) and not (args.inventory_before and args.inventory_full):
+        parser.error('operation result requires both before and full inventory snapshots')
     if args.cleanup_review:
         notes, context, direct, vpn = args.cleanup_review
         if (not all((notes, args.addition_result, args.maintenance_report, args.confirmation))
@@ -2392,6 +2424,7 @@ def main():
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
     server.required_controls = args.require_controls
     server.addition_result_path = args.addition_result
+    server.removal_result_path = args.removal_result
     server.cleanup_review = args.cleanup_review
     server.sequence_preview = sequence
     server.queue_status_path = args.queue_status

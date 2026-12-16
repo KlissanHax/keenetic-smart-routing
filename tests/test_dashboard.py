@@ -174,6 +174,37 @@ class DashboardTests(unittest.TestCase):
         for path in ('/proposal', '/selection', '/stop', '/pause'):
             self.assertEqual(self.request('POST', path)[0], 405)
 
+    def test_restore_preview_preserves_later_changes(self):
+        from inventory_diff import dns_configuration_revision as revision
+        root = Path(self.temp.name)
+        prior, current, receipt = root / 'prior', root / 'current', root / 'receipt'
+        data = dict(created_at='2026-12-10T11:00:00+00:00', network_changes=False,
+                    source_commands=['show rc object-group fqdn', 'show rc dns-proxy route'],
+                    groups=[dict(name='scanner', entries=['news.example'], excluded_entries=[],
+                                 routes=[dict(interface='wg')])])
+        prior.write_text(json.dumps(data))
+        before = revision(data)
+        data['created_at'] = '2026-12-10T12:00:00+00:00'
+        data['groups'][0]['entries'].clear()
+        after = revision(data)
+        proof = dict(kind='manual-remove-v1', group='scanner', interface='wg', domain='news.example',
+                     before=before, after=after)
+        receipt.write_text(json.dumps(dict(status='saved_dns_fields_match', saved_state_verified=True,
+                                           network_changes=True, actual_route_verified=False,
+                                           removal_receipt=proof, verified_revision=after)))
+        self.server.inventory_full_path, self.server.inventory_before_path = current, prior
+        self.server.removal_result_path = receipt
+        data['groups'][0]['entries'].append('other.example')
+        current.write_text(json.dumps(data))
+        page = self.request(path='/maintenance')[2]
+        self.assertIn('После удаления были другие изменения', page)
+        self.assertIn('Записей после возврата — 2', page)
+        self.assertIn(revision(data), page)
+        self.assertNotIn('action="/restore"', page)
+        data['groups'][0]['entries'].append('cdn.news.example')
+        current.write_text(json.dumps(data))
+        self.assertIn('пересекающееся правило', self.request(path='/maintenance')[2])
+
     def test_display_undo_only_with_consistent_receipt_and_running_snapshots(self):
         from inventory_diff import dns_configuration_revision
         root = Path(self.temp.name)
