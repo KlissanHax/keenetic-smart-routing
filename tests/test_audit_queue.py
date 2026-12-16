@@ -134,6 +134,59 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(result['outcome'],'protection_changed')
         self.assertFalse((self.root/result['folder']/'report.html').exists())
         self.assertTrue((self.root/result['folder']/'progress.json').exists())
+        from audit_queue import rebuild_summary
+        out = self.root / 'recovered.html'
+        args = (self.source, self.root, self.groups, 'wan', 'vpn', result['folder'], out, self.now(), path)
+        status = (self.root / 'queue-status.json').read_bytes()
+        with patch('audit_queue.dispatch', side_effect=AssertionError), patch('socket.socket', side_effect=AssertionError):
+            self.assertEqual(rebuild_summary(*args)['completed_rows'], 2)
+            page = out.read_text(encoding='utf8')
+            self.assertIn('без новых сетевых запросов', page)
+            self.assertIn('Личная защита.', page)
+            with self.assertRaises(FileExistsError):
+                rebuild_summary(*args)
+        self.assertEqual(status, (self.root / 'queue-status.json').read_bytes())
+
+    def test_summary_cli_cannot_start_a_run(self):
+        from audit_queue import main
+        import io
+        result = self.job(self.job()['digest'])
+        out = self.root / 'rebuild.html'
+        argv = ['audit_queue.py', str(self.source), str(self.root), 'wan', 'vpn', *self.groups,
+                '--rebuild-summary', result['folder'], '--out', str(out)]
+        with patch('audit_queue.execute', side_effect=AssertionError), patch('sys.stderr', io.StringIO()):
+            for extra in (['--run-plan', result['digest']], ['--browser-confirm'], ['--now']):
+                with patch('sys.argv', argv + extra), self.assertRaises(SystemExit):
+                    main()
+            self.assertFalse(out.exists())
+            with patch('sys.argv', argv), patch('sys.stdout', io.StringIO()), patch('audit_queue.datetime') as dt:
+                dt.now.return_value = self.now()
+                self.assertEqual(main(), 0)
+        self.assertIn('Личная защита не подключена', out.read_text(encoding='utf8'))
+
+    def test_summary_rebuild_checks_parts_scope_and_folder(self):
+        from audit_queue import rebuild_summary
+        result = self.job(self.job()['digest'])
+        out = self.root / 'new.html'
+        def rebuild(folder=result['folder'], first='wan'):
+            rebuild_summary(self.source, self.root, self.groups, first, 'vpn', folder, out, self.now())
+        with self.assertRaises(ValueError):
+            rebuild('../' + result['folder'])
+        with self.assertRaises(ValueError):
+            rebuild(first='other')
+        folder = self.root / result['folder']
+        part = folder / 'batch-02.json'
+        part.write_bytes(part.read_bytes() + b' ')
+        with self.assertRaises(ValueError):
+            rebuild()
+        part.unlink()
+        marker = folder / 'progress.json'
+        progress = json.loads(marker.read_text())
+        progress['parts'].pop()
+        marker.write_text(json.dumps(progress))
+        with self.assertRaisesRegex(ValueError, 'complete queue'):
+            rebuild()
+        self.assertFalse(out.exists())
 
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()

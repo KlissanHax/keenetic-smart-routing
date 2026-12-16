@@ -34,7 +34,7 @@ def saved_part(folder, index, digest):
     return raw
 
 
-def restore(folder, snapshot, result, now):
+def restore(folder, snapshot, result, now, *, summary_only=False):
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError('invalid prior folder')
     raw = read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
@@ -62,7 +62,9 @@ def restore(folder, snapshot, result, now):
             unclear += count
         else:
             raise ValueError('saved queue needs manual review')
-    if done == result['rows']:
+    if summary_only and done != result['rows']:
+        raise ValueError('only a complete queue can be rebuilt')
+    if not summary_only and done == result['rows']:
         raise ValueError('queue already completed')
     return parts[:len(parts)-int(partial is not None)], partial, done, unclear, hashlib.sha256(raw).hexdigest()
 
@@ -268,6 +270,32 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
     return result
 
 
+def rebuild_summary(source, directory, groups, first, second, folder_name, output, now, protect_file=None):
+    """Reconstruct a finished queue locally without dispatch, probes or status changes."""
+    if output.suffix.lower() != '.html':
+        raise ValueError('use a new HTML filename')
+    if not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', folder_name):
+        raise ValueError('choose a local audit directory')
+    folder = directory / folder_name
+    snapshot = load_snapshot(source)
+    result = plan_job(snapshot, groups, first, second, Schedule('off'), True, now)
+    protected = read_protected(protect_file)
+    hashes, _, done, unclear, revision = restore(folder, snapshot, result, now, summary_only=True)
+    result.update(completed_rows=done, inconclusive_rows=unclear, outcome='reports_complete')
+    reports = [folder / f'batch-{index:02}.json' for index in range(1, len(hashes) + 1)]
+    if (hashlib.sha256(read_bounded_file(folder / 'progress.json', 65536, require_stable=True)).hexdigest() != revision
+            or read_protected(protect_file) != protected
+            or snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']):
+        raise ValueError('summary inputs changed')
+    message = 'Сводка восстановлена по сохранённым данным без новых сетевых запросов. '
+    if not protected:
+        message += 'Личная защита не подключена. '
+    export(source, reports, output, now, queue_notice=message + notice(result),
+           expected_hashes=hashes, protected=protected)
+    return dict(action='summary_rebuilt', started=False, completed_rows=done,
+                protected_count=len(protected), network_changes=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
@@ -277,6 +305,8 @@ def main():
     parser.add_argument('groups', nargs='+')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--now', action='store_true')
+    mode.add_argument('--rebuild-summary', metavar='FOLDER', help='rebuild a completed report offline')
+    parser.add_argument('--out', type=Path, help='new HTML file for --rebuild-summary')
     mode.add_argument('--frequency', choices=['daily', 'weekly', 'monthly'])
     mode.add_argument('--schedule-file', type=Path)
     parser.add_argument('--zone')
@@ -289,6 +319,19 @@ def main():
     parser.add_argument('--stop-file', type=Path, help='optional absolute dashboard pause path for --now')
     parser.add_argument('--panel-identity', nargs=2, type=int, metavar=('UID', 'GID'))
     args = parser.parse_args()
+    if args.rebuild_summary is not None:
+        if (not args.out or args.browser_confirm or any(v is not None for v in (
+                args.run_plan, args.resume, args.stop_file, args.panel_identity, args.zone, args.at, args.day))):
+            parser.error('use --rebuild-summary with --out and no execution options')
+        try:
+            result = rebuild_summary(args.snapshot, args.directory, args.groups, args.first, args.second,
+                                     args.rebuild_summary, args.out, datetime.now(timezone.utc), args.protect_file)
+        except (ValueError, OSError, TypeError, RecursionError, RuntimeError, KeyError, OverflowError):
+            parser.error('check completed queue, snapshot, protection file and unused output path')
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.out is not None:
+        parser.error('--out requires --rebuild-summary')
     cancelled = False
 
     def request_stop(_signal, _frame):
