@@ -883,7 +883,9 @@ def queue_status(path, fingerprint, now, *, allow_summary=False):
             if (allow_summary and data['state'] == 'reports_complete' and data['checkpoint']
                     and age <= 86400 and re.fullmatch('[a-f0-9]{64}', data.get('manifest', ''))):
                 details += ('<p><a href="/queue-report/' + hashlib.sha256(raw).hexdigest() +
-                            '">Скачать сводку всей очереди</a> · файл содержит проверенные домены.</p>')
+                            '">Скачать сводку всей очереди</a> · файл содержит проверенные домены.</p>'
+                            '<p><a href="/queue-decisions/' + hashlib.sha256(raw).hexdigest() +
+                            '/1">Отметить решения по частям</a> · без изменения маршрутов.</p>')
             if 'saved_round' in data:
                 if (type(data['saved_round']) is not int or data['saved_round'] not in (1, 2)
                         or not data['checkpoint'] or data['state'] not in ('checking', 'failed')):
@@ -1020,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False, audit_download=False,
-              decision_download=False, schedule_download=False, dns_download=False):
+              decision_download=False, schedule_download=False, dns_download=False, part=None):
         data = body.encode("utf-8")
         self.send_response(status)
         if dns_download:
@@ -1031,7 +1033,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", 'attachment; filename="audit-schedule.json"')
         elif decision_download:
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Disposition", 'attachment; filename="audit-decisions.json"')
+            suffix = '' if part is None else f'-{part:02}'
+            self.send_header("Content-Disposition", f'attachment; filename="audit-decisions{suffix}.json"')
         elif audit_download:
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="vpn-audit.html"')
@@ -1670,6 +1673,9 @@ class Handler(BaseHTTPRequestHandler):
         decision = re.fullmatch(r'/decisions/([a-f0-9]{64})', self.path)
         if decision and not self.server.demo_mode:
             return self.decisions(decision[1])
+        part = re.fullmatch(r'/queue-decisions/([a-f0-9]{64})/([1-9]|[12][0-9]|3[012])', self.path)
+        if part and not self.server.demo_mode:
+            return self.decisions(part[1], part=int(part[2]))
         dns_download = re.fullmatch(r'/dns-report/([a-f0-9]{64})', self.path)
         if dns_download and self.server.dns_result_path:
             from dns_report import document
@@ -1970,10 +1976,11 @@ class Handler(BaseHTTPRequestHandler):
         return (proposal_digest([manifest, first, current, data, dns_record]), hashlib.sha256(raw_series).hexdigest(),
                 verdict['evidence_deadline_utc'], dns_record['source_sha256'] if dns_record else None)
 
-    def decisions(self, digest, form=None, prior_protected=None):
+    def decisions(self, digest, form=None, prior_protected=None, part=None):
         from audit_report import collect
         now = datetime.now(timezone.utc)
-        if not self.server.inventory_full_path or not self.server.maintenance_report_path:
+        if (not self.server.inventory_full_path or (part is None and not self.server.maintenance_report_path)
+                or (part is not None and not (self.server.queue_reports and self.server.queue_status_path))):
             return self.reply(404, 'Unavailable')
         try:
             protected = read_protected(self.server.protect_file)
@@ -1981,12 +1988,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(409, CONTROL_STYLE + '<p>Личная защита изменилась. Откройте решения заново.</p>')
         except (OSError, ValueError):
             return self.reply(409, CONTROL_STYLE + '<p>Проверьте файл личной защиты. Решения недоступны.</p>')
+        navigation = ''
+        report_digest = digest
         try:
-            batches, _, _, coverage = collect(self.server.inventory_full_path,
-                                              [self.server.maintenance_report_path], now, expected_hash=digest)
+            if part is None:
+                batches, _, _, coverage = collect(self.server.inventory_full_path,
+                                                  [self.server.maintenance_report_path], now, expected_hash=digest)
+                batch = batches[0]
+            else:
+                from audit_queue import published_summary
+                batch, coverage, report_digest, total, current = published_summary(
+                    self.server.inventory_full_path, self.server.queue_status_path, now,
+                    expected=digest, protect_file=self.server.protect_file, part=part)
+                if current != protected:
+                    raise ValueError('protection changed')
+                navigation = (f'<p>Часть {part} из {total}. Скачайте решения перед переходом к другой части. '
+                              'Несохранённый выбор сбросится.</p><nav class="review" aria-label="Части очереди">' +
+                              ''.join(f'<a href="/queue-decisions/{digest}/{i}">{i}</a>' if i != part
+                                      else f'<strong aria-current="page">{i}</strong>' for i in range(1, total+1)) +
+                              '</nav>')
         except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError):
             return self.reply(409, CONTROL_STYLE + '<p>Обновите ревизию. Результаты изменились или устарели.</p>')
-        batch = batches[0]
         fields, choices = [], []
         for index, (domain, state) in enumerate(batch['states'].items()):
             eligible = review_outcome(batch['reason'], state, domain, protected, coverage) == 'check'
@@ -2007,12 +2029,12 @@ class Handler(BaseHTTPRequestHandler):
             if len(form) != len(choices):
                 return self.reply(400, 'Invalid choice count')
             draft = dict(kind='audit-notes-v1', group=batch['source_group'], snapshot=batch['snapshot_fingerprint'],
-                         report_sha256=digest, created_at=now.isoformat(), choices=choices,
+                         report_sha256=report_digest, created_at=now.isoformat(), choices=choices,
                          network_changes=False, automatic_removal_allowed=False)
-            return self.reply(200, json.dumps(draft, ensure_ascii=False, indent=2), decision_download=True)
+            return self.reply(200, json.dumps(draft, ensure_ascii=False, indent=2), decision_download=True, part=part)
         token = secrets.token_urlsafe(32)
-        self.server.pending_decisions = (token, digest, time.monotonic(), protected)
-        return self.reply(200, CONTROL_STYLE + '<h1>Решения по доменам</h1>' + maintenance_summary(batch, coverage, protected) +
+        self.server.pending_decisions = (token, digest, time.monotonic(), protected, part)
+        return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + '<h1>Решения по доменам</h1>' + navigation + maintenance_summary(batch, coverage, protected) +
                           '<p>Сохраните заметки в файл за 10 минут. Сайты не проверяются повторно, '
                           'задания не создаются. Данные не отправляются на роутер. '
                           'Рассмотреть исключение можно после трёх успешных проверок без известных '
@@ -2056,7 +2078,7 @@ class Handler(BaseHTTPRequestHandler):
             if (not pending or len(form) != len(values) + 1 or not token.isascii()
                     or not secrets.compare_digest(pending[0], token) or not 0 <= time.monotonic() - pending[2] <= 600):
                 return self.reply(403, CONTROL_STYLE + '<p>Откройте решения заново из ревизии.</p>')
-            return self.decisions(pending[1], values, pending[3])
+            return self.decisions(pending[1], values, pending[3], pending[4])
         if self.path == '/rehearse':
             pending, self.server.pending_rehearsal = self.server.pending_rehearsal, None
         elif self.path == '/proposal':

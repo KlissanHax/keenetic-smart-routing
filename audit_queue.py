@@ -355,9 +355,9 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
     return result
 
 
-def published_summary(source, status_path, now, *, expected, protect_file=None):
+def published_summary(source, status_path, now, *, expected, protect_file=None, part=None):
     """Rebuild only the current completed queue. Never serve a saved HTML file."""
-    from audit_report import render_report
+    from audit_report import collect, render_report
     status_raw = read_bounded_file(status_path, 1024, require_stable=True)
     if hashlib.sha256(status_raw).hexdigest() != expected:
         raise ValueError('queue status changed')
@@ -395,8 +395,14 @@ def published_summary(source, status_path, now, *, expected, protect_file=None):
         raise ValueError('queue manifest changed')
     result.update(completed_rows=done, inconclusive_rows=unclear, outcome='reports_complete')
     paths = [folder / f'batch-{i:02}.json' for i in range(1, len(hashes)+1)]
-    page = render_report(source, paths, now, queue_notice=notice(result),
-                         expected_hashes=hashes, protected=protected)
+    if part is None:
+        page = render_report(source, paths, now, queue_notice=notice(result),
+                             expected_hashes=hashes, protected=protected)
+    else:
+        if type(part) is not int or not 1 <= part <= len(paths):
+            raise ValueError('invalid report part')
+        batches, _, _, coverage = collect(source, paths, now, expected_hashes=hashes)
+        page = batches[part-1], coverage, hashes[part-1], len(paths), protected
     if (status_raw != read_bounded_file(status_path, 1024, require_stable=True)
             or raw != read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
             or protected != read_protected(protect_file)

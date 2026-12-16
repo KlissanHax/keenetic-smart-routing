@@ -334,6 +334,32 @@ class DashboardTests(unittest.TestCase):
             self.assertIn('Разных доменов — 90', page)
             self.assertNotIn('8.8.8.8', page)
             self.assertEqual(self.request(path='/queue-report/' + 'a'*64)[0], 409)
+            base_url = '/queue-decisions/' + digest + '/'
+            self.assertIn(base_url+'1', self.request(path='/maintenance')[2])
+            self.assertEqual(self.request(path=base_url+'4')[0], 409)
+            self.assertEqual(self.request(path=base_url+'0')[0], 404)
+            code, _, page = self.request(path=base_url+'2')
+            self.assertEqual(code, 200)
+            self.assertIn('Часть 2 из 3', page)
+            self.assertIn(base_url+'3', page)
+            def submit():
+                headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                           'Content-Type': 'application/x-www-form-urlencoded'}
+                values = 'token=' + self.server.pending_decisions[0] + ''.join('&%d=k' % i for i in range(30))
+                return self.request('POST','/decisions',headers=headers,body=values)
+            code, headers, body = submit()
+            self.assertEqual(code, 200)
+            self.assertIn('audit-decisions-02.json', dict(headers)['Content-Disposition'])
+            notes = json.loads(body)
+            self.assertFalse(notes['network_changes'])
+            self.assertEqual(len(notes['choices']),30)
+            folder = root/json.loads(self.server.queue_status_path.read_bytes())['folder']
+            self.assertEqual(notes['report_sha256'],hashlib.sha256((folder/'batch-02.json').read_bytes()).hexdigest())
+            self.assertEqual(self.request(path=base_url+'2')[0], 200)
+            changed = folder/'batch-01.json'
+            changed.write_bytes(changed.read_bytes()+b' ')
+            self.assertEqual(submit()[0],409)
+            self.assertEqual(len(calls),270)
 
     @unittest.skipUnless(os.name == 'posix', 'requires secure directory operations')
     def test_real_pause_marker_interrupts_scan_without_network(self):
