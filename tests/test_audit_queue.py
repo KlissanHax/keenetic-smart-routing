@@ -222,6 +222,41 @@ class QueueTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             download()
 
+    def test_part_decisions_keep_nonadjacent_conflicts_and_recheck_other_hashes(self):
+        import hashlib
+        import audit_report
+        from audit_queue import published_summary
+        self.groups.append('third')
+        self.snapshot['groups'].append(dict(name='third', entries=['first.example.com'], routes=[], excluded_entries=[]))
+        self.save()
+        original = self.probe
+        def inconsistent(*args, **kwargs):
+            item = original(*args, **kwargs)
+            if len(self.calls) > 6:
+                item['observations'][0]['attempts'][0]['http_status'] = 403
+            return item
+        self.probe = inconsistent
+        result = self.job(self.job()['digest'])
+        self.assertEqual(result['outcome'], 'reports_complete')
+        folder = self.root / result['folder']
+        path = self.root / 'queue-status.json'
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        def selected():
+            return published_summary(self.source,path,self.now(),expected=digest,part=3)
+        with patch('audit_report.collect', wraps=audit_report.collect) as render:
+            batch, _, _, total, _ = selected()
+            self.assertEqual(total,3)
+            self.assertEqual(batch['source_group'],'third')
+            self.assertEqual(batch['states']['first.example.com'],'conflict')
+            self.assertEqual([p.name for p in render.call_args.args[1]],['batch-01.json','batch-03.json'])
+        collect = audit_report.collect
+        def replace_unrelated(*args,**kwargs):
+            output = collect(*args,**kwargs)
+            (folder/'batch-02.json').write_bytes(b'{}')
+            return output
+        with patch('audit_report.collect',side_effect=replace_unrelated),self.assertRaises(ValueError):
+            selected()
+
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()
         self.assertEqual(preview['maximum_comparisons'], 6)

@@ -39,7 +39,7 @@ def saved_part(folder, index, digest):
     return raw
 
 
-def restore(folder, snapshot, result, now, *, summary_only=False, rate_limits=None):
+def restore(folder, snapshot, result, now, *, summary_only=False, rate_limits=None, selections=None):
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError('invalid prior folder')
     raw = read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
@@ -85,6 +85,8 @@ def restore(folder, snapshot, result, now, *, summary_only=False, rate_limits=No
             restart = index
         elif status == 'next_batch':
             done += batch['count']
+            if selections is not None:
+                selections.append({row['domain'] for row in report['results']})
             recorded += sum(len(row['comparisons']) for row in report['results'])
             unclear += count
         else:
@@ -390,7 +392,9 @@ def published_summary(source, status_path, now, *, expected, protect_file=None, 
             or status['completed'] != result['rows'] or status['total'] != len(result['batches'])
             or status['batch'] != status['total']):
         raise ValueError('saved totals mismatch')
-    hashes, _, done, unclear, revision, _ = restore(folder, snapshot, result, now, summary_only=True)
+    selections = [] if part is not None else None
+    hashes, _, done, unclear, revision, _ = restore(folder, snapshot, result, now, summary_only=True,
+                                                   selections=selections)
     if revision != status['manifest']:
         raise ValueError('queue manifest changed')
     result.update(completed_rows=done, inconclusive_rows=unclear, outcome='reports_complete')
@@ -401,8 +405,16 @@ def published_summary(source, status_path, now, *, expected, protect_file=None, 
     else:
         if type(part) is not int or not 1 <= part <= len(paths):
             raise ValueError('invalid report part')
-        batches, _, _, coverage = collect(source, paths, now, expected_hashes=hashes)
-        page = batches[part-1], coverage, hashes[part-1], len(paths), protected
+        # restore validated the complete sequence. Recompute detailed guidance only
+        # for the chosen part and any part that can disagree about its domains.
+        selected = selections[part-1]
+        relevant = [i for i, names in enumerate(selections) if not selected.isdisjoint(names)]
+        batches, _, _, coverage = collect(source, [paths[i] for i in relevant], now,
+                                          expected_hashes=[hashes[i] for i in relevant])
+        for i, digest in enumerate(hashes):
+            if i not in relevant:
+                saved_part(folder, i+1, digest)
+        page = batches[relevant.index(part-1)], coverage, hashes[part-1], len(paths), protected
     if (status_raw != read_bounded_file(status_path, 1024, require_stable=True)
             or raw != read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
             or protected != read_protected(protect_file)
