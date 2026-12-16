@@ -181,7 +181,7 @@ def read_inventory_full(path):
     return {'created_at': created, 'groups': parsed, 'fingerprint': snapshot_fingerprint(snapshot)}
 
 
-def schedule_preview(query, now):
+def schedule_preview(query, now, *, download=False):
     """Stateless calendar. No configuration is loaded or written here."""
     from audit_schedule import Schedule
     # An empty query on first open is valid. Python 3.9's strict parser rejects it.
@@ -198,6 +198,9 @@ def schedule_preview(query, now):
         raise ValueError('invalid day')
     chosen = {'weekly': int(weekday), 'monthly': int(monthday)}.get(frequency)
     schedule = Schedule(frequency, hour, zone, chosen)
+    if download:
+        from dataclasses import asdict
+        return json.dumps(dict(version=1, schedule=asdict(schedule)), indent=2) + '\n'
     def options(rows, selected):
         return ''.join('<option value="' + key + '"' + (' selected' if key == selected else '') +
                        '>' + label + '</option>' for key, label in rows)
@@ -207,7 +210,7 @@ def schedule_preview(query, now):
             '.calendar label{display:grid;gap:.35rem;min-width:0}.calendar select,.calendar input{width:100%;min-width:0}'
             '.calendar button{background:#146450;align-self:end}ol{line-height:2}</style>'
             '<nav class="review"><a href="/maintenance">К ревизии</a></nav>'
-            '<h1>Расписание проверок</h1><p>Предпросмотр. Ничего не сохраняется. Проверки не запускаются.</p>'
+            '<h1>Расписание проверок</h1><p>Предпросмотр. На роутере ничего не меняется. Проверки не запускаются.</p>'
             '<form class="calendar" method="get" action="/schedule">'
             '<label>Периодичность<select name="frequency">' + options(modes, frequency) + '</select></label>'
             '<label>Время<input required type="time" name="at" value="' + escape(hour) + '"></label>'
@@ -217,7 +220,10 @@ def schedule_preview(query, now):
             options([(str(i), str(i)) for i in range(1, 32)], monthday) + '</select></label>'
             '<label>Часовой пояс<input required name="zone" list="zones" maxlength="80" value="' +
             escape(zone) + '"></label><datalist id="zones"><option value="UTC"><option value="Europe/Moscow"></datalist>'
-            '<button type="submit">Показать даты</button></form>')
+            '<button type="submit">Показать даты</button>'
+            '<button type="submit" formaction="/schedule.json">Скачать расписание</button></form>'
+            '<p>Файл содержит только выбранное время и периодичность. Для запуска по расписанию '
+            'его нужно передать очереди проверок. Скачивание файла не отключает ранее настроенные задания.</p>')
     if frequency == 'off':
         return form + '<p>По выбранным параметрам регулярных запусков нет.</p>'
     rows = []
@@ -952,10 +958,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False, audit_download=False,
-              decision_download=False):
+              decision_download=False, schedule_download=False):
         data = body.encode("utf-8")
         self.send_response(status)
-        if decision_download:
+        if schedule_download:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="audit-schedule.json"')
+        elif decision_download:
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="audit-decisions.json"')
         elif audit_download:
@@ -1560,9 +1569,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(409, CONTROL_STYLE + '<p>Отчёт изменился, устарел или не соответствует снимку. '
                                   '<a href="/maintenance">Вернуться к ревизии</a></p>')
             return self.reply(200, page, audit_download=True)
-        if parsed.path == '/schedule' and not parsed.scheme and not parsed.netloc and not parsed.fragment:
+        if parsed.path in ('/schedule', '/schedule.json') and not parsed.scheme and not parsed.netloc and not parsed.fragment:
             try:
-                body = schedule_preview(parsed.query, datetime.now(timezone.utc))
+                download = parsed.path == '/schedule.json'
+                body = schedule_preview(parsed.query, datetime.now(timezone.utc), download=download)
+                if download:
+                    return self.reply(200, body, schedule_download=True)
             except (ValueError, OverflowError, ImportError, OSError):
                 return self.reply(400, CONTROL_STYLE + '<p>Проверьте время, день и часовой пояс. '
                                   'Если база часовых поясов недоступна, укажите UTC.</p>'

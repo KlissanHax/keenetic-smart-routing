@@ -91,6 +91,21 @@ class DashboardTests(unittest.TestCase):
         report.write_bytes(report.read_bytes() + b' ')
         self.assertEqual(self.request(path=path)[0], 409)
 
+    def test_download_calendar_round_trip(self):
+        from audit_queue import load_calendar
+        from audit_schedule import Schedule
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'calendar.json'
+            for mode, day in [('weekly', 5), ('daily', None), ('monthly', 31), ('off', None)]:
+                status, headers, body = self.request(path='/schedule.json?at=14%3A15&weekday=5&monthday=31&frequency=' + mode)
+                self.assertEqual(status, 200)
+                self.assertIn('audit-schedule.json', dict(headers)['Content-Disposition'])
+                self.assertNotIn(self.server.password, body)
+                path.write_text(body, encoding='utf8')
+                self.assertEqual(load_calendar(path), Schedule(mode, '14:15', 'UTC', day))
+        self.assertEqual(self.request(path='/schedule.json?frequency=off&frequency=daily')[0], 400)
+        self.assertEqual(self.request('POST', '/schedule.json')[0], 405)
+
     def test_schedule_preview_get_only_and_not_persistent(self):
         for demo in (True, False):
             self.server.demo_mode = demo

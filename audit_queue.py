@@ -79,6 +79,17 @@ def notice(result):
             "Список VPN не изменён.")
 
 
+def load_calendar(path):
+    data = json.loads(read_bounded_file(path, 2048, require_stable=True).decode('utf-8-sig'),
+                      object_pairs_hook=unique_fields)
+    if (not isinstance(data, dict) or set(data) != {'version', 'schedule'}
+            or type(data['version']) is not int or data['version'] != 1
+            or not isinstance(data['schedule'], dict)
+            or set(data['schedule']) != {'frequency', 'at', 'zone', 'day'}):
+        raise ValueError('invalid schedule file')
+    return Schedule(**data['schedule'])
+
+
 def plan_job(snapshot, groups, first, second, schedule, manual, now):
     state = sequence_progress(snapshot, groups, [], now)
     if not 1 <= len(state['batches']) <= 32 or len(groups) > 32:
@@ -256,8 +267,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--now', action='store_true')
     mode.add_argument('--frequency', choices=['daily', 'weekly', 'monthly'])
-    parser.add_argument('--zone', default='UTC')
-    parser.add_argument('--at', default='03:00')
+    mode.add_argument('--schedule-file', type=Path)
+    parser.add_argument('--zone')
+    parser.add_argument('--at')
     parser.add_argument('--day', type=int)
     parser.add_argument('--run-plan')
     parser.add_argument('--resume', help='prior audit folder name inside the state directory, with --now')
@@ -273,7 +285,13 @@ def main():
 
     previous = signal.signal(signal.SIGTERM, request_stop)
     try:
-        schedule = Schedule(args.frequency or 'off', args.at, args.zone, args.day)
+        if args.schedule_file is not None:
+            if any(v is not None for v in (args.at, args.zone, args.day)):
+                parser.error('do not override calendar fields with --schedule-file')
+            schedule = load_calendar(args.schedule_file)
+        else:
+            schedule = Schedule(args.frequency or 'off', args.at if args.at is not None else '03:00',
+                                args.zone if args.zone is not None else 'UTC', args.day)
         result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
                          schedule, manual=args.now, expected=args.run_plan,
                          browser_confirm=args.browser_confirm, identity=args.panel_identity,

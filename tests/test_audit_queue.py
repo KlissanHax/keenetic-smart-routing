@@ -31,6 +31,41 @@ class QueueTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_calendar_cli_preview_matches_arguments(self):
+        import subprocess
+        import sys
+        from dashboard import schedule_preview
+        path = self.root / 'schedule.json'
+        path.write_text(schedule_preview('frequency=daily', self.now(), download=True))
+        command = [sys.executable, '-B', str(Path(__file__).resolve().parents[1] / 'audit_queue.py'),
+                   str(self.source), str(self.root), 'wan', 'vpn', *self.groups, '--schedule-file', str(path)]
+        preview = subprocess.run(command, capture_output=True, timeout=15, check=True)
+        self.assertEqual(json.loads(preview.stdout)['digest'], self.job()['digest'])
+        for extra in (['--at', '12:00'], ['--now'], ['--frequency', 'weekly']):
+            self.assertEqual(subprocess.run(command + extra, capture_output=True, timeout=15).returncode, 2)
+        self.assertFalse((self.root / 'queue-status.json').exists())
+
+    def test_tampered_calendar_cannot_run(self):
+        from audit_queue import load_calendar
+        from dashboard import schedule_preview
+        path = self.root / 'schedule.json'
+        digest = self.job()['digest']
+        for mode in ('off', 'weekly'):
+            path.write_text(schedule_preview('frequency=' + mode, self.now(), download=True))
+            self.schedule = load_calendar(path)
+            with self.assertRaises(ValueError):
+                self.job(digest)
+            if mode == 'off':
+                with self.assertRaises(ValueError):
+                    self.job(self.job()['digest'])
+        raw = path.read_text()
+        for bad in (raw.replace('1,', 'true,', 1), raw.replace('"at":', '"at":"01:00","at":'),
+                    raw.replace('"schedule":', '"run":true,"schedule":'), '[]', raw + ' '*2048):
+            path.write_text(bad)
+            with self.assertRaises((ValueError, OSError)):
+                load_calendar(path)
+        self.assertFalse(self.calls)
+
     def save(self):
         self.source.write_text(json.dumps(self.snapshot))
 
