@@ -27,6 +27,10 @@ def scope(job):
     return {key: job[key] for key in ('version', 'snapshot', 'groups', 'interfaces')}
 
 
+def protection_digest(protected):
+    return hashlib.sha256(json.dumps(sorted(protected), ensure_ascii=True).encode()).hexdigest()
+
+
 def saved_part(folder, index, digest):
     raw = read_bounded_file(folder / f'batch-{index:02}.json', MAX_REPORT_BYTES, require_stable=True)
     if hashlib.sha256(raw).hexdigest() != digest:
@@ -206,6 +210,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             data['checkpoint'] = result.get('checkpoint', False)
             if 'saved_round' in result:
                 data['saved_round'] = result['saved_round']
+            if state == 'reports_complete':
+                data['manifest'] = result['manifest']
         save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True))
 
     def task():
@@ -239,10 +245,12 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         output = Path(tempfile.mkdtemp(dir=directory, prefix='audit-'))
         result.update(folder=output.name, outcome='stopped')
         def remember(active=None, digest=None):
-            data = dict(scope=scope(result['job']), parts=digests)
+            data = dict(scope=scope(result['job']), parts=digests, protection=protection_digest(protected))
             if active is not None:
                 data.update(round=active, parts=digests + [digest])
-            save_state(output / 'progress.json', json.dumps(data))
+            text = json.dumps(data)
+            save_state(output / 'progress.json', text)
+            result['manifest'] = hashlib.sha256(text.encode('ascii')).hexdigest()
             result['checkpoint'] = True
         if resume is not None:
             for index, digest in enumerate(parts, 1):
@@ -323,6 +331,56 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
 
     result.update(dispatch(schedule, directory, task, manual=manual, clock=clock))
     return result
+
+
+def published_summary(source, status_path, now, *, expected, protect_file=None):
+    """Rebuild only the current completed queue. Never serve a saved HTML file."""
+    from audit_report import render_report
+    status_raw = read_bounded_file(status_path, 1024, require_stable=True)
+    if hashlib.sha256(status_raw).hexdigest() != expected:
+        raise ValueError('queue status changed')
+    status = json.loads(status_raw.decode('ascii'), object_pairs_hook=unique_fields)
+    if (not isinstance(status, dict) or type(status['version']) is not int or status['version'] != 1
+            or status['state'] != 'reports_complete' or status['summary'] is not True
+            or status['checkpoint'] is not True or not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', status['folder'])
+            or not re.fullmatch('[a-f0-9]{64}', status['digest'])
+            or any(type(status[key]) is not int for key in ('rows', 'total', 'completed', 'batch'))
+            or not 0 <= (now - _time(status['updated'])).total_seconds() <= 86400):
+        raise ValueError('no completed queue')
+    folder = status_path.parent / status['folder']
+    if folder.is_symlink() or not folder.is_dir() or folder.resolve().parent != status_path.parent.resolve():
+        raise ValueError('invalid queue directory')
+    raw = read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
+    if hashlib.sha256(raw).hexdigest() != status['manifest']:
+        raise ValueError('queue manifest changed')
+    data = json.loads(raw.decode('ascii'), object_pairs_hook=unique_fields)
+    protected = read_protected(protect_file)
+    if not isinstance(data, dict) or data['protection'] != protection_digest(protected):
+        raise ValueError('protection mismatch')
+    job = data['scope']
+    snapshot = load_snapshot(source)
+    if (not isinstance(job, dict) or not isinstance(job['groups'], list)
+            or not isinstance(job['interfaces'], list) or len(job['interfaces']) != 2
+            or not all(isinstance(s, str) for s in job['groups'] + job['interfaces'])):
+        raise ValueError('invalid saved scope')
+    result = plan_job(snapshot, job['groups'], *job['interfaces'], Schedule('off'), True, now)
+    if (status['snapshot'] != result['job']['snapshot'] or status['rows'] != result['rows']
+            or status['completed'] != result['rows'] or status['total'] != len(result['batches'])
+            or status['batch'] != status['total']):
+        raise ValueError('saved totals mismatch')
+    hashes, _, done, unclear, revision, _ = restore(folder, snapshot, result, now, summary_only=True)
+    if revision != status['manifest']:
+        raise ValueError('queue manifest changed')
+    result.update(completed_rows=done, inconclusive_rows=unclear, outcome='reports_complete')
+    paths = [folder / f'batch-{i:02}.json' for i in range(1, len(hashes)+1)]
+    page = render_report(source, paths, now, queue_notice=notice(result),
+                         expected_hashes=hashes, protected=protected)
+    if (status_raw != read_bounded_file(status_path, 1024, require_stable=True)
+            or raw != read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
+            or protected != read_protected(protect_file)
+            or snapshot_fingerprint(load_snapshot(source)) != status['snapshot']):
+        raise ValueError('queue changed while rendering')
+    return page
 
 
 def rebuild_summary(source, directory, groups, first, second, folder_name, output, now, protect_file=None):

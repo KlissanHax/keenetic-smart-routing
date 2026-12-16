@@ -188,6 +188,40 @@ class QueueTest(unittest.TestCase):
             rebuild()
         self.assertFalse(out.exists())
 
+    def test_whole_report_rebuild_binds_to_run_parts_and_policy(self):
+        import hashlib
+        from audit_queue import published_summary
+        from dashboard import queue_status
+        policy = self.root / 'policy'
+        policy.write_text('login.first.example.com')
+        result = self.job(self.job(protect_file=policy)['digest'], protect_file=policy)
+        path = self.root / 'queue-status.json'
+        folder = self.root / result['folder']
+        (folder/'report.html').write_text('<script>untrusted</script>')
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        def download():
+            return published_summary(self.source, path, self.now(), expected=digest, protect_file=policy)
+        label = '/queue-report/' + digest
+        fp = result['job']['snapshot']
+        self.assertNotIn(label, queue_status(path, fp, self.now()))
+        self.assertIn(label, queue_status(path, fp, self.now(), allow_summary=True))
+        with patch('socket.socket', side_effect=AssertionError), patch('subprocess.Popen', side_effect=AssertionError):
+            page = download()
+        self.assertNotIn('untrusted', page)
+        self.assertIn('Сохранить маршрут — 1', page)
+        self.assertIn('Проверить вручную — 1', page)
+        self.assertNotIn('login.first.example.com', page)
+        for item in (policy, folder/'progress.json', folder/'batch-01.json', path):
+            raw = item.read_bytes()
+            item.write_bytes(raw + (b'\nsecond.example.com' if item == policy else b' '))
+            with self.assertRaises(ValueError):
+                download()
+            item.write_bytes(raw)
+        self.elapsed += 86401
+        self.assertNotIn(label, queue_status(path, fp, self.now(), allow_summary=True))
+        with self.assertRaises(ValueError):
+            download()
+
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()
         self.assertEqual(preview['maximum_comparisons'], 6)

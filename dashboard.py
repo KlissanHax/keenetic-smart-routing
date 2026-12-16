@@ -847,7 +847,7 @@ def configuration_status(path, now):
         return heading + '<p>Не удалось проверить отчёт. Получите новую сводку на роутере.</p>'
 
 
-def queue_status(path, fingerprint, now):
+def queue_status(path, fingerprint, now, *, allow_summary=False):
     """Render the most recent saved milestone without claiming the worker is alive."""
     labels = {'checking': 'Начата проверка части списка', 'reports_complete': 'Проверка завершена',
               'stopped': 'Проверка остановлена', 'interrupted': 'Проверка прервана',
@@ -858,8 +858,8 @@ def queue_status(path, fingerprint, now):
               'protection_changed': 'Изменилась личная защита. Обновите сводку из сохранённых частей',
               'failed': 'Ошибка проверки'}
     try:
-        data = json.loads(read_bounded_file(path, 1024, require_stable=True).decode('ascii'),
-                          object_pairs_hook=unique_fields)
+        raw = read_bounded_file(path, 1024, require_stable=True)
+        data = json.loads(raw.decode('ascii'), object_pairs_hook=unique_fields)
         if (not isinstance(data, dict) or type(data['version']) is not int or data['version'] != 1
                 or data['snapshot'] != fingerprint or not re.fullmatch('[a-f0-9]{64}', data['digest'])
                 or any(type(data[k]) is not int for k in ('batch', 'total', 'completed', 'rows'))
@@ -879,6 +879,10 @@ def queue_status(path, fingerprint, now):
             if not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', folder) or type(data.get('checkpoint')) is not bool:
                 raise ValueError('invalid audit folder')
             details = '<p>Папка проверки · <code>' + folder + '</code></p>'
+            if (allow_summary and data['state'] == 'reports_complete' and data['checkpoint']
+                    and age <= 86400 and re.fullmatch('[a-f0-9]{64}', data.get('manifest', ''))):
+                details += ('<p><a href="/queue-report/' + hashlib.sha256(raw).hexdigest() +
+                            '">Скачать сводку всей очереди</a> · файл содержит проверенные домены.</p>')
             if 'saved_round' in data:
                 if (type(data['saved_round']) is not int or data['saved_round'] not in (1, 2)
                         or not data['checkpoint'] or data['state'] not in ('checking', 'failed')):
@@ -953,6 +957,7 @@ class Dashboard(HTTPServer):
         self.cleanup_review = None
         self.sequence_preview = None
         self.queue_status_path = None
+        self.queue_reports = False
         self.configuration_status_path = None
         self.calendar_path = None
         self.pending_decisions = None
@@ -1378,7 +1383,8 @@ class Handler(BaseHTTPRequestHandler):
                 sequence_html += configuration_status(self.server.configuration_status_path, datetime.now(timezone.utc))
             if self.server.queue_status_path is not None:
                 sequence_html += queue_status(self.server.queue_status_path, snapshot['fingerprint'],
-                                              datetime.now(timezone.utc))
+                                              datetime.now(timezone.utc), allow_summary=self.server.queue_reports
+                                              and protected is not None and not self.server.demo_mode)
             batch, batch_message = None, ''
             removal_message = ''
             if self.server.removal_result_path:
@@ -1662,6 +1668,18 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, TypeError, RecursionError, OverflowError):
                 return self.reply(409, CONTROL_STYLE + '<p>Отчёт DNS изменился или недоступен. Обновите страницу.</p>')
             return self.reply(200, html, dns_download=True)
+        whole = re.fullmatch(r'/queue-report/([a-f0-9]{64})', self.path)
+        if (whole and self.server.queue_reports and not self.server.demo_mode
+                and self.server.inventory_full_path and self.server.queue_status_path):
+            from audit_queue import published_summary
+            try:
+                page = published_summary(self.server.inventory_full_path, self.server.queue_status_path,
+                                         datetime.now(timezone.utc), expected=whole[1],
+                                         protect_file=self.server.protect_file)
+            except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError):
+                return self.reply(409, CONTROL_STYLE + '<p>Проверьте свежесть очереди, снимок, сохранённые части '
+                                  'и файл личной защиты. <a href="/maintenance">К ревизии</a></p>')
+            return self.reply(200, page, audit_download=True)
         download = re.fullmatch(r'/audit-report/([a-f0-9]{64})', self.path)
         if download and self.server.inventory_full_path and self.server.maintenance_report_path:
             from audit_report import render_report
@@ -2571,6 +2589,7 @@ def main():
     parser.add_argument('--schedule-file', type=Path, help='optional calendar for read-only preview')
     parser.add_argument('--protect-file', type=Path, help='local protected domains for cleanup decisions')
     parser.add_argument('--queue-status', type=Path, help='optional saved queue-status.json for maintenance')
+    parser.add_argument('--queue-reports', action='store_true', help='allow full verified report download for the last complete queue')
     parser.add_argument('--configuration-status', type=Path, help='optional summary from save_guard.py --out')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
@@ -2591,6 +2610,8 @@ def main():
         parser.error("refresh must be 0 or between 30 and 300 seconds")
     if args.control_dir is not None and args.log is None and not args.from_log:
         parser.error('control requires the observer log')
+    if args.queue_reports and not (args.queue_status and args.inventory_full):
+        parser.error('queue reports require --queue-status and --inventory-full')
     if args.configuration_status and not args.inventory_full:
         parser.error('configuration status requires --inventory-full')
     if args.inventory_before is not None and args.inventory_full is None:
@@ -2626,6 +2647,7 @@ def main():
     server.cleanup_review = args.cleanup_review
     server.sequence_preview = sequence
     server.queue_status_path = args.queue_status
+    server.queue_reports = args.queue_reports
     server.configuration_status_path = args.configuration_status
     server.protect_file = args.protect_file
     server.calendar_path = args.schedule_file

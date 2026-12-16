@@ -310,6 +310,22 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(resume['reuse_samples'], 32)
             self.assertEqual(execute(*args, **opts, expected=resume['digest'])['outcome'], 'reports_complete')
             self.assertEqual(len(calls), 270)
+        digest = hashlib.sha256(self.server.queue_status_path.read_bytes()).hexdigest()
+        url = '/queue-report/' + digest
+        self.assertEqual(self.request(path=url)[0], 404)
+        self.server.queue_reports = True
+        class SimulatedTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock().astimezone(tz)
+        with patch('dashboard.datetime', SimulatedTime):
+            self.assertIn(url, self.request(path='/maintenance')[2])
+            code, headers, page = self.request(path=url)
+            self.assertEqual(code, 200)
+            self.assertIn('attachment', dict(headers)['Content-Disposition'])
+            self.assertIn('Разных доменов — 90', page)
+            self.assertNotIn('8.8.8.8', page)
+            self.assertEqual(self.request(path='/queue-report/' + 'a'*64)[0], 409)
 
     @unittest.skipUnless(os.name == 'posix', 'requires secure directory operations')
     def test_real_pause_marker_interrupts_scan_without_network(self):
