@@ -1,7 +1,7 @@
 """Reconcile one removal candidate offline. No live access or write authority."""
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 
 from confirmation import _time
@@ -31,8 +31,13 @@ def review(before, current, receipt, notes_path, report_path, series, context, d
     if not any(row == {'domain': name, 'decision': 'review_for_removal'} for row in notes['choices']):
         raise Deferred('В решениях этот домен не отмечен для рассмотрения.')
     samples = saved['histories'][name]
-    if (report['reason'] != 'completed' or saved['errors'] or saved['paths_unverified']
-            or saved['interfaces'] != [direct, vpn] or len(samples) != 3
+    if report['reason'] != 'completed':
+        raise Deferred('Проверка этой части списка не завершена. Закончите проверку или повторите её для одного домена.')
+    if saved['paths_unverified'] or saved['interfaces'] != [direct, vpn]:
+        raise Deferred('Проверьте, что сравнивали прямое подключение и VPN именно в таком порядке.')
+    if saved['errors']:
+        raise Deferred('В этой части списка были ошибки. Повторите проверку выбранного домена отдельно.')
+    if (len(samples) != 3
             or _time(samples[0]['started_at']) < _time(current['created_at'])
             or not all(healthy_pair(item) for item in samples)):
         raise Deferred('Исходная проверка не подтверждает три успешных ответа на обоих подключениях.')
@@ -43,11 +48,18 @@ def review(before, current, receipt, notes_path, report_path, series, context, d
         raise Deferred('Сверьте домен, сеть, порядок подключений и ответы контрольного сайта.')
     if _time(series['comparisons'][0]['started_at']) <= _time(notes['created_at']):
         raise Deferred('После сохранения решения нужна новая проверка с контрольным сайтом.')
-    if (now - _time(series['comparisons'][-1]['started_at'])).total_seconds() > 600:
+    latest = _time(series['comparisons'][-1]['started_at'])
+    if (now - latest).total_seconds() > 600:
         raise Deferred('Последний замер старше десяти минут. Повторите проверку перед исключением.')
+    # A previous batch or either control series can age out before the last probe does.
+    expires = min(latest + timedelta(minutes=10),
+                  min(_time(part['comparisons'][0]['started_at']) for part in
+                      (series, series['control_series'])) + timedelta(hours=1),
+                  min(_time(item['started_at']) for history in saved['histories'].values()
+                      for item in history) + timedelta(days=1))
     payload = ['cleanup-v1', snapshot_fingerprint(before), receipt, notes, series, context, direct, vpn]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
-    return dict(domain=name, group=group, remaining=plan['rows_used'] - 1, cleanup_sha256=digest,
+    return dict(domain=name, group=group, expires=expires, remaining=plan['rows_used'] - 1, cleanup_sha256=digest,
                 network_changes=False, automatic_removal_allowed=False, actual_route_verified=False)
 
 
@@ -87,7 +99,11 @@ def render(server, fingerprint, now):
         return (title + '<p>Файлы согласуются для <code>' + escape(result['domain']) +
                 '</code> в списке <code>' + escape(result['group']) +
                 '</code>. После исключения останется записей — ' + str(result['remaining']) +
-                '.</p><p>Маршрут Keenetic — <code>' + escape(route[0] if route else vpn) +
+                '.</p><p>Сайт ответил по обоим путям во всех трёх раундах ревизии. После вашего решения '
+                'прошли ещё три раунда с контрольным сайтом. Страница отвечала, но вход и загрузку содержимого '
+                'нужно проверить отдельно.</p><p>Срок действия замеров до <strong>' +
+                result['expires'].astimezone(timezone.utc).strftime('%d.%m.%Y %H:%M:%S UTC') +
+                '</strong>. При изменении списка нужна новая сверка.</p><p>Маршрут Keenetic — <code>' + escape(route[0] if route else vpn) +
                 '</code>. VPN в Linux — <code>' + escape(vpn) +
                 '</code>. Проверьте, что это один туннель. Соответствие указано оператором.</p>'
                 '<p>Код сверки для сравнения с предпросмотром на роутере</p><code style="overflow-wrap:anywhere">' +

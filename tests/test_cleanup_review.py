@@ -78,8 +78,20 @@ class CleanupTests(unittest.TestCase):
     def test_exact_agreement_is_advisory_only(self):
         page = self.page()
         self.assertIn('Файлы согласуются', page)
+        self.assertIn((self.now + timedelta(seconds=598)).strftime('%d.%m.%Y %H:%M:%S UTC'), page)
+        self.assertIn('три раунда с контрольным сайтом', page)
         self.assertIn('Список не изменён', page)
         self.assertNotIn('<form', page)
+
+    def test_earliest_expiring_evidence_sets_deadline(self):
+        self.advance(2600)
+        for part in (self.series, self.series['control_series']):
+            sample = part['comparisons'][-1]
+            sample['started_at'] = (datetime.fromisoformat(sample['started_at']) + timedelta(seconds=2600)).isoformat()
+        deadline = datetime.fromisoformat(self.series['comparisons'][0]['started_at']) + timedelta(hours=1)
+        self.assertIn(deadline.strftime('%d.%m.%Y %H:%M:%S UTC'), self.page())
+        self.advance(400)
+        self.assertNotIn('Файлы согласуются', self.page())
 
     def test_keep_or_retry_never_suggests_removal(self):
         for choice in ('keep', 'recheck'):
