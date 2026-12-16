@@ -6,6 +6,7 @@ __pycache__/
 *.csv
 *.html
 !ui/*.html
+!/START-HERE.html
 *.zip
 *.txt
 !requirements*.txt
