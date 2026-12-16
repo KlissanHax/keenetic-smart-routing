@@ -136,7 +136,7 @@ def recheck_plan(snapshot, group, notes_path, report_path, now):
     for row in notes['choices']:
         domain = row['domain']
         if row['decision'] == 'recheck':
-            if checked['errors'].get(domain) == 'RateLimited':
+            if checked['errors'].get(domain) in ('RateLimited', 'DeferredRateLimit'):
                 delayed.append(domain)
             else:
                 selected.append(domain)
@@ -232,7 +232,7 @@ def _validate_saved_batch(snapshot, group, report, now):
                   'created_at': created, 'spacing': spacing}
 
 
-def check_step(snapshot, batch, report, now, pair, previous_end, *, allow_inconclusive=False):
+def check_step(snapshot, batch, report, now, pair, previous_end, *, allow_inconclusive=False, rate_limits=None):
     """Check one new batch against the cursor without rereading completed batches."""
     status, inconclusive = 'next_batch', 0
     reason = report.get('reason')
@@ -248,13 +248,30 @@ def check_step(snapshot, batch, report, now, pair, previous_end, *, allow_inconc
             for items in checked['histories'].values() for item in items)):
         raise ValueError('overlapping or reversed report times')
     previous_end = checked['created_at']
-    if reason == 'probe_failures' or checked['errors']:
+    deferred = set()
+    if rate_limits is not None:
+        for name, items in checked['histories'].items():
+            error = checked['errors'].get(name)
+            if name in rate_limits:
+                if items or error != 'DeferredRateLimit':
+                    raise ValueError('repeated request after rate limit')
+                deferred.add(name)
+            elif error == 'RateLimited' and items and has_rate_limit(items[-1]):
+                if any(has_rate_limit(item) for item in items[:-1]):
+                    raise ValueError('rate limit was ignored')
+                deferred.add(name)
+    if reason == 'probe_failures' or set(checked['errors']) - deferred:
         return 'review_required', pair, previous_end, 0
     if reason == 'paths_unverified' or checked['paths_unverified']:
+        if deferred:
+            return 'review_required', pair, previous_end, 0
         return 'restart_batch', pair, previous_end, 0
     if reason != 'completed':
         return 'resume_batch', pair, previous_end, 0
-    for items in checked['histories'].values():
+    for name, items in checked['histories'].items():
+        if name in deferred:
+            inconclusive += 1
+            continue
         series = {'network_changes': False, 'automatically_approved': False, 'error_type': None,
                   'review': {'network_changes': False, 'automatically_approved': False,
                              'blocking_confirmed': False}, 'comparisons': items}
@@ -265,6 +282,8 @@ def check_step(snapshot, batch, report, now, pair, previous_end, *, allow_inconc
         if not review or not review['series_reviewable']:
             status = 'review_required'
             break
+    if status == 'next_batch' and rate_limits is not None:
+        rate_limits.update(deferred)
     return status, pair, previous_end, inconclusive
 
 
@@ -312,8 +331,14 @@ def has_rate_limit(item):
 
 
 def paths_unverified(item):
-    """HTTP 429 intentionally skips the other path and has its own cooldown."""
-    return not has_rate_limit(item) and (
+    """Only exempt the intentionally skipped second path after a first-path 429."""
+    paths = item.get('observations', [])
+    if (len(paths) == 2 and item.get('egress_distinct') is None
+            and paths[0].get('egress_stable') is True and paths[0].get('error') is None
+            and paths[1].get('error') == 'RateLimited' and not paths[1].get('attempts')
+            and has_rate_limit(item)):
+        return False
+    return (
         item.get('egress_distinct') is not True or any(
             path.get('egress_stable') is not True or path.get('error') is not None
             for path in item['observations']))
@@ -321,7 +346,8 @@ def paths_unverified(item):
 
 def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
         clock=time.monotonic, sleep=time.sleep, utcnow=lambda: datetime.now(timezone.utc),
-        spacing=MIN_SPACING, pace_seconds=DEFAULT_PACE, resumed=None, stop_requested=None, progress=None, checkpoint=None):
+        spacing=MIN_SPACING, pace_seconds=DEFAULT_PACE, resumed=None, stop_requested=None, progress=None, checkpoint=None,
+        rate_limits=frozenset()):
     """Explicit active probes, one at a time; partial data never authorizes changes."""
     if (not isinstance(seconds, int) or isinstance(seconds, bool) or not 60 <= seconds <= MAX_SECONDS
             or not isinstance(spacing, int) or isinstance(spacing, bool) or not MIN_SPACING <= spacing <= 600
@@ -384,6 +410,11 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                 'note': ('Explicit active checks only. Saved group, target route, service content and history are not verified. '
                          'No route or list is changed; results require manual review.')}
 
+    for name in names:
+        if name in rate_limits:
+            if histories[name]:
+                raise ValueError('saved samples conflict with prior rate limit')
+            errors[name] = 'DeferredRateLimit'
     reason = 'completed'
     consecutive_failures = 0
     try:
@@ -427,7 +458,7 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                     consecutive_failures = 0
                     if has_rate_limit(item):
                         errors[name] = 'RateLimited'
-                    elif paths_unverified(item):
+                    if paths_unverified(item):
                         reason = 'paths_unverified'
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__

@@ -456,6 +456,78 @@ class QueueTest(unittest.TestCase):
         self.assertFalse(self.calls)
         self.assertEqual(self.job(digest, manual=True)['outcome'], 'reports_complete')
 
+    def test_429_defers_duplicates_but_other_groups_complete(self):
+        from audit_queue import rebuild_summary
+        self.snapshot['groups'][1]['entries'].append('first.example.com')
+        self.save()
+        original = self.probe
+        def limited(*args, **kwargs):
+            item = original(*args, **kwargs)
+            if item['domain'] == 'first.example.com':
+                item['observations'][0]['attempts'][0]['http_status'] = 429
+                item['observations'][1] = dict(interface='vpn', error='RateLimited')
+                item['egress_distinct'] = None
+            return item
+        self.probe = limited
+        result = self.job(self.job()['digest'])
+        self.assertEqual(self.calls, ['first.example.com'] + ['second.example.com']*3)
+        self.assertEqual(result['outcome'], 'reports_complete')
+        self.assertEqual(result['rate_limited_domains'], 1)
+        from dashboard import queue_status
+        self.assertIn('Ограничили частоту', queue_status(self.root/'queue-status.json',result['job']['snapshot'],self.now()))
+        self.assertEqual(result['inconclusive_rows'], 2)
+        folder = self.root / result['folder']
+        html = (folder/'report.html').read_text(encoding='utf8')
+        self.assertIn('Проверить позже — 2', html)
+        self.assertNotIn('Результаты расходятся', html)
+        self.assertNotIn('first.example.com', json.dumps(result))
+        recovered = self.root/'rebuilt.html'
+        rebuild_summary(self.source,self.root,self.groups,'wan','vpn',folder.name,recovered,self.now())
+        self.assertIn('Проверить позже — 2', recovered.read_text(encoding='utf8'))
+
+    def test_rate_limit_survives_manual_continuation(self):
+        original = self.probe
+        self.snapshot['groups'][1]['entries'] = ['first.example.com']
+        self.save()
+        def limited(*args, **kwargs):
+            item = original(*args, **kwargs)
+            item['observations'][0]['attempts'][0]['http_status'] = 429
+            return item
+        self.probe = limited
+        def stop(*args, **kwargs):
+            report = self.worker(*args, **kwargs)
+            (self.root/'STOP').touch()
+            return report
+        result = self.job(self.job()['digest'], worker=stop)
+        self.assertEqual(result['outcome'], 'stopped')
+        (self.root/'STOP').unlink()
+        opts = dict(manual=True,resume=result['folder'])
+        preview = self.job(**opts)
+        self.assertEqual(preview['recorded_in_complete_parts'],1)
+        retry = self.job(preview['digest'], **opts)
+        self.assertEqual(retry['outcome'],'reports_complete')
+        self.assertEqual(self.calls,['first.example.com'])
+
+    def test_rate_limit_does_not_hide_unstable_egress(self):
+        original = self.probe
+        def loss(*args, **kwargs):
+            item = original(*args, **kwargs)
+            item['observations'][0]['attempts'][0]['http_status'] = 429
+            item['observations'][0]['egress_stable'] = False
+            item['observations'][1] = dict(interface='vpn', error='RateLimited')
+            item['egress_distinct'] = None
+            return item
+        self.probe = loss
+        result = self.job(self.job()['digest'])
+        self.assertEqual(result['outcome'], 'paths_unverified')
+        from dashboard import queue_status
+        page = queue_status(self.root/'queue-status.json',result['job']['snapshot'],self.now())
+        self.assertIn('Отложите проверку',page)
+        self.assertNotIn('--resume',page)
+        with self.assertRaises(ValueError):
+            self.job(manual=True, resume=result['folder'])
+        self.assertEqual(len(self.calls), 1)
+
     def test_loss_of_distinct_paths(self):
         original = self.probe
         self.probe = lambda *a, **k: dict(original(*a, **k), egress_distinct=False)

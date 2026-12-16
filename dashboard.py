@@ -888,7 +888,15 @@ def queue_status(path, fingerprint, now, *, allow_summary=False):
                         or not data['checkpoint'] or data['state'] not in ('checking', 'failed')):
                     raise ValueError('invalid saved round')
                 details += '<p>В текущей части сохранено раундов — ' + str(data['saved_round']) + ' из 3.</p>'
-            if data['checkpoint'] and data['state'] == 'paths_unverified':
+            if 'limited' in data:
+                if type(data['limited']) is not int or not 1 <= data['limited'] <= data['rows']:
+                    raise ValueError('invalid rate limit count')
+                details += ('<p>Ограничили частоту запросов — ' + str(data['limited']) +
+                            ' разных доменов. Повторные запросы к ним в этой очереди пропущены.</p>')
+            if data['state'] == 'paths_unverified' and data.get('cooldown_required'):
+                details += ('<p>Помимо сбоя подключения получено ограничение частоты запросов. '
+                            'Отложите проверку, не повторяйте её сразу.</p>')
+            elif data['checkpoint'] and data['state'] == 'paths_unverified':
                 details += ('<p>Проверьте прямой выход и VPN. После восстановления запросите предпросмотр '
                             '<code>--now --resume ' + folder + '</code>. Сбойную часть нужно проверить с начала. '
                             'Предыдущие завершённые части можно сохранить, пока данные актуальны.</p>')

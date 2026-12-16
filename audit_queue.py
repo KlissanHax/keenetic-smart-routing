@@ -20,7 +20,8 @@ from inventory_diff import load_snapshot, snapshot_fingerprint, read_bounded_fil
 from manual_apply import unique_fields
 from private_file import write_private_new
 from maintenance_scan import (prepare, print_progress, run, save_report, sequence_progress,
-                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan, checkpoint_round, pause_identity)
+                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan, checkpoint_round, pause_identity,
+                              has_rate_limit)
 
 
 def scope(job):
@@ -38,7 +39,7 @@ def saved_part(folder, index, digest):
     return raw
 
 
-def restore(folder, snapshot, result, now, *, summary_only=False):
+def restore(folder, snapshot, result, now, *, summary_only=False, rate_limits=None):
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError('invalid prior folder')
     raw = read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
@@ -58,6 +59,9 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
     end = partial = None
     restart = None
     done = unclear = 0
+    if rate_limits is None:
+        rate_limits = set()
+    recorded = 0
     for index, digest in enumerate(parts, 1):
         if index > final_count:
             sample = read_bounded_file(folder / f'round-{index:02}-{active}.json', MAX_REPORT_BYTES, require_stable=True)
@@ -71,7 +75,8 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
         batch = result['batches'][index-1]
         if not isinstance(report, dict):
             raise ValueError('invalid part')
-        status, _, end, count = check_step(snapshot, batch, report, now, pair, end, allow_inconclusive=True)
+        status, _, end, count = check_step(snapshot, batch, report, now, pair, end, allow_inconclusive=True,
+                                           rate_limits=rate_limits)
         if status == 'resume_batch' and index == len(parts):
             _, partial = resume_plan(snapshot, batch['group'], report, now)
         elif (status == 'restart_batch' and index == len(parts)
@@ -80,6 +85,7 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
             restart = index
         elif status == 'next_batch':
             done += batch['count']
+            recorded += sum(len(row['comparisons']) for row in report['results'])
             unclear += count
         else:
             raise ValueError('saved queue needs manual review')
@@ -88,6 +94,8 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
     if not summary_only and done == result['rows']:
         raise ValueError('queue already completed')
     complete = parts[:-1] if partial is not None or restart else parts
+    result['recorded_in_complete_parts'] = recorded
+    result['rate_limited_domains'] = len(rate_limits)
     revision = hashlib.sha256(raw).hexdigest()
     if restart:
         revision += ':restart:' + str(restart)
@@ -102,7 +110,8 @@ def notice(result):
                'probe_failures': 'Несколько проверок подряд не удались.',
                'clock_changed': 'Системное время изменилось.'}
     return (reasons.get(result['outcome'], 'Проверка не завершена.') +
-            f" В полностью проверенных частях списка {result['completed_rows']} из {result['rows']} записей. "
+            f" В завершённых частях списка {result['completed_rows']} из {result['rows']} записей. "
+            f" В этих частях ограничили частоту запросов — {result.get('rate_limited_domains', 0)} разных доменов. "
             f" Неоднозначных результатов в проверенных сериях — {result.get('inconclusive_rows', 0)}. "
             "Список VPN не изменён.")
 
@@ -182,7 +191,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         view = dict(kind='queue', groups=groups, first=first, second=second,
                     rows=result['rows'], batches=len(result['batches']), digest=result['digest'])
         if resume is not None:
-            view['reused'] = 3 * result['reuse_rows'] + result['reuse_samples']
+            view['reused'] = result['recorded_in_complete_parts'] + result['reuse_samples']
             if restart:
                 view['restart'] = restart
         if save_rounds:
@@ -205,6 +214,10 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                     summary=result.get('summary_available', False))
         if 'folder' in result:
             data['folder'] = result['folder']
+            if result.get('rate_limited_domains'):
+                data['limited'] = result['rate_limited_domains']
+            if state == 'paths_unverified' and result.get('cooldown_required'):
+                data['cooldown_required'] = True
             if stop_file is not None and state == 'checking':
                 data['pause_id'] = pause_identity(stop_file, pause_parent)
             data['checkpoint'] = result.get('checkpoint', False)
@@ -237,8 +250,9 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         digests = []
         previous_end = None
         partial = None
+        rate_limits = set()
         if resume is not None:
-            parts, partial, done, unclear, current, _ = restore(prior, snapshot, result, clock())
+            parts, partial, done, unclear, current, _ = restore(prior, snapshot, result, clock(), rate_limits=rate_limits)
             if current != revision or snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
                 raise ValueError('resume inputs changed during confirmation')
             result.update(completed_rows=done, inconclusive_rows=unclear)
@@ -282,6 +296,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             result['position'] = index
             publish('checking', index)
             options = dict(resumed=partial, spacing=partial['spacing']) if partial else {}
+            if rate_limits:
+                options['rate_limits'] = frozenset(rate_limits)
             saved_rounds = []
             if save_rounds:
                 def save_round(data):
@@ -308,9 +324,15 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                 target.unlink(missing_ok=True)
             if report['reason'] != 'completed':
                 result['outcome'] = report['reason']
+                if result['outcome'] == 'paths_unverified' and any(
+                        row.get('error_type') == 'DeferredRateLimit' or any(
+                            has_rate_limit(item) for item in row['comparisons']) for row in report['results']):
+                    result['cooldown_required'] = True
                 break
             status, _, previous_end, unclear = check_step(
-                snapshot, batch, report, clock(), [first, second], previous_end, allow_inconclusive=True)
+                snapshot, batch, report, clock(), [first, second], previous_end, allow_inconclusive=True,
+                rate_limits=rate_limits)
+            result['rate_limited_domains'] = len(rate_limits)
             result['inconclusive_rows'] = result.get('inconclusive_rows', 0) + unclear
             if status != 'next_batch':
                 result['outcome'] = status

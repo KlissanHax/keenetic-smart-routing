@@ -27,6 +27,7 @@ def collect(snapshot, reports, now, *, expected_hash=None, expected_hashes=None)
     batches = []
     seen = set()
     memberships = {}
+    limited = set()
     pair = previous = None
     for index, path in enumerate(reports):
         raw = read_bounded_file(path, MAX_REPORT_BYTES, require_stable=True)
@@ -49,6 +50,10 @@ def collect(snapshot, reports, now, *, expected_hash=None, expected_hashes=None)
         for name, state in batch['states'].items():
             if (group, name) in seen:
                 raise ValueError('duplicate audit row')
+            if name in limited and checked['errors'].get(name) == 'DeferredRateLimit' and not checked['histories'][name]:
+                state = batch['states'][name] = 'rate_limited'
+            if state == 'rate_limited':
+                limited.add(name)
             seen.add((group, name))
             memberships.setdefault(name, {})[group] = state
         batch['stamp'] = previous.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
