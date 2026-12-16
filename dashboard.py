@@ -950,10 +950,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, body, referrer_policy='no-referrer', *, proposal_download=False, audit_download=False,
-              decision_download=False, schedule_download=False):
+              decision_download=False, schedule_download=False, dns_download=False):
         data = body.encode("utf-8")
         self.send_response(status)
-        if schedule_download:
+        if dns_download:
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="dns-comparison.html"')
+        elif schedule_download:
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Disposition", 'attachment; filename="audit-schedule.json"')
         elif decision_download:
@@ -1551,6 +1554,14 @@ class Handler(BaseHTTPRequestHandler):
         decision = re.fullmatch(r'/decisions/([a-f0-9]{64})', self.path)
         if decision and not self.server.demo_mode:
             return self.decisions(decision[1])
+        dns_download = re.fullmatch(r'/dns-report/([a-f0-9]{64})', self.path)
+        if dns_download and self.server.dns_result_path:
+            from dns_report import document
+            try:
+                html = document(self.server.dns_result_path, expected=dns_download[1])
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                return self.reply(409, CONTROL_STYLE + '<p>Отчёт DNS изменился или недоступен. Обновите страницу.</p>')
+            return self.reply(200, html, dns_download=True)
         download = re.fullmatch(r'/audit-report/([a-f0-9]{64})', self.path)
         if download and self.server.inventory_full_path and self.server.maintenance_report_path:
             from audit_report import render_report

@@ -1290,11 +1290,22 @@ class DashboardTests(unittest.TestCase):
         history = self.request()[2]
         self.assertIn('во всех трёх раундах', history)
         self.assertIn('Раунд 3', history)
+        report_url = '/dns-report/' + hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertIn(report_url, history)
+        status, headers, standalone = self.request(path=report_url)
+        self.assertEqual(status, 200)
+        self.assertIn('dns-comparison.html', dict(headers)['Content-Disposition'])
+        self.assertIn('Раунд 3', standalone)
+        self.assertIn('&lt;wan&gt;', standalone)
+        self.assertIn("default-src 'none'", standalone)
+        for hidden in ('<script', '<form', '<wan>', self.server.password, 'href=', 'src='):
+            self.assertNotIn(hidden, standalone)
         self.assertEqual(history.count('получен публичный адрес'), 3)
         data['rounds'][1]['results'] = [dict(interface='<wan>', error='TimeoutError'), data['results'][1]]
         path.write_text(json.dumps(data), encoding='utf-8')
         history = self.request()[2]
         self.assertIn('Разница в DNS непостоянна', history)
+        self.assertEqual(self.request(path=report_url)[0], 409)
         self.assertNotIn('Сначала проверьте DNS', history)
         data['domain'] = 'example.ru'
         path.write_text(json.dumps(data), encoding='utf-8')

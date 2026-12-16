@@ -547,67 +547,12 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     if dns_comparison is False:
         dns_section = '<section><h2>Сохранённое сравнение DNS</h2><p>Не удалось прочитать результат.</p></section>'
     elif dns_comparison is not None:
-        observations = []
-        from dns_compare import dns_advice
-        advice = dns_advice(dns_comparison['results'])
-        guidance = ''
-        if advice:
-            guidance = ('<p><strong>Сначала проверьте DNS.</strong> Через <code>' +
-                        text(advice['nxdomain_interface']) + '</code> сервер вернул NXDOMAIN '
-                        '(имя не найдено), а через <code>' + text(advice['address_interface']) +
-                        '</code> тот же сервер вернул публичный адрес. Повторите проверку через защищённый DNS. '
-                        'Если сайт с правильным адресом работает напрямую, достаточно исправить DNS для домена. '
-                        'Добавлять его в VPN по этому признаку не нужно.</p>')
-        series = dns_comparison.get('dns_series_state')
-        if advice and all((item.get('tls_result') or {}).get('public_answer') is True
-                          for row in dns_comparison.get('rounds', [dns_comparison]) for item in row['results']):
-            guidance = guidance.replace('Повторите проверку через защищённый DNS.',
-                                        'Защищённый DNS вернул публичный адрес по обоим путям.')
-        if series == 'consistent_difference':
-            guidance = '<p>Разница повторилась на одном подключении во всех трёх раундах.</p>' + guidance
-        elif series:
-            guidance = '<p>' + {
-                'expired': 'Замеры устарели или часы расходятся. Повторите проверку DNS.',
-                'unstable_difference': 'Разница в DNS непостоянна. Оставьте маршруты без изменений и проверьте позже.',
-                'inconclusive': 'Серия не выявила устойчивого расхождения NXDOMAIN и публичного адреса.'
-            }[series] + '</p>'
-        for number, row in enumerate(dns_comparison.get('rounds', [dns_comparison]), 1):
-            values = []
-            for item in row['results']:
-                if 'error' in item:
-                    status = 'ошибка: ' + item['error']
-                else:
-                    result = item['result']
-                    status = 'код DNS: ' + str(result['rcode'])
-                    if result['truncated']:
-                        status += '; ответ усечён'
-                    elif result['rcode'] == 3:
-                        status += ' · имя не найдено (NXDOMAIN)'
-                    elif result['rcode'] == 2:
-                        status += ' · ошибка сервера (SERVFAIL)'
-                    elif result.get('public_answer') is True:
-                        status += ' · получен публичный адрес'
-                    elif result['rcode'] == 0 and result.get('public_answer') is False:
-                        status += ' · публичного адреса этого типа нет'
-                if 'tls_error' in item:
-                    status += ' · защищённый DNS не проверен'
-                elif 'tls_result' in item:
-                    tls = item['tls_result']
-                    if tls['public_answer']:
-                        status += ' · защищённый DNS вернул публичный адрес'
-                    elif tls['truncated']:
-                        status += ' · ответ защищённого DNS усечён'
-                    else:
-                        status += ' · защищённый DNS без публичного адреса, код ' + str(tls['rcode'])
-                values.append('<li>' + text(item['interface']) + ': ' + text(status) + '</li>')
-            if series:
-                observations.append('<h3>Раунд ' + str(number) + '</h3><p>' + text(row['created_at']) + '</p>')
-            observations.append('<ul>' + ''.join(values) + '</ul>')
-        dns_section = ('<section><h2>Сохранённое сравнение DNS</h2><p>' + text(dns_comparison['domain']) + ' (' +
-                       text(dns_comparison['question_type']) + '), резолвер: ' + text(dns_comparison['resolver']) +
-                       ', время: ' + text(dns_comparison['created_at']) +
-                       '. Результат из локального файла, самостоятельно панель его не проверяла. '
-                       'Данные ответа и фактический путь не подтверждены.</p>' + guidance + ''.join(observations) + '</section>')
+        from dns_report import section
+        dns_section = section(dns_comparison)
+        digest = dns_comparison.get('source_sha256')
+        if live and digest:
+            dns_section += ('<p><a href="/dns-report/' + text(digest) +
+                            '">Скачать сравнение DNS в HTML</a></p>')
     if overlap_review is not None:
         rows = []
         for overlap in overlap_review['overlaps']:
