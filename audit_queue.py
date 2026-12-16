@@ -48,6 +48,7 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
         raise ValueError('incomplete saved queue')
     pair = result['job']['interfaces']
     end = partial = None
+    restart = None
     done = unclear = 0
     for index, digest in enumerate(parts, 1):
         report = json.loads(saved_part(folder, index, digest).decode('utf8'), object_pairs_hook=unique_fields)
@@ -57,6 +58,10 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
         status, _, end, count = check_step(snapshot, batch, report, now, pair, end, allow_inconclusive=True)
         if status == 'resume_batch' and index == len(parts):
             _, partial = resume_plan(snapshot, batch['group'], report, now)
+        elif (status == 'restart_batch' and index == len(parts)
+              and report['reason'] == 'paths_unverified' and not summary_only):
+            # Never mix observations made before a path failure with a fresh round.
+            restart = index
         elif status == 'next_batch':
             done += batch['count']
             unclear += count
@@ -66,7 +71,11 @@ def restore(folder, snapshot, result, now, *, summary_only=False):
         raise ValueError('only a complete queue can be rebuilt')
     if not summary_only and done == result['rows']:
         raise ValueError('queue already completed')
-    return parts[:len(parts)-int(partial is not None)], partial, done, unclear, hashlib.sha256(raw).hexdigest()
+    complete = parts[:-1] if partial is not None or restart else parts
+    revision = hashlib.sha256(raw).hexdigest()
+    if restart:
+        revision += ':restart:' + str(restart)
+    return complete, partial, done, unclear, revision, restart
 
 
 def notice(result):
@@ -122,7 +131,9 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         if not manual or not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', resume):
             raise ValueError('resume requires a manual run and a local audit folder name')
         prior = directory / resume
-        parts, partial, done, _, revision = restore(prior, snapshot, result, clock())
+        parts, partial, done, _, revision, restart = restore(prior, snapshot, result, clock())
+        if restart:
+            result['restart_batch'] = restart
         result.update(resume=resume, reuse_rows=done, reuse_batches=len(parts),
                       reuse_samples=sum(map(len, partial['histories'].values())) if partial else 0)
         result['digest'] = hashlib.sha256((result['digest'] + ':' + resume + ':' + revision).encode()).hexdigest()
@@ -152,6 +163,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                     rows=result['rows'], batches=len(result['batches']), digest=result['digest'])
         if resume is not None:
             view['reused'] = 3 * result['reuse_rows'] + result['reuse_samples']
+            if restart:
+                view['restart'] = restart
         choice = prompt(view, identity=identity)
         if choice != 'confirm':
             result.update(action='not_confirmed')
@@ -197,7 +210,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         previous_end = None
         partial = None
         if resume is not None:
-            parts, partial, done, unclear, current = restore(prior, snapshot, result, clock())
+            parts, partial, done, unclear, current, _ = restore(prior, snapshot, result, clock())
             if current != revision or snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
                 raise ValueError('resume inputs changed during confirmation')
             result.update(completed_rows=done, inconclusive_rows=unclear)
@@ -280,7 +293,7 @@ def rebuild_summary(source, directory, groups, first, second, folder_name, outpu
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, Schedule('off'), True, now)
     protected = read_protected(protect_file)
-    hashes, _, done, unclear, revision = restore(folder, snapshot, result, now, summary_only=True)
+    hashes, _, done, unclear, revision, _ = restore(folder, snapshot, result, now, summary_only=True)
     result.update(completed_rows=done, inconclusive_rows=unclear, outcome='reports_complete')
     reports = [folder / f'batch-{index:02}.json' for index in range(1, len(hashes) + 1)]
     if (hashlib.sha256(read_bounded_file(folder / 'progress.json', 65536, require_stable=True)).hexdigest() != revision

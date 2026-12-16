@@ -392,6 +392,45 @@ class QueueTest(unittest.TestCase):
         result = self.job(self.job()['digest'])
         self.assertEqual(result['outcome'], 'paths_unverified')
         self.assertEqual(len(self.calls), 1)
+        opts = dict(manual=True, resume=result['folder'])
+        preview = self.job(**opts)
+        self.assertEqual(preview['restart_batch'], 1)
+        self.assertEqual(preview['reuse_rows'], 0)
+        self.assertEqual(len(self.calls), 1)
+        with self.assertRaises(ValueError):
+            self.job(self.job(manual=True)['digest'], **opts)
+        retry = self.job(preview['digest'], **opts)
+        self.assertEqual(retry['outcome'], 'paths_unverified')
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(retry['completed_rows'], 0)
+
+    def test_second_batch_vpn_failure_discards_only_unsafe_batch(self):
+        from dashboard import queue_status
+        original = self.probe
+        def loss(*args, **kwargs):
+            item = original(*args, **kwargs)
+            if len(self.calls) == 5:
+                item['egress_distinct'] = False
+            return item
+        self.probe = loss
+        result = self.job(self.job()['digest'])
+        self.assertEqual(result['outcome'], 'paths_unverified')
+        self.assertEqual(len(self.calls), 5)
+        page = queue_status(self.root / 'queue-status.json', result['job']['snapshot'], self.now())
+        self.assertIn('--now --resume ' + result['folder'], page)
+        options = dict(manual=True, resume=result['folder'])
+        plan = self.job(**options)
+        self.assertEqual((plan['restart_batch'], plan['reuse_rows'], plan['reuse_samples']), (2, 1, 0))
+        self.assertEqual(len(self.calls), 5)
+        self.probe = original
+        retry = self.job(plan['digest'], **options)
+        self.assertEqual(retry['outcome'], 'reports_complete')
+        self.assertEqual(self.calls, ['first.example.com'] * 3 + ['second.example.com'] * 5)
+        prior = self.root / result['folder']
+        current = self.root / retry['folder']
+        self.assertNotEqual(prior, current)
+        self.assertEqual((prior/'batch-01.json').read_bytes(), (current/'batch-01.json').read_bytes())
+        self.assertEqual(json.loads((prior/'batch-02.json').read_bytes())['reason'], 'paths_unverified')
 
     def test_redirect_kept_for_review_without_losing_next_group(self):
         original = self.probe
