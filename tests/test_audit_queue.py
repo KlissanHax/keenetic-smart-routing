@@ -112,6 +112,8 @@ class QueueTest(unittest.TestCase):
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()
         self.assertEqual(preview['maximum_comparisons'], 6)
+        self.assertEqual(preview['next_planned_local'], (self.time + timedelta(days=1)).isoformat())
+        self.assertIsNone(self.job(manual=True)['next_planned_local'])
         self.assertEqual(preview['ideal_full_pass_seconds'], 1200)
         self.assertEqual(list(self.root.iterdir()), [self.source])
         self.assertEqual(self.calls, [])

@@ -99,7 +99,8 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
     job = dict(snapshot=state['snapshot_fingerprint'], groups=groups, interfaces=[first, second],
                schedule=asdict(schedule), manual=manual, version=1)
     digest = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()
-    return dict(job=job, digest=digest, batches=state['batches'], rows=state['total_rows'],
+    next_slot = None if manual else schedule.next_after(now)
+    return dict(job=job, next_planned_local=next_slot.isoformat() if next_slot else None, digest=digest, batches=state['batches'], rows=state['total_rows'],
                 ideal_full_pass_seconds=state['ideal_full_pass_seconds'],
                 maximum_comparisons=state['maximum_comparisons'], network_changes=False)
 

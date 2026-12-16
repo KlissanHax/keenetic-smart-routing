@@ -91,6 +91,23 @@ class DashboardTests(unittest.TestCase):
         report.write_bytes(report.read_bytes() + b' ')
         self.assertEqual(self.request(path=path)[0], 409)
 
+    def test_calendar_file_is_read_only_and_refreshed(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'calendar.json'
+            original = self.request(path='/schedule.json?frequency=weekly&weekday=6&at=11%3A05')[2]
+            path.write_text(original, encoding='utf8')
+            self.server.calendar_path = path
+            page = self.request(path='/schedule')[2]
+            self.assertIn('из файла расписания', page)
+            self.assertEqual(page.count('Суббота, '), 3)
+            self.assertEqual(self.request(path='/schedule.json')[2], original)
+            self.assertNotIn('из файла расписания', self.request(path='/schedule?frequency=off')[2])
+            self.assertEqual(path.read_text(encoding='utf8'), original)
+            path.write_text('broken')
+            self.assertEqual(self.request(path='/schedule')[0], 400)
+            self.assertEqual(self.request(path='/schedule.json')[0], 400)
+            self.assertEqual(self.request(path='/schedule?frequency=off')[0], 200)
+
     def test_download_calendar_round_trip(self):
         from audit_queue import load_calendar
         from audit_schedule import Schedule

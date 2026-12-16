@@ -57,7 +57,16 @@ def maintenance_checks():
                       control_series=reference)
         verdict = recovery_context(series, now().isoformat())
         reference['comparisons'].pop()
+        from dashboard import schedule_preview, review_outcome
+        config = json.loads(schedule_preview('frequency=monthly&monthday=31', base, download=True))
+        calendar = Schedule(**config['schedule'])
+        next_month = calendar.next_after(calendar.next_after(base))
         return {'serial_pause_resume': recovered,
+                'calendar_short_month': next_month.date().isoformat() == '2026-02-28',
+                'manual_ignores_next_date': plan_job(snapshot, ['demo'], 'wan', 'vpn', schedule, True,
+                                                     now())['next_planned_local'] is None,
+                'interrupted_review_deferred': (review_outcome('interrupted',
+                                                'repeated_root_responses_review_manually') == 'unknown'),
                 'scheduled_queue_plan': job['rows'] == 2 and job['maximum_comparisons'] == 6,
                 'scheduled_slot_once': (schedule.decide(base, busy=False)['action'] == 'scheduled' and
                                         schedule.decide(base, busy=False, last_slot=base)['action'] == 'wait'),

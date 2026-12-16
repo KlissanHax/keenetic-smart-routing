@@ -14,7 +14,7 @@ from pathlib import Path
 import secrets
 import time
 from control_review import DeferredCandidate
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from static_report import SIGNAL_LABELS, render, persistence_message
 from process_hint import inspect_observer, latest_lifecycle, lifecycle_freshness
@@ -179,6 +179,21 @@ def read_inventory_full(path):
     if sum(len(g['entries']) + len(g['excluded_entries']) for g in parsed.values()) > 5000:
         raise ValueError('inventory exceeds dashboard display limit')
     return {'created_at': created, 'groups': parsed, 'fingerprint': snapshot_fingerprint(snapshot)}
+
+
+def calendar_page(path, query, now, download):
+    if path is None or query:
+        return schedule_preview(query, now, download=download)
+    from audit_queue import load_calendar
+    schedule = load_calendar(path)
+    values = dict(frequency=schedule.frequency, at=schedule.at, zone=schedule.zone)
+    if schedule.day is not None:
+        values['weekday' if schedule.frequency == 'weekly' else 'monthday'] = schedule.day
+    body = schedule_preview(urlencode(values), now, download=download)
+    if download:
+        return body
+    return ('<p>Показаны настройки из файла расписания. Работа внешнего планировщика '
+            'не проверялась. Изменения в форме не перезаписывают файл.</p>' + body)
 
 
 def schedule_preview(query, now, *, download=False):
@@ -907,6 +922,7 @@ class Dashboard(HTTPServer):
         self.cleanup_review = None
         self.sequence_preview = None
         self.queue_status_path = None
+        self.calendar_path = None
         self.pending_decisions = None
         self.demo_mode = False
         self.pending_rehearsal = None
@@ -1571,11 +1587,13 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path in ('/schedule', '/schedule.json') and not parsed.scheme and not parsed.netloc and not parsed.fragment:
             try:
                 download = parsed.path == '/schedule.json'
-                body = schedule_preview(parsed.query, datetime.now(timezone.utc), download=download)
+                body = calendar_page(self.server.calendar_path, parsed.query, datetime.now(timezone.utc), download)
                 if download:
                     return self.reply(200, body, schedule_download=True)
-            except (ValueError, OverflowError, ImportError, OSError):
+            except (ValueError, OverflowError, ImportError, OSError, TypeError, RecursionError):
                 return self.reply(400, CONTROL_STYLE + '<p>Проверьте время, день и часовой пояс. '
+                                  'Если указан файл расписания, проверьте его или '
+                                  '<a href="/schedule?frequency=off">откройте пустую форму</a>. '
                                   'Если база часовых поясов недоступна, укажите UTC.</p>'
                                   '<a href="/schedule">Вернуться к расписанию</a>')
             return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + body)
@@ -2422,6 +2440,7 @@ def main():
     parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
     parser.add_argument('--dns-overlap-resolver', help='resolver shared by the two DNS answer reports')
     parser.add_argument("--maintenance-stop-file", type=Path, help="private path matching the active scan --stop-file")
+    parser.add_argument('--schedule-file', type=Path, help='optional calendar for read-only preview')
     parser.add_argument('--queue-status', type=Path, help='optional saved queue-status.json for maintenance')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
@@ -2475,6 +2494,7 @@ def main():
     server.cleanup_review = args.cleanup_review
     server.sequence_preview = sequence
     server.queue_status_path = args.queue_status
+    server.calendar_path = args.schedule_file
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
