@@ -13,6 +13,7 @@ import tempfile
 
 from audit_schedule import Schedule, dispatch, save_state
 from audit_report import export
+from domain_policy import read_protected
 from compare_selected import validate_interfaces
 from confirmation import _time
 from inventory_diff import load_snapshot, snapshot_fingerprint, read_bounded_file
@@ -107,10 +108,14 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
 
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
             expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
-            browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None):
+            browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None, protect_file=None):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
-    result.update(started=False, completed_rows=0, action='preview')
+    protected = read_protected(protect_file)
+    result.update(started=False, completed_rows=0, action='preview', protected_count=len(protected))
+    if protected:
+        binding = json.dumps(sorted(protected), ensure_ascii=True)
+        result['digest'] = hashlib.sha256((result['digest'] + ':protected:' + binding).encode()).hexdigest()
     if resume is not None:
         if not manual or not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', resume):
             raise ValueError('resume requires a manual run and a local audit folder name')
@@ -180,6 +185,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         if stopping():
             result.update(outcome='stopped')
             return
+        if read_protected(protect_file) != protected:
+            raise ValueError('protected domains changed')
         if sum(1 for _ in directory.glob('audit-*/')) >= 32:
             result.update(outcome='archive_full')
             return
@@ -250,8 +257,11 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             if snapshot_fingerprint(load_snapshot(source)) != result['job']['snapshot']:
                 result['outcome'] = 'snapshot_changed'
                 return
+            if read_protected(protect_file) != protected:
+                result['outcome'] = 'protection_changed'
+                return
             export(source, reports, output / 'report.html', clock(), queue_notice=notice(result),
-                   expected_hashes=digests)
+                   expected_hashes=digests, protected=protected)
             result['summary_available'] = True
 
     result.update(dispatch(schedule, directory, task, manual=manual, clock=clock))
@@ -272,6 +282,7 @@ def main():
     parser.add_argument('--zone')
     parser.add_argument('--at')
     parser.add_argument('--day', type=int)
+    parser.add_argument('--protect-file', type=Path, help='mark protected domains in the summary')
     parser.add_argument('--run-plan')
     parser.add_argument('--resume', help='prior audit folder name inside the state directory, with --now')
     parser.add_argument('--browser-confirm', action='store_true')
@@ -296,7 +307,7 @@ def main():
         result = execute(args.snapshot, args.directory, args.groups, args.first, args.second,
                          schedule, manual=args.now, expected=args.run_plan,
                          browser_confirm=args.browser_confirm, identity=args.panel_identity,
-                         stop_file=args.stop_file, cancelled=lambda: cancelled, resume=args.resume)
+                         stop_file=args.stop_file, cancelled=lambda: cancelled, resume=args.resume, protect_file=args.protect_file)
     except KeyboardInterrupt:
         print('Audit interrupted. Check saved reports before restarting.', file=sys.stderr)
         return 130

@@ -109,6 +109,32 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(prompt.call_args.args[0]['digest'], digest)
         self.assertEqual(result['outcome'], 'reports_complete')
 
+    def test_protection_binding_and_summary(self):
+        path = self.root/'protection'
+        path.write_text('sub.first.example.com')
+        preview = self.job(protect_file=path)
+        self.assertEqual(preview['protected_count'],1)
+        self.assertNotIn('sub.first.example.com',json.dumps(preview))
+        with self.assertRaises(ValueError):
+            self.job(preview['digest'])
+        self.assertFalse(self.calls)
+        result = self.job(preview['digest'],protect_file=path)
+        page = (self.root/result['folder']/'report.html').read_text(encoding='utf8')
+        self.assertIn('Личная защита.',page)
+        self.assertNotIn('sub.first.example.com',page)
+
+    def test_policy_change_during_run_does_not_publish_stale_guidance(self):
+        path = self.root/'protection'
+        path.write_text('first.example.com')
+        preview = self.job(protect_file=path)
+        def change(*args,**kwargs):
+            path.write_text('second.example.com')
+            return self.worker(*args,**kwargs)
+        result = self.job(preview['digest'],worker=change,protect_file=path)
+        self.assertEqual(result['outcome'],'protection_changed')
+        self.assertFalse((self.root/result['folder']/'report.html').exists())
+        self.assertTrue((self.root/result['folder']/'progress.json').exists())
+
     def test_preview_and_serial_scheduled_run(self):
         preview = self.job()
         self.assertEqual(preview['maximum_comparisons'], 6)

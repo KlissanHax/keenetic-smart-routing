@@ -83,7 +83,7 @@ def maintenance_checks():
 
 def run():
     # Imports and checks below use synthetic in-memory data only.
-    from domain_policy import excluded_from_vpn
+    from domain_policy import excluded_from_vpn, ProtectedDomains, protected_scope, service_check
     from dns_reply import dns_error_from_frame
     from dns_match import QueryMatcher
     from dns_compare import question, parse_response
@@ -114,6 +114,12 @@ def run():
     results['default_mode_passive'] = (observer.argument_parser().parse_args([]).passive_only is True
                                        and observer.argument_parser().parse_args(['--active-probes']).passive_only is False)
     results['ru_exclusion'] = excluded_from_vpn('site.ru') and not excluded_from_vpn('site.ru.com')
+    protected = ProtectedDomains(['auth.example.org', 'api.example.net'])
+    results['protected_parent_and_child'] = all(protected_scope(name, protected) for name in
+                                                ('auth.example.org', 'example.org', 'v2.api.example.net'))
+    results['protected_label_boundary'] = not any(protected_scope(name, protected) for name in
+                                                  ('example.com', 'news.example.org', 'notauth.example.org'))
+    results['voice_service_needs_review'] = bool(service_check('voice.discord.com'))
     line = ('ipv4 2 tcp 6 120 src=192.0.2.10 dst=198.51.100.1 bytes=5 '
             'src=198.51.100.1 dst=192.0.2.1 bytes=20')
     hint = conntrack_summary([line], '192.0.2.10', '198.51.100.1', {'vpn': '192.0.2.1'})

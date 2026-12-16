@@ -12,6 +12,7 @@ from rule_review import CoverageIndex
 from maintenance_scan import MAX_REPORT_BYTES, _validate_saved_batch
 from manual_apply import unique_fields
 from private_file import write_private_new
+from domain_policy import read_protected
 
 
 def collect(snapshot, reports, now, *, expected_hash=None, expected_hashes=None):
@@ -92,7 +93,7 @@ def overview(batches, memberships, conflicts):
     return html
 
 
-def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queue_notice=None, expected_hashes=None):
+def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queue_notice=None, expected_hashes=None, protected=frozenset()):
     from dashboard import maintenance_summary
     paths = report if isinstance(report, list) else [report]
     batches, memberships, conflicts, coverage = collect(snapshot, paths, now, expected_hash=expected_hash,
@@ -118,7 +119,7 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     for index, batch in enumerate(batches, 1):
         if len(batches) > 1:
             page += f'<article id="batch-{index}"><hr><p>Порция ' + str(index) + ' · ' + batch['stamp'] + '</p>'
-        page += maintenance_summary(batch, coverage)
+        page += maintenance_summary(batch, coverage, protected)
         if len(batches) > 1:
             page += '<a href="#top">Вернуться к сводке</a></article>'
     page += ('<footer>Включены только переданные отчёты. Проверено по сохранённому снимку. '
@@ -126,9 +127,9 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     return page
 
 
-def export(snapshot, report, output, now, *, queue_notice=None, expected_hashes=None):
+def export(snapshot, report, output, now, *, queue_notice=None, expected_hashes=None, protected=frozenset()):
     write_private_new(output, render_report(snapshot, report, now, queue_notice=queue_notice,
-                                            expected_hashes=expected_hashes), sync=True)
+                                            expected_hashes=expected_hashes, protected=protected), sync=True)
 
 
 def main():
@@ -136,9 +137,10 @@ def main():
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('report', type=Path, nargs='+')
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--protect-file', type=Path)
     args = parser.parse_args()
     try:
-        export(args.snapshot, args.report, args.out, datetime.now(timezone.utc))
+        export(args.snapshot, args.report, args.out, datetime.now(timezone.utc), protected=read_protected(args.protect_file))
     except FileExistsError:
         parser.error('Choose an unused output path.')
     except (ValueError, OSError, TypeError, KeyError, OverflowError, RecursionError):

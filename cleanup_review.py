@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 
 from confirmation import _time
-from domain_policy import service_check
+from domain_policy import service_check, read_protected, protected_scope
 from control_review import healthy_pair, recovery_context
 from inventory_diff import load_snapshot, normalize, read_bounded_file, snapshot_fingerprint
 from maintenance_scan import checked_notes
@@ -18,8 +18,10 @@ class Deferred(ValueError):
     """Fixed, user-facing reason. Never include a path or untrusted input."""
 
 
-def review(before, current, receipt, notes_path, report_path, series, context, direct, vpn, now, *, route=None):
+def review(before, current, receipt, notes_path, report_path, series, context, direct, vpn, now, *, route=None, protected=frozenset()):
     name, group = receipt['domain'], receipt['group']
+    if protected_scope(name, protected):
+        raise Deferred('Личная защита запрещает исключение этого домена или связанного правила.')
     if service_check(name):
         raise Deferred(service_check(name))
     route = vpn if route is None else route
@@ -61,12 +63,14 @@ def review(before, current, receipt, notes_path, report_path, series, context, d
                   min(_time(item['started_at']) for history in saved['histories'].values()
                       for item in history) + timedelta(days=1))
     payload = ['cleanup-v1', snapshot_fingerprint(before), receipt, notes, series, context, direct, vpn]
+    if protected:
+        payload.append(sorted(protected))
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
     return dict(domain=name, group=group, expires=expires, remaining=plan['rows_used'] - 1, cleanup_sha256=digest,
                 network_changes=False, automatic_removal_allowed=False, actual_route_verified=False)
 
 
-def check_files(original, receipt, options, expected=None, *, now=None):
+def check_files(original, receipt, options, expected=None, *, now=None, protect_file=None):
     current_path, notes, report, history, context, direct, vpn, *route = options
     if len(route) > 1:
         raise ValueError('unexpected interface mapping')
@@ -76,7 +80,8 @@ def check_files(original, receipt, options, expected=None, *, now=None):
     if not isinstance(series, dict):
         raise ValueError('invalid recovery input')
     result = review(original, current, receipt, notes, report, series, context, direct, vpn,
-                    now or datetime.now(timezone.utc), route=route[0] if route else None)
+                    now or datetime.now(timezone.utc), route=route[0] if route else None,
+                    protected=read_protected(protect_file))
     if expected is not None and result['cleanup_sha256'] != expected:
         raise Deferred('Решение или данные проверки изменились. Повторите сверку.')
     return result['cleanup_sha256']
@@ -93,7 +98,8 @@ def render(server, fingerprint, now):
                             .decode('utf-8-sig'), object_pairs_hook=unique_fields)
         result = review(load_snapshot(server.inventory_before_path), current,
                         read_receipt(server.addition_result_path), notes, server.maintenance_report_path,
-                        series, context, direct, vpn, now, route=route[0] if route else None)
+                        series, context, direct, vpn, now, route=route[0] if route else None,
+                        protected=read_protected(getattr(server, 'protect_file', None)))
     except Deferred as exc:
         reason = str(exc)
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError):

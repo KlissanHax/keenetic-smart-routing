@@ -31,7 +31,7 @@ from managed_group_guard import inspect_candidate as inspect_managed_candidate
 from mutation_audit import audit as audit_mutation
 from recovery_review import assess as assess_recovery
 from rehearsal import rehearse
-from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name, service_check
+from domain_policy import gaming_platform_scope, shared_platform_scope, excluded_from_vpn, onion_name, service_check, protected_scope, read_protected
 from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
@@ -261,7 +261,7 @@ def review_outcome(reason, state):
             'repeated_difference_review_manually': 'keep'}.get(state, 'unknown')
 
 
-def maintenance_summary(batch, coverage=None):
+def maintenance_summary(batch, coverage=None, protected=frozenset()):
     """Render only recomputed outcomes, never a saved recommendation."""
     groups = {key: [] for key in ('check', 'keep', 'limited', 'unknown')}
     for domain, state in batch['states'].items():
@@ -276,8 +276,13 @@ def maintenance_summary(batch, coverage=None):
     parts = ['<section class="review-group"><h2>' + heading + ' · ' + escape(batch['source_group']) +
              '</h2><p><strong>Сканер не менял список VPN.</strong> В этой порции записей — ' +
              str(len(batch['states'])) + '. Результаты относятся к моменту проверки.</p>']
+    if protected:
+        parts.append('<p>Личная защита включена. Указано доменов — ' + str(len(protected)) +
+                     '. Связанные правила защищены от исключения.</p>')
     def entry(name):
         warnings = coverage.warnings(name) if coverage else []
+        if protected_scope(name, protected):
+            warnings.append('Личная защита. Оставьте это правило в VPN.')
         instruction = service_check(name)
         if instruction:
             warnings.append(instruction)
@@ -810,6 +815,7 @@ def queue_status(path, fingerprint, now):
               'review_required': 'Проверьте результаты вручную', 'snapshot_changed': 'Снимок изменился',
               'archive_full': 'Перенесите старые отчёты в архив', 'low_disk_space': 'Недостаточно места',
               'probe_failures': 'Несколько проверок подряд не удались', 'clock_changed': 'Изменилось время',
+              'protection_changed': 'Изменилась личная защита. Обновите сводку из сохранённых частей',
               'failed': 'Ошибка проверки'}
     try:
         data = json.loads(read_bounded_file(path, 1024, require_stable=True).decode('ascii'),
@@ -900,6 +906,7 @@ class Dashboard(HTTPServer):
         self.queue_status_path = None
         self.calendar_path = None
         self.pending_decisions = None
+        self.protect_file = None
         self.demo_mode = False
         self.pending_rehearsal = None
         self.pending_proposal = None
@@ -1267,6 +1274,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             snapshot = read_inventory_full(self.server.inventory_full_path)
             sequence_html = ''
+            try:
+                protected = read_protected(self.server.protect_file)
+            except (OSError, ValueError):
+                protected = None
             if snapshot['groups']:
                 overview = sequence_summary(snapshot['groups'], sorted(snapshot['groups']))
                 metrics = [('Уникальные имена', overview['unique_domains']),
@@ -1379,10 +1390,11 @@ class Handler(BaseHTTPRequestHandler):
                             reason = ('сохранена промежуточная копия после раунда ' + str(batch['checkpoint_round']) +
                                       ' из 3. Сначала убедитесь, что исходная проверка уже завершилась')
                         counts = list(batch['states'].values())
-                        batch_message = maintenance_summary(batch, CoverageIndex(snapshot['groups'])) + batch_message
-                        batch_message += ('<p><a href="/audit-report/' + hashlib.sha256(raw).hexdigest() +
-                                          '">Скачать отчёт HTML</a> · файл содержит домены из этой порции.</p>')
-                        if not self.server.demo_mode:
+                        if protected is not None:
+                            batch_message = maintenance_summary(batch, CoverageIndex(snapshot['groups']), protected) + batch_message
+                            batch_message += ('<p><a href="/audit-report/' + hashlib.sha256(raw).hexdigest() +
+                                              '">Скачать отчёт HTML</a> · файл содержит домены из этой порции.</p>')
+                        if protected is not None and not self.server.demo_mode:
                             batch_message += ('<p><a href="/decisions/' + hashlib.sha256(raw).hexdigest() +
                                               '">Отметить решения по доменам</a></p>')
                         batch_message += (
@@ -1423,6 +1435,13 @@ class Handler(BaseHTTPRequestHandler):
                     batch_message = '<p>Сохранённый отчёт ревизии недоступен или недействителен.</p>'
             groups = []
             links = []
+            guarded = set()
+            if protected is None:
+                sequence_html += '<p role="alert">Файл личной защиты недоступен или повреждён. Решения и скачивание отчёта приостановлены. Проверьте файл и обновите страницу.</p>'
+            elif protected:
+                guarded = {entry for group in snapshot['groups'].values() for entry in group['entries']
+                           if protected_scope(entry, protected)}
+                sequence_html += f'<p>Под личной защитой в снимке — {len(guarded)} уникальных доменов. Учитываются также родительские записи и поддомены.</p>'
             for name, group in sorted(snapshot['groups'].items()):
                 buckets = {}
                 anchor = 'group-' + str(len(groups))
@@ -1448,6 +1467,8 @@ class Handler(BaseHTTPRequestHandler):
                                     notes.append('игровой сервис — функции могут различаться')
                         except ValueError:
                             notes.append('необычная запись — ручная проверка')
+                    if entry in guarded:
+                        notes.append('личная защита — оставить в VPN')
                     if recovery and recovery['domain'] == entry:
                         if recovery['state'] == 'repeated_root_responses_review_manually':
                             category = 'recovery'
@@ -1570,7 +1591,8 @@ class Handler(BaseHTTPRequestHandler):
             from audit_report import render_report
             try:
                 page = render_report(self.server.inventory_full_path, self.server.maintenance_report_path,
-                                     datetime.now(timezone.utc), expected_hash=download[1], demo=self.server.demo_mode)
+                                     datetime.now(timezone.utc), expected_hash=download[1], demo=self.server.demo_mode,
+                                     protected=read_protected(self.server.protect_file))
             except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError):
                 return self.reply(409, CONTROL_STYLE + '<p>Отчёт изменился, устарел или не соответствует снимку. '
                                   '<a href="/maintenance">Вернуться к ревизии</a></p>')
@@ -1837,11 +1859,17 @@ class Handler(BaseHTTPRequestHandler):
         return (proposal_digest([manifest, first, current, data, dns_record]), hashlib.sha256(raw_series).hexdigest(),
                 verdict['evidence_deadline_utc'], dns_record['source_sha256'] if dns_record else None)
 
-    def decisions(self, digest, form=None):
+    def decisions(self, digest, form=None, prior_protected=None):
         from audit_report import collect
         now = datetime.now(timezone.utc)
         if not self.server.inventory_full_path or not self.server.maintenance_report_path:
             return self.reply(404, 'Unavailable')
+        try:
+            protected = read_protected(self.server.protect_file)
+            if form is not None and protected != prior_protected:
+                return self.reply(409, CONTROL_STYLE + '<p>Личная защита изменилась. Откройте решения заново.</p>')
+        except (OSError, ValueError):
+            return self.reply(409, CONTROL_STYLE + '<p>Проверьте файл личной защиты. Решения недоступны.</p>')
         try:
             batches, _, _, coverage = collect(self.server.inventory_full_path,
                                               [self.server.maintenance_report_path], now, expected_hash=digest)
@@ -1851,7 +1879,8 @@ class Handler(BaseHTTPRequestHandler):
         fields, choices = [], []
         for index, (domain, state) in enumerate(batch['states'].items()):
             eligible = (batch['reason'] == 'completed' and state == 'repeated_root_responses_review_manually'
-                        and not coverage.warnings(domain) and not service_check(domain))
+                        and not coverage.warnings(domain) and not service_check(domain)
+                        and not protected_scope(domain, protected))
             allowed = {'k': 'keep', 'r': 'recheck'}
             if eligible:
                 allowed['m'] = 'review_for_removal'
@@ -1873,8 +1902,8 @@ class Handler(BaseHTTPRequestHandler):
                          network_changes=False, automatic_removal_allowed=False)
             return self.reply(200, json.dumps(draft, ensure_ascii=False, indent=2), decision_download=True)
         token = secrets.token_urlsafe(32)
-        self.server.pending_decisions = (token, digest, time.monotonic())
-        return self.reply(200, CONTROL_STYLE + '<h1>Решения по доменам</h1>' + maintenance_summary(batch, coverage) +
+        self.server.pending_decisions = (token, digest, time.monotonic(), protected)
+        return self.reply(200, CONTROL_STYLE + '<h1>Решения по доменам</h1>' + maintenance_summary(batch, coverage, protected) +
                           '<p>Сохраните заметки в файл за 10 минут. Сайты не проверяются повторно, '
                           'задания не создаются. Данные не отправляются на роутер. '
                           'Рассмотреть исключение можно после трёх успешных проверок без известных '
@@ -1918,7 +1947,7 @@ class Handler(BaseHTTPRequestHandler):
             if (not pending or len(form) != len(values) + 1 or not token.isascii()
                     or not secrets.compare_digest(pending[0], token) or not 0 <= time.monotonic() - pending[2] <= 600):
                 return self.reply(403, CONTROL_STYLE + '<p>Откройте решения заново из ревизии.</p>')
-            return self.decisions(pending[1], values)
+            return self.decisions(pending[1], values, pending[3])
         if self.path == '/rehearse':
             pending, self.server.pending_rehearsal = self.server.pending_rehearsal, None
         elif self.path == '/proposal':
@@ -2466,6 +2495,7 @@ def main():
     parser.add_argument('--dns-overlap-resolver', help='resolver shared by the two DNS answer reports')
     parser.add_argument("--maintenance-stop-file", type=Path, help="private path matching the active scan --stop-file")
     parser.add_argument('--schedule-file', type=Path, help='optional calendar for read-only preview')
+    parser.add_argument('--protect-file', type=Path, help='local protected domains for cleanup decisions')
     parser.add_argument('--queue-status', type=Path, help='optional saved queue-status.json for maintenance')
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
@@ -2519,6 +2549,7 @@ def main():
     server.cleanup_review = args.cleanup_review
     server.sequence_preview = sequence
     server.queue_status_path = args.queue_status
+    server.protect_file = args.protect_file
     server.calendar_path = args.schedule_file
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)

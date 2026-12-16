@@ -44,6 +44,28 @@ class DashboardTests(unittest.TestCase):
         report.write_text(json.dumps(dict(json.loads(report.read_text()), snapshot_fingerprint=snapshot_fingerprint(data))))
         page, token = sheet()
         self.assertEqual(page.count('value="m"'), 1)
+        policy = root / 'protect'
+        self.server.protect_file = policy
+        policy.write_text('sub.recovered.example')
+        summary = self.request(path='/maintenance')[2]
+        self.assertIn('Под личной защитой в снимке — 1', summary)
+        self.assertIn('личная защита — оставить в VPN', summary)
+        self.assertNotIn('sub.recovered.example', summary)
+        self.assertEqual(send(token + '&0=k&1=r&2=m')[0], 409)
+        page, token = sheet()
+        self.assertIn('Личная защита',page)
+        self.assertNotIn('value="m"',page)
+        self.assertNotIn('sub.recovered.example',page)
+        self.assertEqual(send(token + '&0=k&1=r&2=m')[0],400)
+        policy.write_text('bad name')
+        summary = self.request(path='/maintenance')[2]
+        self.assertIn('Файл личной защиты недоступен', summary)
+        self.assertIn('recovered.example', summary)
+        self.assertNotIn('href="/decisions/', summary)
+        self.assertNotIn('href="/audit-report/', summary)
+        self.assertEqual(self.request(path='/decisions/' + hashlib.sha256(report.read_bytes()).hexdigest())[0],409)
+        self.server.protect_file = None
+        page, token = sheet()
         code, response, body = send(token + '&0=k&1=r&2=m')
         self.assertEqual(code, 200)
         self.assertIn('audit-decisions.json', dict(response)['Content-Disposition'])

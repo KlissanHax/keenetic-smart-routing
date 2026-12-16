@@ -93,6 +93,38 @@ class CleanupTests(unittest.TestCase):
         self.advance(400)
         self.assertNotIn('Файлы согласуются', self.page())
 
+    def test_protection_index_preserves_label_boundaries(self):
+        from domain_policy import ProtectedDomains, protected_scope
+        guards = ProtectedDomains(f'login.site{i}.example' for i in range(1000))
+        for i in (0, 1, 21, 100, 999, 1000):
+            for prefix in ('', 'login.', 'v2.login.', 'notlogin.', 'cdn.', 'alt-'):
+                name = f'{prefix}site{i}.example'
+                expected = any(name == g or name.endswith('.' + g) or g.endswith('.' + name)
+                               for g in guards)
+                self.assertEqual(protected_scope(name, guards), expected, name)
+
+    def test_protected_scope_is_pinned_and_checks_both_directions(self):
+        from domain_policy import protected_scope
+        policy = self.files.inventory_full_path.with_name('protected')
+        self.files.protect_file = policy
+        policy.write_text('# example\nNEWS.EXAMPLE.\n',encoding='utf-8-sig')
+        self.assertIn('Личная защита', self.page())
+        original, options = self.inputs()
+        policy.write_text('account.news.example')
+        with self.assertRaises(ValueError):
+            check_files(original,self.receipt,options,now=self.now,protect_file=policy)
+        policy.write_text('notnews.example')
+        digest = check_files(original,self.receipt,options,now=self.now,protect_file=policy)
+        self.assertIn(digest,self.page())
+        self.assertTrue(protected_scope('x.news.example',{'news.example'}))
+        self.assertFalse(protected_scope('notnews.example',{'news.example'}))
+        for value in ('', '# comment', 'bad name', 'different.example'):
+            policy.write_text(value)
+            with self.assertRaises(ValueError):
+                check_files(original,self.receipt,options,digest,now=self.now,protect_file=policy)
+        with self.assertRaises(ValueError):
+            check_files(original,self.receipt,options,digest,now=self.now)
+
     def test_keep_or_retry_never_suggests_removal(self):
         for choice in ('keep', 'recheck'):
             self.notes['choices'][0]['decision'] = choice

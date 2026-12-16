@@ -82,3 +82,39 @@ def service_check(domain):
             if any(name == suffix or name.endswith('.' + suffix) for suffix in suffixes):
                 return instruction
     return None
+
+
+def read_protected(path):
+    """Load an optional local cleanup policy. A broken or empty policy fails closed."""
+    if path is None:
+        return frozenset()
+    from export_selection import domain_name
+    from inventory_diff import read_bounded_file
+    content = read_bounded_file(path, 256 * 1024, require_stable=True).decode('utf-8-sig')
+    entries = [line.strip() for line in content.splitlines() if line.strip() and not line.strip().startswith('#')]
+    if not 1 <= len(entries) <= 1000:
+        raise ValueError('expected one to 1000 protected entries')
+    return ProtectedDomains(domain_name(entry) for entry in entries)
+
+
+class ProtectedDomains(frozenset):
+    """Keep the original names for digests and a small index for parent checks."""
+    def __init__(self, names):
+        self.reversed_names = tuple(sorted(name[::-1] + '.' for name in self))
+
+
+def protected_scope(name, protected):
+    if not protected:
+        return False
+    if not isinstance(protected, ProtectedDomains):
+        protected = ProtectedDomains(protected)
+    from bisect import bisect_left
+    suffix = name
+    while suffix:
+        if suffix in protected:
+            return True
+        suffix = suffix.partition('.')[2]
+    prefix = name[::-1] + '.'
+    keys = protected.reversed_names
+    index = bisect_left(keys, prefix)
+    return index < len(keys) and keys[index].startswith(prefix)

@@ -227,14 +227,14 @@ def undo_plan(original, current, receipt, group, interface, domain):
 
 
 def undo(original, receipt, group, interface, domain, expected_revision, backup_path, *,
-         read=stable_inventory, command=ndmc, lock=scanner_write_lock, cleanup=None, expected_cleanup=None):
+         read=stable_inventory, command=ndmc, lock=scanner_write_lock, cleanup=None, expected_cleanup=None, protect_file=None):
     recheck = None
-    if cleanup is not None or expected_cleanup is not None:
+    if cleanup is not None or expected_cleanup is not None or protect_file is not None:
         if not cleanup or not expected_cleanup:
             raise ValueError('cleanup requires both evidence and reviewed digest')
         from cleanup_review import check_files
         def recheck():
-            check_files(original, receipt, cleanup, expected_cleanup)
+            check_files(original, receipt, cleanup, expected_cleanup, protect_file=protect_file)
     with lock():
         current = read(source='rc')
         plan = undo_plan(original, current, receipt, group, interface, domain)
@@ -364,7 +364,7 @@ def confirm_operation(args, original, receipt):
         basis = 'receipt'
         if args.require_cleanup:
             from cleanup_review import check_files
-            check_files(original, receipt, args.require_cleanup, args.expected_cleanup_sha256)
+            check_files(original, receipt, args.require_cleanup, args.expected_cleanup_sha256, protect_file=args.protect_file)
             basis = 'cleanup'
     else:
         plan = prepare(current, *params)
@@ -399,6 +399,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--undo', type=Path, help='original backup from the successful addition')
     mode.add_argument('--restore', type=Path, help='snapshot saved immediately before the verified removal')
+    parser.add_argument('--protect-file', type=Path, help='local protected domains for strict cleanup')
     parser.add_argument('--require-cleanup', nargs=7,
                         metavar=('SNAPSHOT', 'NOTES', 'REPORT', 'SERIES', 'CONTEXT', 'WAN', 'VPN'))
     parser.add_argument('--expected-cleanup-sha256', help='reviewed cleanup digest for one undo')
@@ -407,6 +408,8 @@ def main():
     parser.add_argument('--result', type=Path, help='trusted JSON result of the addition or removal')
     args = parser.parse_args()
     try:
+        if args.protect_file is not None and not args.require_cleanup:
+            parser.error('protected domains require strict cleanup review')
         if args.require_dns:
             if not args.require_controls or not re.fullmatch('[a-f0-9]{64}', args.require_dns[1]):
                 parser.error('DNS comparison requires controls and the reviewed SHA256')
@@ -477,7 +480,7 @@ def main():
                     return restore(original, receipt, *params)
                 if args.require_cleanup:
                     return undo(original, receipt, *params, cleanup=args.require_cleanup,
-                                expected_cleanup=args.expected_cleanup_sha256)
+                                expected_cleanup=args.expected_cleanup_sha256, protect_file=args.protect_file)
                 if args.require_controls:
                     return apply(*params, controls=args.require_controls, expected_series=args.expected_series_sha256)
                 return undo(original, receipt, *params) if args.undo else apply(*params)
@@ -493,7 +496,7 @@ def main():
                 result = undo_plan(original, current, receipt, *params) if args.undo else prepare(current, *params)
             if args.require_cleanup:
                 from cleanup_review import check_files
-                result['cleanup_sha256'] = check_files(original, receipt, args.require_cleanup)
+                result['cleanup_sha256'] = check_files(original, receipt, args.require_cleanup, protect_file=args.protect_file)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.apply and recorded is False:
             parser.exit(3, 'Result file could not be verified. Preserve JSON from stdout and inspect state. Do not retry blindly.\n')
