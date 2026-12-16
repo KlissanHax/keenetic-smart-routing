@@ -14,6 +14,7 @@ from export_selection import domain_name
 from inventory_diff import dns_configuration_revision, normalize, load_snapshot, read_bounded_file
 from keenetic_inventory import stable_inventory
 from private_file import write_private_new
+from save_guard import SaveGuard, PendingChanges, ConfigurationUnavailable
 
 IDENTIFIER = re.compile(r'^[A-Za-z0-9_.-]{1,253}$')
 
@@ -282,6 +283,8 @@ def _commit_change(before, expected, backup_path, read, command, change, recheck
     expected_revision = dns_configuration_revision(before)
     if normalize(read(source='sc')) != normalize(before):
         raise ValueError('unsaved DNS changes exist')
+    # The real CLI always uses ndmc. In-memory fixtures supply their own command backend.
+    guard = SaveGuard(change) if command is ndmc else None
     write_private_new(backup_path, json.dumps(before, ensure_ascii=False, indent=2) + '\n', sync=True)
     if load_snapshot(backup_path) != before:
         raise ValueError('backup did not round-trip')
@@ -290,6 +293,8 @@ def _commit_change(before, expected, backup_path, read, command, change, recheck
     latest = read(source='rc')
     if dns_configuration_revision(latest) != expected_revision:
         raise ValueError('DNS configuration changed after backup')
+    if guard and not guard.matches(False, False):
+        raise PendingChanges()
     try:
         command_ok = command(change)
     except (OSError, subprocess.TimeoutExpired):
@@ -306,6 +311,8 @@ def _commit_change(before, expected, backup_path, read, command, change, recheck
     try:
         if normalize(read(source='sc')) != normalize(before) or normalize(read(source='rc')) != expected:
             return {'status': 'conflict_before_save', 'network_changes': None, 'saved_state_verified': False}
+        if guard and not guard.matches(True, False):
+            return {'status': 'conflict_before_save', 'network_changes': None, 'saved_state_verified': False}
     except (OSError, ValueError, UnicodeError, TypeError, OverflowError, subprocess.TimeoutExpired):
         return {'status': 'pre_save_check_failed', 'network_changes': None, 'saved_state_verified': False}
     try:
@@ -318,6 +325,8 @@ def _commit_change(before, expected, backup_path, read, command, change, recheck
         saved = read(source='sc')
         current = read(source='rc')
         verified = normalize(saved) == expected and normalize(current) == expected
+        if verified and guard:
+            verified = guard.matches(True, True)
     except (OSError, ValueError, UnicodeError, TypeError, OverflowError, subprocess.TimeoutExpired):
         return {'status': 'save_result_unknown', 'network_changes': True, 'saved_state_verified': False}
     return {'verified_revision': dns_configuration_revision(current) if verified else None,
@@ -503,6 +512,10 @@ def main():
         return 0 if not args.apply or result['status'] in ('already_present', 'saved_dns_fields_match') else 2
     except ControlCheckFailed as exc:
         parser.exit(1, 'No change sent. ' + str(exc) + '\n')
+    except PendingChanges:
+        parser.exit(1, 'No change sent. Running and startup configuration differ or changed. Review unsaved edits.\n')
+    except ConfigurationUnavailable:
+        parser.exit(1, 'No change sent. Full configuration comparison unavailable. Check save_guard.py.\n')
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError, OverflowError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, 'Manual apply failed: ' + type(exc).__name__ + '\n')
 
