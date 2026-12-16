@@ -34,7 +34,10 @@ class BuildBundleTests(unittest.TestCase):
             example = [sys.executable, '-B', 'demo_cases.py', '--out', 'examples.html']
             subprocess.run(example, cwd=extracted, capture_output=True, timeout=15, check=True)
             page = (extracted / 'examples.html').read_text(encoding='utf-8')
-            self.assertEqual(page.count('<summary>'), 7)
+            self.assertEqual(page.count('<summary>'), 14)
+            for label in ('Оставить в VPN', 'Проверить позже', 'Проверить вручную', 'Как вернуть домен'):
+                self.assertIn(label, page)
+            self.assertNotIn('/maintenance', page)
             self.assertEqual(page.count('<table>'), 7)
             self.assertIn('один внешний IP', page)
             self.assertIn('Прошло больше десяти минут', page)

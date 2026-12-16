@@ -86,7 +86,7 @@ def render_case(key):
             'В демо запросов к сайтам и изменений настроек нет.</p>')
 
 
-def render_cycle():
+def render_cycle(*, offline=False):
     """Run a complete rehearsal using fixed synthetic names and temporary copies."""
     from manual_apply import prepare, proposal
     from rehearsal import rehearse
@@ -115,11 +115,25 @@ def render_cycle():
                      str(index) + '. ' + title + ' · записей ' + str(len(names)) + '</summary><p>' + text +
                      '</p><p>Через VPN идут</p><ul>' +
                      ''.join('<li><code>' + escape(name) + '</code></li>' for name in names) + '</ul></details>')
-    return ('<nav class="review"><a href="/maintenance">К ревизии</a></nav><h1>Как вернуть домен</h1>'
+    heading = ('<h2 id="restore">Как вернуть домен</h2>' if offline else
+               '<nav class="review"><a href="/maintenance">К ревизии</a></nav><h1>Как вернуть домен</h1>')
+    return (heading +
             '<p>Демонстрация на вымышленных данных. Раскройте шаги, чтобы сравнить списки. '
             'Исходно через VPN направлены photos.example и music.example.</p>' + ''.join(cards) +
             '<p>Все четыре операции проверены на временной копии. Запросов к сайтам и роутеру не было. '
             'Сценарий с отказом входа вымышлен. Сканер не проверяет вход в ваш аккаунт.</p>')
+
+
+def sample_summary():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from dashboard import maintenance_summary, read_maintenance_report
+    from demo_dashboard import demo_files
+    now = datetime.now(timezone.utc)
+    with TemporaryDirectory() as work:
+        _, report = demo_files(Path(work), now)
+        batch = read_maintenance_report(report, now.isoformat())
+        return maintenance_summary(batch)
 
 
 def offline_page():
@@ -162,6 +176,8 @@ summary:hover b{color:#a7e7dc}summary:focus-visible{outline:2px solid #95ecdc;bo
 div{padding:0 1.2rem 1.2rem}div p{margin-top:0}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.94rem}
 caption{text-align:left;color:#c5d5e6;padding:.4rem 0}td,th{text-align:center;border:1px solid #375161;padding:.5rem .3rem;overflow-wrap:anywhere}
 th{background:#10202d;font-weight:500}th[rowspan]{width:13%}.ok{color:#97efd2}.err{color:#ffcd97}
+nav{display:flex;flex-wrap:wrap;gap:.8rem}a{color:#8eddd1}
+details>p,details>ul{margin:0 1rem 1rem}details>ul{padding:0;list-style:none}code{overflow-wrap:anywhere}
 footer{padding:.5rem;color:#adc1d4;font-size:.92rem}
 @media(max-width:600px){summary{gap:.5rem;padding:.8rem}summary small{order:4;margin-left:1.7rem}
 summary b{min-width:72%}div{padding:0 .6rem .9rem}table{font-size:clamp(.65rem,2.6vw,.8rem)}
@@ -174,8 +190,12 @@ p,.err,.ok,footer,caption,header b,summary span{color:black}summary::after{displ
 <ol><li><strong>1. Заметить сбой</strong>Наблюдатель отмечает проблемы с DNS. Можно и самому указать домен. Запись в очереди не меняет маршрут.</li>
 <li><strong>2. Сравнить два пути</strong>По запросу сканер открывает главную страницу напрямую и через VPN. Второй сайт помогает заметить общий сбой.</li>
 <li><strong>3. Проверить повторно</strong>В строгом режиме нужны три пары замеров с интервалами от пяти минут. Если доступ вернулся, заявка откладывается.</li></ol>
-<h2>Как меняется решение</h2>
+<nav><a href="#cases">Примеры сбоев</a><a href="#results">Результаты ревизии</a><a href="#restore">Возврат домена</a></nav>
+<h2 id="cases">Как меняется решение</h2>
 <p>Раскрой любой пример. HTTP 200 означает, что страница ответила. Видео, звонки и вход в аккаунт могут работать иначе.</p></header>""" + ''.join(cards) + """
+<section id="results"><h2>Что делать с уже добавленными доменами</h2>
+<p>Пример проверки трёх записей. Раскройте рекомендацию, чтобы увидеть причину и адрес сайта.</p>
+""" + sample_summary() + '</section>' + render_cycle(offline=True) + """
 <footer>Все данные вымышлены. При реальном сбое контрольного сайта проверка может остановиться раньше.
 Даже три одинаковых отказа не устанавливают причину блокировки. Перед добавлением домена нужно проверить его назначение,
 пересечения и маршрут. Эта страница работает без сети и не меняет настройки.</footer></main></body></html>"""
