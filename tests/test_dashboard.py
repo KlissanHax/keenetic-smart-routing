@@ -17,6 +17,14 @@ from inventory_diff import snapshot_fingerprint
 
 
 class DashboardTests(unittest.TestCase):
+    def test_queue_example_is_demo_only(self):
+        self.assertEqual(self.request(path='/demo-queue-review')[0],404)
+        self.server.demo_mode = True
+        code, _, page = self.request(path='/demo-queue-review')
+        self.assertEqual(code,200)
+        self.assertIn('Демонстрация. Все данные вымышлены.',page)
+        self.assertIn('Сверить пересечения — 2',page)
+
     def test_configuration_summary_integrated_in_maintenance(self):
         from demo_dashboard import demo_files
         root = Path(self.temp.name)

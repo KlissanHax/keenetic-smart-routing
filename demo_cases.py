@@ -136,6 +136,31 @@ def sample_summary():
         return maintenance_summary(batch)
 
 
+def queue_example():
+    """Render two ordered synthetic batches through the same offline validator as a real report."""
+    import json
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from audit_report import render_report
+    from demo_dashboard import demo_files
+    from private_file import write_private_new
+    end = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+    with TemporaryDirectory() as work:
+        root = Path(work)
+        snapshot, first = demo_files(root, end - timedelta(minutes=12))
+        data = json.loads(first.read_bytes())
+        template = data['results'][2]['comparisons']
+        data.update(created_at=end.isoformat(), source_group='demo-2', results=[], skipped_special_or_invalid=0)
+        for index, name in enumerate(('media.example', 'recovered.example', 'updates.example')):
+            items = [dict(item, domain=name,
+                          started_at=(end - timedelta(minutes=11-5*i) + timedelta(seconds=index*2)).isoformat())
+                     for i, item in enumerate(template)]
+            data['results'].append(dict(domain=name, comparisons=items, error_type=None))
+        second = root / 'second.json'
+        write_private_new(second, json.dumps(data))
+        return render_report(snapshot, [first, second], end, demo=True, protected={'media.example'})
+
+
 def dns_example():
     """Use the same comparison decision as the CLI without issuing any requests."""
     from dns_compare import dns_advice

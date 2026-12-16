@@ -10,6 +10,22 @@ from demo_dashboard import demo_files
 
 
 class AuditReportTests(unittest.TestCase):
+    def test_public_example_is_deterministic_private_and_navigable(self):
+        import re
+        from demo_cases import queue_example
+        with patch('socket.socket', side_effect=AssertionError), patch('subprocess.Popen', side_effect=AssertionError):
+            page = queue_example()
+        self.assertEqual(page, (Path(__file__).resolve().parents[1]/'examples/review.html').read_text(encoding='utf8'))
+        self.assertIn('Разных доменов — 5', page)
+        self.assertIn('Сверить пересечения — 2', page)
+        self.assertIn('Сохранить маршрут — 1', page)
+        self.assertIn('Проверить вручную — 1', page)
+        for href in re.findall('href="([^"]+)"', page):
+            self.assertTrue(href.startswith('#'))
+            self.assertEqual(page.count('id="' + href[1:] + '"'), 1)
+        for hidden in ('<script', '<form', '1.1.1.1', '8.8.8.8', 'https://', 'http://'):
+            self.assertNotIn(hidden, page)
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)

@@ -73,16 +73,24 @@ def overview(batches, memberships, conflicts, protected=frozenset(), coverage=No
     for outcomes in per_batch:
         counts.update(outcomes)
     rows = sum(counts.values())
-    checks = counts['check']
-    kept = counts['keep']
-    delayed = counts['limited']
     html = ('<h1>Сводка по выбранным отчётам</h1><p>Порций — ' + str(len(batches)) +
             '. Записей — ' + str(rows) + '. Разных доменов — ' + str(len(memberships)) +
-            '.</p><p>Проверить вручную — ' + str(checks) + '. Оставить в VPN — ' + str(kept) +
-            '. Сохранить маршрут — ' + str(counts['guarded']) +
-            '. Сверить пересечения — ' + str(counts['overlap']) +
-            '. Проверить позже — ' + str(delayed) + '. Недостаточно данных — ' +
-            str(counts['unknown']) + '.</p>')
+            '.</p>')
+    html += ('<p class="lead">Начните с ручной проверки. Убедитесь, что без VPN работает нужная функция сервиса.</p>'
+             if counts['check'] else '<p class="lead">Сейчас нет записей для рассмотрения на исключение из VPN.</p>')
+    html += '<nav class="outcomes" aria-label="Результаты по типам">'
+    for key, title, explanation in (
+            ('check', 'Проверить вручную', 'Ответили по обоим путям'),
+            ('guarded', 'Сохранить маршрут', 'Защита или особый сервис'),
+            ('overlap', 'Сверить пересечения', 'Есть связанные правила'),
+            ('keep', 'Оставить в VPN', 'Первый путь работал хуже'),
+            ('limited', 'Проверить позже', 'Сайт ограничил запросы'),
+            ('unknown', 'Недостаточно данных', 'Вывод пока ненадёжен')):
+        anchor = next((idx for idx, part in enumerate(per_batch, 1) if part[key]), None)
+        html += (f'<a href="#part-{anchor}-{key}">' if anchor else '<div>')
+        html += f'<strong>{title} — {counts[key]}</strong><small>{explanation}</small>'
+        html += '</a>' if anchor else '</div>'
+    html += '</nav><p class="hint">Карточка ведёт к первой подходящей группе. Повторные записи учитываются в каждом списке.</p>'
     html += '<nav aria-label="Перейти к части отчёта"><h2>По спискам</h2><ol>'
     for index, (batch, outcomes) in enumerate(zip(batches, per_batch), 1):
         html += (f'<li><a href="#batch-{index}">' + escape(batch['source_group']) +
@@ -115,7 +123,18 @@ def render_report(snapshot, report, now, *, expected_hash=None, demo=False, queu
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ревизия списка VPN</title><style>
 body{background:#0e1821;color:#e5eff8;font:1rem/1.55 system-ui,sans-serif;margin:0}
-main{width:min(46rem,90%);margin:3rem auto;overflow-wrap:anywhere}
+main{width:min(56rem,90%);margin:2rem auto;overflow-wrap:anywhere}
+h1,h2{line-height:1.2;text-wrap:balance}h1{font-size:clamp(1.65rem,4vw,2.4rem);margin-bottom:.5rem}
+h1+p{text-wrap:balance}p{orphans:2;widows:2}
+.outcomes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
+.outcomes>*{display:grid;align-content:start;padding:.9rem 1rem;border-radius:.75rem;background:#192d3c}
+.outcomes a{border:1px solid #426c76;text-decoration:none}.outcomes a:hover{background:#244858}
+.outcomes div{background:#142431;color:#a6bac9}.outcomes small,.hint{color:#bccedf;font-size:.88rem}
+details:target,a:focus-visible{outline:2px solid #facc82;outline-offset:3px}
+.lead{padding:.75rem 1rem;border-left:3px solid #8fe5d6;background:#16323a}
+details,article{scroll-margin-top:1rem}li+li{margin-top:.45rem}hr{border:0;border-top:1px solid #305067;margin:2rem 0}
+@media(max-width:820px){.outcomes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.outcomes{grid-template-columns:1fr}main{margin:1rem auto}.outcomes>*{padding:.65rem .85rem}}
 a{color:#8fe5d6}nav li{padding:.35rem 0}article:target{border-top:2px solid #8fe5d6}header{color:#8fe5d6;font-size:.88rem}h2{font-size:1.55rem}
 details{background:#192d3c;margin:.8rem 0;padding:1rem;border-radius:.9rem}
 summary{cursor:pointer;color:#a6e5dc}code{font-size:1rem}
@@ -130,7 +149,7 @@ footer{color:#bccedf;margin-top:1.6rem}summary:focus-visible{outline:2px solid c
     for index, batch in enumerate(batches, 1):
         if len(batches) > 1:
             page += f'<article id="batch-{index}"><hr><p>Порция ' + str(index) + ' · ' + batch['stamp'] + '</p>'
-        page += maintenance_summary(batch, coverage, protected)
+        page += maintenance_summary(batch, coverage, protected, part_number=index)
         if len(batches) > 1:
             page += '<a href="#top">Вернуться к сводке</a></article>'
     page += ('<footer>Включены только переданные отчёты. Проверено по сохранённому снимку. '

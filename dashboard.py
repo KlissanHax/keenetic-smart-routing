@@ -266,7 +266,7 @@ def review_outcome(reason, state, domain=None, protected=frozenset(), coverage=N
             'repeated_difference_review_manually': 'keep'}.get(state, 'unknown')
 
 
-def maintenance_summary(batch, coverage=None, protected=frozenset()):
+def maintenance_summary(batch, coverage=None, protected=frozenset(), *, part_number=None):
     """Render only recomputed outcomes, never a saved recommendation."""
     groups = {key: [] for key in ('check', 'guarded', 'overlap', 'keep', 'limited', 'unknown')}
     for domain, state in batch['states'].items():
@@ -302,7 +302,8 @@ def maintenance_summary(batch, coverage=None, protected=frozenset()):
         if not names:
             continue
         title, note = advice[key]
-        parts.append('<details' + (' open' if key in ('check', 'guarded', 'overlap') else '') +
+        anchor = f' id="part-{int(part_number)}-{key}"' if part_number is not None else ''
+        parts.append('<details' + anchor + (' open' if key in ('check', 'guarded', 'overlap') else '') +
                      '><summary><strong>' + title + ' · ' + str(len(names)) +
                      '</strong></summary><p>' + note + '</p><ul>' +
                      ''.join(entry(name) for name in sorted(names)) + '</ul></details>')
@@ -1613,7 +1614,8 @@ class Handler(BaseHTTPRequestHandler):
                               '</p>' + plan_link + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
             action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Примеры проверки</a>'
-                      '<a href="/demo-dns">Ошибка DNS</a><a href="/demo-cycle">Как вернуть домен</a>' if self.server.demo_mode
+                      '<a href="/demo-dns">Ошибка DNS</a><a href="/demo-cycle">Как вернуть домен</a>'
+                      '<a href="/demo-queue-review">Сводка двух списков</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action +
                     '<a href="/schedule">Расписание</a></nav>'
@@ -1722,6 +1724,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
+        if self.server.demo_mode and self.path == '/demo-queue-review':
+            from demo_cases import queue_example
+            try:
+                page = queue_example()
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                return self.reply(503, CONTROL_STYLE + '<p>Не удалось подготовить пример сводки.</p>')
+            return self.reply(200, page)
         if self.server.demo_mode and self.path == '/demo-dns':
             from demo_cases import dns_example
             return self.reply(200, CONTROL_STYLE + REVIEW_STYLE +

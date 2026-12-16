@@ -81,6 +81,40 @@ def maintenance_checks():
         scan.validate_interfaces = previous
 
 
+def persistence_checks():
+    """Verify synthetic boot-file differences without reading any actual settings."""
+    from save_guard import _signature
+    from persistence_check import compare_markers
+    from maintenance_scan import paths_unverified
+    from dashboard import review_outcome
+    from rule_review import CoverageIndex
+    base = (b'! $$$ Agent: demo\n! $$$ Last change: test\n! $$$ Md5 checksum: test\n!\n'
+            b'object-group fqdn vpn\n    include old.example\n!\ndns-proxy\n!\n')
+    edited = base.replace(b'    include old', b'    include new.example\n    include old')
+    other = edited.replace(b'dns-proxy\n', b'dns-proxy\n    https demo.example\n')
+    target = ('vpn', 'new.example')
+    empty, present = _signature(base, target)
+    marker = dict(salt='demo', created_at='2026-01-01T12:00:00+00:00', configuration='match',
+                  dns_tag='synthetic', boot_tag='a', receipt_tag=None)
+    after = dict(marker, boot_tag='b')
+    overlap = CoverageIndex({name: dict(entries=['new.example'], excluded_entries=[]) for name in ('a', 'b')})
+    state = 'repeated_root_responses_review_manually'
+    limited = dict(egress_distinct=None, observations=[
+        dict(egress_stable=True, attempts=[dict(http_status=429)]), dict(error='RateLimited')])
+    skipped = not paths_unverified(limited)
+    limited['observations'][0]['egress_stable'] = False
+    return {
+        'only_single_target_delta': not present and _signature(edited, target) == (empty, True),
+        'unrelated_dns_change_detected': _signature(other, target)[0] != empty,
+        'same_boot_not_proof': compare_markers(marker, marker)['result'] == 'same_boot',
+        'dns_revision_after_reboot': compare_markers(marker, after)['result'] == 'dns_match_after_boot_change',
+        'unsaved_change_not_proof': compare_markers(dict(marker, configuration='different'), after)['result'] == 'baseline_differed',
+        'rate_limit_does_not_hide_unstable_path': skipped and paths_unverified(limited),
+        'personal_policy_blocks_suggestion': review_outcome('completed', state, 'new.example', {'new.example'}) == 'guarded',
+        'overlap_blocks_suggestion': review_outcome('completed', state, 'new.example', coverage=overlap) == 'overlap',
+    }
+
+
 def run():
     # Imports and checks below use synthetic in-memory data only.
     from domain_policy import excluded_from_vpn, ProtectedDomains, protected_scope, service_check
@@ -391,6 +425,7 @@ def run():
         (observer.stop, observer.records, observer.log_bytes, observer.log_byte_limit,
          observer.log_byte_limit_reached, observer.log_write_failed) = original_budget
     results.update(maintenance_checks())
+    results.update(persistence_checks())
     return results
 
 
