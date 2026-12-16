@@ -86,6 +86,42 @@ def render_case(key):
             'В демо запросов к сайтам и изменений настроек нет.</p>')
 
 
+def render_cycle():
+    """Run a complete rehearsal using fixed synthetic names and temporary copies."""
+    from manual_apply import prepare, proposal
+    from rehearsal import rehearse
+    snapshot = dict(network_changes=False, groups=[
+        dict(name='demo', entries=['photos.example', 'music.example'], excluded_entries=[],
+             routes=[dict(interface='DemoVPN')])])
+    data = proposal(prepare(snapshot, 'demo', 'DemoVPN', 'news.example'))
+    result = rehearse(snapshot, data)
+    if not result['return_verified_on_copy'] or result['network_changes']:
+        raise ValueError('incomplete rehearsal')
+    steps = [
+        ('Добавили домен', 'Прямое соединение несколько раз прерывалось. После проверки пользователь '
+         'направил news.example через VPN. Сканер сохранил исходный список и квитанцию добавления.', True),
+        ('Исключили из VPN', 'Позже сайт и контрольный адрес стабильно отвечали. Пользователь проверил '
+         'нужную функцию и подтвердил исключение. Для возврата нужны копия перед исключением и квитанция удаления.', False),
+        ('Вернули одну запись', 'Оказалось, что без VPN перестал работать вход. Сканер сверил квитанцию '
+         'с копией и вернул только news.example. Остальные строки сохранились.', True),
+        ('Проверили отмену возврата', 'На копии для проверки использовали новую квитанцию и ещё раз отменили '
+         'добавление. Итог совпал с исходным списком. В обычной работе этот шаг не нужен.', False)]
+    cards = []
+    for index, (title, text, present) in enumerate(steps, 1):
+        names = list(snapshot['groups'][0]['entries'])
+        if present:
+            names.append(result['domain'])
+        cards.append('<details class="info"' + (' open' if index == 1 else '') + '><summary>' +
+                     str(index) + '. ' + title + ' · записей ' + str(len(names)) + '</summary><p>' + text +
+                     '</p><p>Через VPN идут</p><ul>' +
+                     ''.join('<li><code>' + escape(name) + '</code></li>' for name in names) + '</ul></details>')
+    return ('<nav class="review"><a href="/maintenance">К ревизии</a></nav><h1>Как вернуть домен</h1>'
+            '<p>Демонстрация на вымышленных данных. Раскройте шаги, чтобы сравнить списки. '
+            'Исходно через VPN направлены photos.example и music.example.</p>' + ''.join(cards) +
+            '<p>Все четыре операции проверены на временной копии. Запросов к сайтам и роутеру не было. '
+            'Сценарий с отказом входа вымышлен. Сканер не проверяет вход в ваш аккаунт.</p>')
+
+
 def offline_page():
     """Standalone, no scripts, external resources, examples of real hosts or session data."""
     cards = []

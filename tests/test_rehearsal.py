@@ -24,6 +24,8 @@ class RehearsalTests(unittest.TestCase):
             self.assertEqual(list(Path(work).iterdir()), [])
         self.assertEqual(self.data, original)
         self.assertEqual([result[k] for k in ('before_rows', 'added_rows', 'restored_rows')], [2, 3, 2])
+        self.assertTrue(result['return_verified_on_copy'])
+        self.assertFalse(result['actual_route_verified'])
         self.assertTrue(result['simulated'])
         self.assertFalse(result['network_changes'])
         self.assertFalse(result['automatically_approved'])

@@ -119,10 +119,18 @@ class DashboardTests(unittest.TestCase):
                 progress_bar('test', done, total)
 
     def test_examples_are_local_and_only_visible_in_demo(self):
+        self.assertEqual(self.request(path='/demo-cycle')[0], 404)
         from demo_cases import CASES
         self.assertEqual(self.request(path='/examples/recovery')[0], 404)
         self.server.demo_mode = True
         with patch('subprocess.Popen', side_effect=AssertionError):
+            status, _, page = self.request(path='/demo-cycle')
+            self.assertEqual(status, 200)
+            self.assertEqual(page.count('<summary>'), 4)
+            self.assertIn('Вернули одну запись', page)
+            self.assertEqual(page.count('<code>news.example</code>'), 2)
+            self.assertNotIn('<form', page)
+            self.assertEqual(self.request('POST', '/demo-cycle')[0], 405)
             for key, (title, _, _) in CASES.items():
                 status, _, page = self.request(path='/examples/' + key)
                 self.assertEqual(status, 200)

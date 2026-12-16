@@ -92,6 +92,16 @@ nav.review a:hover,summary:hover{background:#2a4257}
 </style>"""
 
 
+def snapshot_time(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is not None:
+            return stamp.astimezone(timezone.utc).strftime('%d.%m.%Y · %H:%M UTC')
+    except (ValueError, OverflowError):
+        pass
+    return escape(value)
+
+
 def review_sections(buckets):
     labels = [('conflict', 'Расхождения между отчётами'), ('difference', 'Повторяющиеся различия'), ('recovery', 'Возможное восстановление'),
               ('limited', 'Сервер ограничил запросы'), ('unclear', 'Недостаточно данных'),
@@ -1253,7 +1263,8 @@ class Handler(BaseHTTPRequestHandler):
                                          for label, value in metrics) + '</dl>')
                 if overview['batches']:
                     hours, minutes = divmod((overview['ideal_full_pass_seconds'] + 59) // 60, 60)
-                    sequence_html += (f'<p>Все списки снимка за три раунда · примерно {hours} ч {minutes} мин '
+                    duration = (f'{hours} ч ' if hours else '') + f'{minutes} мин'
+                    sequence_html += (f'<p>Все списки снимка за три раунда · примерно {duration} '
                                       'при мгновенных ответах. Ожидание сети увеличит время. '
                                       'Это оценка, проверка со страницы не запускается.</p>')
                     if len(overview['batches']) > 32 or len(snapshot['groups']) > 32:
@@ -1473,11 +1484,12 @@ class Handler(BaseHTTPRequestHandler):
                               '; привязок к маршрутам в снимке: ' + str(len(group['routes'])) +
                               '</p>' + plan_link + review_sections(buckets) + '</section>')
             navigation = '<nav class="review" aria-label="Группы">' + ''.join(links) + '</nav>'
-            action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Примеры проверки</a>' if self.server.demo_mode
+            action = ('<strong>Демонстрация · вымышленные данные</strong><a href="/examples/recovery">Примеры проверки</a>'
+                      '<a href="/demo-cycle">Как вернуть домен</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action +
                     '<a href="/schedule">Расписание</a></nav>'
-                    '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + escape(snapshot['created_at']) +
+                    '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + snapshot_time(snapshot['created_at']) +
                     '</p><details class="info"><summary>Как читать отчёт</summary>'
                     '<p>Здесь показаны все группы снимка, включая группы без VPN. Это не текущее состояние роутера. '
                     'При открытии страницы сетевые проверки доменов не выполнялись, списки и маршруты не менялись. '
@@ -1556,6 +1568,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.manual_page()
         if parsed.path == '/maintenance' and not parsed.scheme and not parsed.netloc and not parsed.fragment and not parsed.query:
             return self.maintenance_page()
+        if self.server.demo_mode and self.path == '/demo-cycle':
+            from demo_cases import render_cycle
+            try:
+                page = render_cycle()
+            except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+                return self.reply(503, CONTROL_STYLE + '<p>Не удалось проверить временную копию.</p>')
+            return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + page)
         if self.server.demo_mode and self.path.startswith('/examples/'):
             from demo_cases import CASES, render_case
             key = self.path[len('/examples/'):]
@@ -1889,6 +1908,7 @@ class Handler(BaseHTTPRequestHandler):
                               '</code>.</p><ol><li>Строк до изменения — ' + str(result['before_rows']) +
                               '</li><li>После добавления — ' + str(result['added_rows']) +
                               '</li><li>После отмены — ' + str(result['restored_rows']) +
+                              '</li><li>Проверены возврат записи и повторная отмена по новой квитанции.'
                               '</li></ol><p>Поля DNS совпали с исходными. Это локальная имитация. '
                               'Связь с роутером, работу прошивки и доступность сайта она не проверяет.</p>'
                               '<a href="/manual">Ввести другой домен</a>')
@@ -2104,7 +2124,7 @@ class Handler(BaseHTTPRequestHandler):
                                   brief(group['possible_raw_suffix_exclusions']))
                         lines.append('<li>' + escape(item['candidate']) + ' / ' + escape(group['group']) +
                                      escape(detail) + '</li>')
-                overlap_html = ('<p>Текстовые пересечения со снимком от ' + escape(snapshot['created_at']) +
+                overlap_html = ('<p>Текстовые пересечения со снимком от ' + snapshot_time(snapshot['created_at']) +
                                 '. Актуальный маршрут и общие IP не проверены; ограничения импорта не учтены. '
                                 'Сравниваются только имена из снимка: другие сайты также могут совпадать по суффиксу.</p>' +
                                 ('<ul>' + ''.join(lines) + '</ul>' if lines else '<p>Пересечений в снимке не найдено.</p>') +
