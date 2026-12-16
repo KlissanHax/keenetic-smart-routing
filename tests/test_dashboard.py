@@ -100,7 +100,10 @@ class DashboardTests(unittest.TestCase):
                 self.assertIn('Предпросмотр', page)
                 self.assertEqual(page.count('в 11:05'), 3)
                 self.assertIn('последний день месяца', page)
-                self.assertIn('регулярных запусков нет', self.request(path='/schedule')[2])
+                with patch('dashboard.parse_qsl', side_effect=AssertionError('nothing to parse')):
+                    status, _, first_open = self.request(path='/schedule')
+                self.assertEqual(status, 200)
+                self.assertIn('регулярных запусков нет', first_open)
                 self.assertEqual(self.request('POST', '/schedule')[0], 405)
                 for bad in ('frequency=daily&frequency=off', 'day=5', 'zone=..%2Fetc',
                             'at=%22%3E', 'at=24:01', 'weekday=8', 'monthday=32'):

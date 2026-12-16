@@ -174,7 +174,8 @@ def read_inventory_full(path):
 def schedule_preview(query, now):
     """Stateless calendar. No configuration is loaded or written here."""
     from audit_schedule import Schedule
-    fields = parse_qsl(query, strict_parsing=True, keep_blank_values=True, max_num_fields=5)
+    # An empty query on first open is valid. Python 3.9's strict parser rejects it.
+    fields = parse_qsl(query, strict_parsing=True, keep_blank_values=True, max_num_fields=5) if query else []
     values = dict(fields)
     if len(fields) != len(values) or set(values) - {'frequency', 'at', 'zone', 'weekday', 'monthday'}:
         raise ValueError('unexpected setting')
