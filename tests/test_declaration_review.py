@@ -28,6 +28,61 @@ class DeclarationTests(unittest.TestCase):
                        before=dns_configuration_revision(backup), after=dns_configuration_revision(current))
         self.inputs = dict(manifest=manifest, prior=prior, backup=backup, receipt=receipt, current=current, saved=saved)
 
+    def removal_inputs(self):
+        manifest = reconcile(**self.inputs)
+        prior, backup = snapshot(5, added=True), snapshot(6, added=True)
+        current, saved = snapshot(7), snapshot(8,'sc')
+        receipt = dict(kind='manual-remove-v1', group='scanner', interface='WG', domain='new.example',
+                       before=dns_configuration_revision(backup), after=dns_configuration_revision(current))
+        return dict(manifest=manifest, prior=prior, backup=backup, receipt=receipt, current=current, saved=saved)
+
+    def test_add_remove_restore_keeps_other_entries(self):
+        inputs = self.removal_inputs()
+        original = deepcopy(inputs)
+        updated = reconcile(**inputs, removal=True)
+        self.assertEqual(inputs, original)
+        self.assertEqual(updated, self.inputs['manifest'])
+        restored = reconcile(updated, snapshot(9), snapshot(10), self.inputs['receipt'],
+                             snapshot(11, added=True), snapshot(12,'sc',True))
+        self.assertEqual(restored, original['manifest'])
+        with self.assertRaises(ValueError):
+            reconcile(**inputs)
+        with self.assertRaises(ValueError):
+            reconcile(**self.inputs, removal=True)
+
+    def test_removal_requires_exact_evidence(self):
+        for changed in ('prior','backup','current','saved','both'):
+            inputs = self.removal_inputs()
+            for key in (('current','saved') if changed == 'both' else (changed,)):
+                inputs[key]['groups'][0]['entries'].append('other.example')
+            with self.assertRaises(ValueError):
+                reconcile(**inputs, removal=True)
+        inputs = self.removal_inputs()
+        inputs['receipt']['after'] = '0'*64
+        with self.assertRaises(ValueError):
+            reconcile(**inputs, removal=True)
+
+    def test_removed_declaration_cli(self):
+        data = self.removal_inputs()
+        receipt = data.pop('receipt')
+        data['result'] = dict(removal_receipt=receipt, status='saved_dns_fields_match',
+                              verified_revision=receipt['after'], saved_state_verified=True,
+                              network_changes=True, actual_route_verified=False)
+        with tempfile.TemporaryDirectory() as work:
+            args = ['declaration_review.py','--removal']
+            for key, value in data.items():
+                path = Path(work)/key
+                path.write_text(json.dumps(value))
+                args += ['--'+key,str(path)]
+            out = Path(work)/'next.json'
+            with patch.object(sys,'argv',args+['--out',str(out)]), redirect_stdout(StringIO()) as output:
+                main()
+            result = json.loads(output.getvalue())
+            self.assertEqual(result['removed'],'new.example')
+            self.assertNotIn('added',result)
+            self.assertFalse(result['network_changes'])
+            self.assertEqual(json.loads(out.read_text()),self.inputs['manifest'])
+
     def test_only_the_receipted_change(self):
         original = deepcopy(self.inputs)
         updated = reconcile(**self.inputs)
