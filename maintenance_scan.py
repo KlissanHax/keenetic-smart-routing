@@ -469,6 +469,12 @@ def save_report(path, data):
     return hashlib.sha256(output.encode('utf-8')).hexdigest()
 
 
+def pause_identity(path, parent):
+    """Associate the dashboard and worker without publishing the private marker name."""
+    identifier = f'{parent.st_dev}:{parent.st_ino}:{path.name}'
+    return hashlib.sha256(identifier.encode('ascii')).hexdigest()
+
+
 def stop_marker(path, parent_identity=None):
     """Stop when requested or when the operator's control directory is lost."""
     try:

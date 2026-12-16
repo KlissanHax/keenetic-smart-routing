@@ -202,6 +202,101 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(self.request('POST', '/examples/' + key)[0], 405)
             self.assertEqual(self.request(path='/examples/recovery?name=example.com')[0], 404)
 
+    def test_old_pause_confirmation_cannot_follow_the_next_queue(self):
+        from demo_dashboard import demo_files
+        from maintenance_scan import pause_identity
+        from dashboard import read_inventory_full
+        root = Path(self.temp.name)
+        inventory, _ = demo_files(root, datetime.now(timezone.utc))
+        marker = root / ('pause-' + 'd' * 32)
+        path = root / 'state.json'
+        self.server.inventory_full_path = inventory
+        self.server.queue_status_path = path
+        self.server.maintenance_stop_file = marker
+        self.server.pause_parent_identity = root.stat()
+        data = dict(version=1, state='checking', folder='audit-first', digest='a'*64,
+                    snapshot=read_inventory_full(inventory)['fingerprint'], pause_id=pause_identity(marker, root.stat()))
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        self.assertEqual(self.request(path='/pause')[0], 409)
+        for edit in (dict(pause_id='b'*64), dict(state='stopped'), dict(snapshot='a'*64),
+                     dict(folder='audit-<script>'), dict(version=True)):
+            path.write_text(json.dumps(dict(data, **edit)))
+            self.assertEqual(self.request(path='/pause')[0], 409)
+        for edit in (dict(folder='audit-next'), dict(digest='b'*64), dict(state='reports_complete')):
+            path.write_text(json.dumps(data))
+            code, _, page = self.request(path='/pause')
+            self.assertEqual(code, 200)
+            self.assertIn('audit-first', page)
+            self.assertNotIn(marker.name, page)
+            token = self.server.pending_pause[0]
+            path.write_text(json.dumps(dict(data, **edit)))
+            self.assertEqual(self.request('POST', '/pause', headers=headers, body='token=' + token)[0], 409)
+            self.assertFalse(marker.exists())
+
+    def test_dashboard_stops_a_running_multibatch_queue(self):
+        from audit_queue import execute
+        from audit_schedule import Schedule
+        from maintenance_scan import run
+        root = Path(self.temp.name)
+        marker = root / ('pause-' + 'a' * 32)
+        inventory = root / 'inventory.json'
+        now = datetime.now(timezone.utc)
+        elapsed = 0
+        def clock():
+            return now + timedelta(seconds=elapsed)
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+        inventory.write_text(json.dumps(dict(created_at=now.isoformat(), network_changes=False,
+            groups=[dict(name='test', entries=[f'site{i}.example' for i in range(90)],
+                         excluded_entries=[], routes=[])])))
+        self.server.inventory_full_path = inventory
+        self.server.queue_status_path = root / 'queue-status.json'
+        self.server.maintenance_stop_file = marker
+        self.server.pause_parent_identity = root.stat()
+        calls = []
+        def probe(name, first, second, **kwargs):
+            calls.append(name)
+            if len(calls) == 122:
+                status = json.loads(self.server.queue_status_path.read_bytes())
+                self.assertEqual((status['batch'], status['saved_round']), (2, 1))
+                self.assertNotIn(marker.name, json.dumps(status))
+                self.assertEqual(self.request(path='/pause')[0], 200)
+                headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                           'Content-Type': 'application/x-www-form-urlencoded'}
+                token = self.server.pending_pause[0]
+                def confirm():
+                    self.assertEqual(self.request('POST', '/pause', headers=headers, body='token=' + token)[0], 200)
+                if os.name == 'posix':
+                    confirm()
+                else:
+                    # Windows lacks dir_fd. Keep real HTTP, queue and marker observation.
+                    with tempfile.TemporaryFile() as temp, patch('dashboard.open_control_dir', return_value=os.dup(temp.fileno())), \
+                            patch('dashboard.os.path.samestat', return_value=True), \
+                            patch('dashboard.write_private_new', side_effect=lambda name, text, **kw: (root / name).write_text(text)):
+                        confirm()
+            return dict(domain=name, started_at=clock().isoformat(), target_address='8.8.8.8',
+                        automatic_route_change=False, egress_distinct=True,
+                        observations=[dict(interface=i, egress_stable=True, attempts=[dict(http_status=200)])
+                                      for i in (first, second)])
+        def worker(*args, **kwargs):
+            kwargs.pop('progress')
+            return run(*args, **kwargs, clock=lambda: elapsed, utcnow=clock, sleep=sleep, probe=probe)
+        args = (inventory, root, ['test'], 'wan', 'vpn', Schedule('off'))
+        opts = dict(manual=True, stop_file=marker, clock=clock, worker=worker, save_rounds=True)
+        with patch('maintenance_scan.validate_interfaces'), patch('audit_queue.validate_interfaces'):
+            plan = execute(*args, **opts)
+            result = execute(*args, **opts, expected=plan['digest'])
+            self.assertEqual(result['outcome'], 'interrupted')
+            self.assertEqual(len(calls), 122)
+            self.assertEqual(result['completed_rows'], 30)
+            opts.update(resume=result['folder'], stop_file=root / ('pause-' + 'b'*32))
+            resume = execute(*args, **opts)
+            self.assertEqual(resume['reuse_samples'], 32)
+            self.assertEqual(execute(*args, **opts, expected=resume['digest'])['outcome'], 'reports_complete')
+            self.assertEqual(len(calls), 270)
+
     @unittest.skipUnless(os.name == 'posix', 'requires secure directory operations')
     def test_real_pause_marker_interrupts_scan_without_network(self):
         from maintenance_scan import prepare, run, stop_marker

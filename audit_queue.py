@@ -20,7 +20,7 @@ from inventory_diff import load_snapshot, snapshot_fingerprint, read_bounded_fil
 from manual_apply import unique_fields
 from private_file import write_private_new
 from maintenance_scan import (prepare, print_progress, run, save_report, sequence_progress,
-                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan, checkpoint_round)
+                              stop_marker, check_step, MAX_REPORT_BYTES, resume_plan, checkpoint_round, pause_identity)
 
 
 def scope(job):
@@ -201,6 +201,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                     summary=result.get('summary_available', False))
         if 'folder' in result:
             data['folder'] = result['folder']
+            if stop_file is not None and state == 'checking':
+                data['pause_id'] = pause_identity(stop_file, pause_parent)
             data['checkpoint'] = result.get('checkpoint', False)
             if 'saved_round' in result:
                 data['saved_round'] = result['saved_round']

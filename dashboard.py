@@ -36,7 +36,7 @@ from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
 from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
-from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports
+from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports, pause_identity
 from dns_compare import read_dns_comparison, dns_proposal_guard
 from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, unique_fields, check_proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
 from dns_overlap import compare as compare_dns_overlap, extract as extract_dns_answers
@@ -1199,6 +1199,23 @@ class Handler(BaseHTTPRequestHandler):
                           '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>',
                           referrer_policy='same-origin')
 
+    def active_pause_target(self, marker):
+        if self.server.queue_status_path is None:
+            return None
+        try:
+            raw = read_bounded_file(self.server.queue_status_path, 1024, require_stable=True)
+            data = json.loads(raw.decode('ascii'), object_pairs_hook=unique_fields)
+            if (not isinstance(data, dict) or type(data['version']) is not int or data['version'] != 1
+                    or data['state'] != 'checking'
+                    or data['pause_id'] != pause_identity(marker, self.server.pause_parent_identity)
+                    or not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', data['folder'])
+                    or not re.fullmatch('[a-f0-9]{64}', data['digest'])
+                    or data['snapshot'] != read_inventory_full(self.server.inventory_full_path)['fingerprint']):
+                return False
+            return data['folder'], data['digest']
+        except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
+            return False
+
     def pause_page(self):
         marker = self.server.maintenance_stop_file
         self.server.pending_pause = None
@@ -1207,18 +1224,25 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.lexists(marker):
             return self.reply(409, CONTROL_STYLE + '<p>Запрос уже существует. Проверьте отчёт ревизии.</p>')
         nonce = secrets.token_urlsafe(32)
-        self.server.pending_pause = (nonce, marker, time.monotonic())
+        target = self.active_pause_target(marker)
+        if target is False:
+            return self.reply(409, CONTROL_STYLE + '<p>Журнал не подтверждает подходящую активную проверку. Обновите страницу ревизии.</p>')
+        self.server.pending_pause = (nonce, marker, time.monotonic()) + ((target,) if target else ())
+        warning = ('По журналу выбрана проверка <code>' + target[0] + '</code>.' if target else
+                   'Панель не проверяет, запущена ли ревизия с этим файлом остановки.')
         return self.reply(200, CONTROL_STYLE + '<h1>Приостановить ревизию списка?</h1>'
                           '<p>Текущий замер может занять до 45 секунд. Наблюдатель продолжит работу. '
-                          'Панель не проверяет, запущена ли ревизия с этим файлом остановки.</p>'
+                          + warning + '</p>'
                           '<form method="post" action="/pause"><input type="hidden" name="token" value="' + nonce + '">'
                           '<button type="submit">Подтвердить паузу</button></form><a href="/maintenance">Отмена</a>',
                           referrer_policy='same-origin')
 
     def request_pause(self, pending):
-        _, marker, issued = pending
+        _, marker, issued, *binding = pending
         if marker != self.server.maintenance_stop_file or not 0 <= time.monotonic() - issued <= 120:
             return self.reply(409, 'Expired confirmation')
+        if self.active_pause_target(marker) != (binding[0] if binding else None):
+            return self.reply(409, CONTROL_STYLE + '<p>Проверка сменилась или завершилась. Запрос паузы не отправлен.</p>')
         try:
             fd = open_control_dir(marker.parent)
             try:
@@ -1230,7 +1254,7 @@ class Handler(BaseHTTPRequestHandler):
                 os.close(fd)
         except (ValueError, OSError):
             return self.reply(503, CONTROL_STYLE + '<p>Не удалось создать запрос. Проверьте отчёт.</p>')
-        return self.reply(200, CONTROL_STYLE + '<p>Запрос паузы создан. Дождитесь отчёта со статусом interrupted.</p>'
+        return self.reply(200, CONTROL_STYLE + '<p>Запрос паузы создан. Проверьте итог в журнале. Между частями ожидается stopped, внутри части — interrupted.</p>'
                           '<a href="/maintenance">К ревизии</a>')
 
     def batch_page(self, group_number, offset, fingerprint):
