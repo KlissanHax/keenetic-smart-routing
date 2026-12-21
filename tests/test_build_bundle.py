@@ -52,6 +52,16 @@ class BuildBundleTests(unittest.TestCase):
             self.assertFalse(any(extracted.rglob('*.log')))
             self.assertFalse(any(extracted.rglob('*.pyc')))
 
+    def test_demo_session_is_preview_only(self):
+        from datetime import datetime, timezone
+        from demo_dashboard import check_session, demo_files
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory, _ = demo_files(root, datetime.now(timezone.utc))
+            with patch('socket.socket', side_effect=AssertionError), patch('subprocess.Popen', side_effect=AssertionError), \
+                    patch('threading.Thread.start', side_effect=AssertionError):
+                self.assertTrue(check_session(inventory, root))
+
     def test_allowlist_excludes_private_files_and_is_deterministic(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

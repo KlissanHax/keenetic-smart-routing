@@ -51,6 +51,22 @@ def demo_files(root, now):
     return root / 'inventory.json', root / 'report.json'
 
 
+def check_session(inventory, root):
+    """Preview both demo lists without arming a worker or accessing an interface."""
+    from audit_session import AuditSession
+    before = set(root.iterdir())
+    args = (inventory, root, ['demo-1', 'demo-2'], 'DemoWAN', 'DemoVPN')
+    plain = AuditSession(*args)
+    session = AuditSession(*args, controls=('reference.example', 'demo'))
+    preview = session.preview()
+    return (preview['rows'] == 6 and preview['parts'] == 2 and preview['maximum_comparisons'] == 18
+            and preview['session_digest'] != plain.digest and session.scope_id == plain.scope_id
+            and preview['domain_checks'] == ['reference.example', 'demo']
+            and preview['next_planned_local'] is None and preview['probes_started'] is False
+            and not session.request('run', 0) and not session.request('site', 0, 'test.example')
+            and session.thread is None and set(root.iterdir()) == before)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='check demo data without starting the local server')
@@ -62,7 +78,8 @@ def main():
         if args.check:
             from demo_cases import CASES, example, render_cycle
             batch = read_maintenance_report(report, datetime.now(timezone.utc).isoformat())
-            if (json.loads(queue.read_text(encoding='utf-8')).get('demo') is not True
+            if (not check_session(inventory, Path(work))
+                    or json.loads(queue.read_text(encoding='utf-8')).get('demo') is not True
                     or render_cycle().count('<summary>') != 4
                     or [key for key in CASES if example(key)[2]] != ['persistent']
                     or read_confirmation(paired).get('control_state') != 'http_policy_review'
