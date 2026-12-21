@@ -35,7 +35,7 @@ from domain_policy import gaming_platform_scope, shared_platform_scope, excluded
 from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
-from confirmation import VISIBLE_ERRORS, evaluate as evaluate_confirmation
+from confirmation import VISIBLE_ERRORS, _statuses, _first_outcome, evaluate as evaluate_confirmation
 from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports, pause_identity
 from dns_compare import read_dns_comparison, dns_proposal_guard
 from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, unique_fields, check_proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
@@ -86,6 +86,16 @@ nav.review a:hover,summary:hover{background:#2a4257}
 .review-group code{color:#e8f4ff;font-size:.95rem}
 .review-group summary{cursor:pointer;padding:.65rem .5rem;border-radius:.4rem;color:#bedaf0}
 .review-group summary strong{float:right;font-variant-numeric:tabular-nums}
+.decision-row{padding:1rem 0;border-top:1px solid #314555;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.45rem 1rem;align-items:center}
+.decision-row label{color:#e8f4ff;font-weight:600}
+.decision-row small{color:#bed1df;grid-column:1/-1}
+.decision-row select{min-width:0;width:100%}
+.review-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1rem 0}
+.review-actions a{padding:.55rem .85rem;border-radius:.55rem;background:#203345;color:#cae4ff;text-decoration:none}
+.review-actions a.primary,button.primary{color:#072f2b;background:#8ae3cf;font-weight:600}
+.review-actions a.stop{background:#40252f;color:#ffb6ba}
+.review-actions a:hover{outline:2px solid currentColor}
+@media(max-width:620px){.decision-row{grid-template-columns:minmax(0,1fr)}}
 .review-group details[open] summary{color:#8ae3cf}
 .review-group details[open].attention summary{color:#ffd590}
 :focus-visible{outline:2px solid #8ae3cf;outline-offset:3px}
@@ -297,6 +307,44 @@ def review_outcome(reason, state, domain=None, protected=frozenset(), coverage=N
             'repeated_difference_review_manually': 'keep'}.get(state, 'unknown')
 
 
+def path_summary(comparisons):
+    """Use only allowlisted observations. No IPs, redirect targets or raw exceptions."""
+    if not comparisons or any(item.get('egress_distinct') is not True for item in comparisons):
+        return 'Разделение выходов не подтверждено. Проверьте подключения.'
+
+    def describe(index):
+        observations = [item['observations'][index] for item in comparisons]
+        statuses = [_statuses(item) for item in observations]
+        success = sum(bool(values) and all(200 <= n < 300 for n in values) for values in statuses)
+        if success == len(observations):
+            return f'страница ответила успешно {success} из {len(observations)}'
+        if all(statuses):
+            codes = sorted({n for values in statuses for n in values})
+            if len(codes) == 1:
+                return f'HTTP {codes[0]} во всех замерах'
+        if all(_first_outcome(o) == 'transport_error' for o in observations):
+            return 'сбой соединения во всех замерах'
+        if success:
+            return f'успешных замеров {success} из {len(observations)}'
+        return 'стабильный ответ не подтверждён'
+
+    return 'Первый путь — ' + describe(0) + '. Второй — ' + describe(1) + '.'
+
+
+def review_note(batch, name):
+    state = batch['states'][name]
+    if state == 'conflict':
+        return 'В разных списках получены разные результаты. Повторите проверку.'
+    if state == 'rate_limited':
+        return 'Ограничение частоты запросов (HTTP 429). Не повторяйте проверку сразу.'
+    if state == 'incomparable':
+        return 'Замеры нельзя сопоставить. Проверьте адрес сайта и подключения.'
+    info = batch.get('details', {}).get(name, {})
+    if 'partial_note' in info:
+        return f"Сохранено замеров — {info['sample_count']} из 3. Причина — {info['partial_note']}."
+    return info.get('paths', '')
+
+
 def maintenance_summary(batch, coverage=None, protected=frozenset(), *, part_number=None):
     """Render only recomputed outcomes, never a saved recommendation."""
     groups = {key: [] for key in ('check', 'guarded', 'overlap', 'keep', 'limited', 'unknown')}
@@ -320,6 +368,9 @@ def maintenance_summary(batch, coverage=None, protected=frozenset(), *, part_num
                      '. Связанные правила защищены от исключения.</p>')
     def entry(name):
         warnings = coverage.warnings(name) if coverage else []
+        note = review_note(batch, name)
+        if note:
+            warnings.insert(0, note)
         if protected_scope(name, protected):
             warnings.append('Личная защита. Оставьте это правило в VPN.')
         instruction = service_check(name)
@@ -438,6 +489,7 @@ def read_maintenance_report(path, now, data=None):
             all_samples_recorded = False
             needs_repeat += 1
         details[row['domain']] = {'sample_count': review['sample_count'],
+                                  'paths': path_summary(comparisons),
                                   'first_started_at': review['first_started_at'],
                                   'last_started_at': review['last_started_at']}
     return {'source_group': data['source_group'], 'reason': data['reason'], 'states': states,
@@ -2174,10 +2226,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, 'Invalid choice')
                 choices.append(dict(domain=domain, decision=allowed[value]))
                 continue
-            fields.append('<p><label><code>' + escape(domain) + '</code><br><select name="' + str(index) +
+            hint = review_note(batch, domain)
+            if protected_scope(domain, protected):
+                hint += ' Включена личная защита.'
+            hint += ' ' + ' '.join(coverage.warnings(domain))
+            hint += ' ' + (service_check(domain) or '')
+            fields.append(f'<div class="decision-row"><label for="choice-{index}"><code>' + escape(domain) +
+                          f'</code></label><select id="choice-{index}" aria-describedby="hint-{index}" name="' + str(index) +
                           '"><option value="k">Оставить в VPN</option><option value="r">Проверить позже</option>' +
                           ('<option value="m">Рассмотреть исключение</option>' if eligible else '') +
-                          '</select></label></p>')
+                          f'</select><small id="hint-{index}">' + escape(hint.strip()) + '</small></div>')
         if form is not None:
             if len(form) != len(choices):
                 return self.reply(400, 'Invalid choice count')
@@ -2192,7 +2250,7 @@ class Handler(BaseHTTPRequestHandler):
                           'Рассмотреть исключение можно после трёх успешных проверок без известных '
                           'пересечений и предупреждений о функциях сервиса. Перед изменением проверьте сам сервис.</p>'
                           '<form action="/decisions" method="post"><input type="hidden" name="token" value="' +
-                          token + '">' + ''.join(fields) + '<button>Скачать решения</button></form>'
+                          token + '">' + ''.join(fields) + '<button class="primary">Скачать решения</button></form>'
                           '<a href="/maintenance">Вернуться к ревизии</a>', referrer_policy='same-origin')
 
     def do_POST(self):

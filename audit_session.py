@@ -258,7 +258,7 @@ def panel(session, fingerprint):
               'site_complete': 'Проверка отдельного домена завершена',
               'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
               'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
-    text = '<section><h2>Проверка выбранных списков</h2><p>' + labels[state] + '</p>'
+    text = '<section class="review-group"><h2>Проверка выбранных списков</h2><p role="status">' + labels[state] + '</p>'
     with session.lock:
         progress, result = session.site_progress, session.site_result
     if progress and state == 'running':
@@ -274,14 +274,16 @@ def panel(session, fingerprint):
         with session.lock:
             saved = session.resume_plan or {}
         reused = saved.get('recorded_in_complete_parts', 0) + saved.get('reuse_samples', 0)
-        text += (f'<p>Сохранено сравнений — {reused}. Пока действует пауза, запуски по календарю пропускаются.</p>'
-                 '<a href="/session-resume">Продолжить проверку</a> · ')
+        text += f'<p>Сохранено сравнений — {reused}. Пока действует пауза, запуски по календарю пропускаются.</p>'
     elif due:
         text += '<p>Ближайшее время по календарю · ' + escape(due.isoformat()) + '. Занятые минуты пропускаются.</p>'
     else:
         text += '<p>Регулярные проверки отключены.</p>'
-    if state in IDLE:
-        text += '<a href="/session-run">Проверить сейчас</a> · '
+    text += '<nav class="review-actions" aria-label="Управление проверкой">'
+    if state == 'paused':
+        text += '<a class="primary" href="/session-resume">Продолжить проверку</a>'
+    elif state in IDLE:
+        text += '<a class="primary" href="/session-run">Проверить сейчас</a>'
     if session.available('pause'):
-        text += '<a href="/session-pause">Поставить на паузу</a> · '
-    return text + '<a href="/session-stop">Остановить сеанс</a> · <a href="/maintenance">Обновить</a></section>'
+        text += '<a href="/session-pause">Поставить на паузу</a>'
+    return text + '<a href="/maintenance">Обновить</a><a class="stop" href="/session-stop">Остановить сеанс</a></nav></section>'

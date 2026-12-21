@@ -40,10 +40,28 @@ class AuditReportTests(unittest.TestCase):
         for label in ('Сверить пересечения · 1', 'Оставить в VPN · 1', 'Проверить позже · 1'):
             self.assertIn(label, page)
         self.assertIn('Домен есть в нескольких списках', page)
+        self.assertIn('Первый путь — HTTP 403 во всех замерах. Второй — страница ответила успешно 3 из 3.', page)
+        self.assertIn('HTTP 429', page)
         for hidden in ('<script', '<form', '1.1.1.1', 'demo-2', 'direct.example.ru'):
             self.assertNotIn(hidden, page)
         with self.assertRaises(FileExistsError):
             export(self.snapshot, self.report, self.out, self.now)
+
+    def test_path_description_uses_no_private_values_or_forged_labels(self):
+        from dashboard import path_summary
+        import json
+        rows = json.loads(self.report.read_bytes())['results'][0]['comparisons']
+        for r in rows:
+            r['observations'][0]['attempts'] = [{'error': 'ConnectionResetError'}]
+            r['description'] = '<script>private</script>'
+        self.assertIn('сбой соединения во всех замерах', path_summary(rows))
+        rows[0]['observations'][0]['attempts'] = [{'http_status': 200}]
+        self.assertIn('успешных замеров 1 из 3', path_summary(rows))
+        rows[0]['observations'][0]['attempts'] = [{'http_status': 200, 'redirect_host': 'private.invalid'}]
+        self.assertNotIn('private', path_summary(rows))
+        self.assertNotIn('успешных замеров 1', path_summary(rows))
+        rows[1]['egress_distinct'] = False
+        self.assertIn('не подтверждено', path_summary(rows))
 
     def test_incomplete_batch_cannot_inflate_recovery_count(self):
         from audit_report import overview
