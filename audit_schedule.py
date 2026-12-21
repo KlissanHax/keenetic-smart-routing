@@ -150,29 +150,45 @@ def save_state(path, text):
         Path(temporary).unlink(missing_ok=True)
 
 
-def dispatch(schedule, directory, callback, *, manual=False, clock=lambda: datetime.now(UTC)):
-    """Caller supplies an explicitly selected job. No background process or retries."""
+def _reserve(schedule, directory, moment, *, busy, manual=False):
     from inventory_diff import read_bounded_file
     path = Path(directory) / 'last-slot.utc'
+    with exclusive_run(directory, state=True) as reserved:
+        if not reserved:
+            return {'action': 'busy'}
+        try:
+            raw = read_bounded_file(path, 64, require_stable=True).decode('ascii')
+        except FileNotFoundError:
+            prior = None
+        else:
+            prior = instant(datetime.fromisoformat(raw))
+            if prior.isoformat() != raw or prior.second or prior.microsecond:
+                raise ValueError('invalid saved slot')
+        decision = schedule.decide(moment, busy=busy, manual=manual, last_slot=prior)
+        if decision['consume_slot']:
+            save_state(path, decision['consume_slot'])
+        return decision
+
+
+def dispatch(schedule, directory, callback, *, manual=False, clock=lambda: datetime.now(UTC)):
+    """Caller supplies an explicitly selected job. No background process or retries."""
     with exclusive_run(directory) as acquired:
         # A scheduled tick during a long manual job still consumes its minute.
-        with exclusive_run(directory, state=True) as reserved:
-            if not reserved:
-                return {'action': 'busy', 'started': False}
-            try:
-                raw = read_bounded_file(path, 64, require_stable=True).decode('ascii')
-            except FileNotFoundError:
-                prior = None
-            else:
-                prior = instant(datetime.fromisoformat(raw))
-                if prior.isoformat() != raw or prior.second or prior.microsecond:
-                    raise ValueError('invalid saved slot')
-            decision = schedule.decide(clock(), busy=not acquired, manual=manual, last_slot=prior)
-            if decision['consume_slot']:
-                save_state(path, decision['consume_slot'])
+        start = instant(clock())
+        decision = _reserve(schedule, directory, start, busy=not acquired, manual=manual)
         decision['started'] = decision['action'] in ('manual', 'scheduled')
         if decision['started']:
-            callback()
+            try:
+                callback()
+            finally:
+                # The foreground worker does not tick during a check. A restart in
+                # its last minute must not run a missed calendar job a second time.
+                if schedule.frequency != 'off':
+                    end = instant(clock())
+                    if end.replace(second=0, microsecond=0) > start:
+                        final = _reserve(schedule, directory, end, busy=True)
+                        if 'next_local' in final:
+                            decision['next_local'] = final['next_local']
         return decision
 
 

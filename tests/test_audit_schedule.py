@@ -84,6 +84,35 @@ class ScheduleTests(unittest.TestCase):
             self.assertTrue(dispatch(Schedule(), work, nested, manual=True)['started'])
             self.assertFalse((Path(work) / 'last-slot.utc').exists())
 
+    def test_manual_job_occupies_its_last_minute_even_without_a_separate_tick(self):
+        for fail in (True, False):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as work:
+                current = self.now - timedelta(minutes=10)
+                schedule = Schedule('daily')
+                def activity():
+                    nonlocal current
+                    current = self.now
+                    if fail:
+                        raise RuntimeError('interrupted')
+                def start():
+                    return dispatch(schedule, work, activity, manual=True, clock=lambda: current)
+                if fail:
+                    with self.assertRaises(RuntimeError):
+                        start()
+                else:
+                    self.assertEqual(start()['next_local'], '2027-01-01T03:00:00+00:00')
+                self.assertEqual(dispatch(schedule, work, self.fail, clock=lambda: current)['action'], 'wait')
+                current += timedelta(days=1)
+                self.assertTrue(dispatch(schedule, work, lambda: None, clock=lambda: current)['started'])
+
+    def test_finishing_just_before_due_does_not_skip_the_next_minute(self):
+        with tempfile.TemporaryDirectory() as work:
+            schedule = Schedule('daily')
+            ticks = iter([self.now - timedelta(minutes=2), self.now.replace(minute=0, second=0) - timedelta(seconds=1)])
+            dispatch(schedule, work, lambda: None, manual=True, clock=lambda: next(ticks))
+            self.assertFalse((Path(work) / 'last-slot.utc').exists())
+            self.assertTrue(dispatch(schedule, work, lambda: None, clock=lambda: self.now)['started'])
+
     def test_invalid_state_stops_before_callback(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / 'last-slot.utc'
