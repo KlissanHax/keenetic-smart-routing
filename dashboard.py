@@ -879,6 +879,39 @@ def configuration_status(path, now):
         return heading + '<p>Не удалось проверить отчёт. Получите новую сводку на роутере.</p>'
 
 
+def queue_activity(data, updated):
+    """Display bounded counts only. Earlier queue files have neither field."""
+    text = ''
+    if 'started' in data or 'mode' in data:
+        started = datetime.fromisoformat(data['started'])
+        mode = {'manual': 'Ручной запуск', 'scheduled': 'Запуск по расписанию'}[data['mode']]
+        if started.utcoffset() is None:
+            raise ValueError('missing timezone')
+        text = '<p>' + mode + ' · ' + started.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+        if updated >= started:
+            hours, minutes = divmod(int((updated - started).total_seconds() // 60), 60)
+            text += f' · до последней записи прошло {hours} ч {minutes} мин'
+        text += '.</p>'
+    if 'sample' not in data:
+        return text
+    sample = data['sample']
+    if (data['state'] != 'checking' or not data['batch'] or not isinstance(sample, dict)
+            or any(type(sample[k]) is not int for k in ('round', 'count', 'recorded', 'failed'))
+            or type(sample.get('between', False)) is not bool
+            or not 1 <= sample['round'] <= (2 if sample.get('between') else 3)
+            or not 1 <= sample['count'] <= min(MAX_DOMAINS, data['rows'] - data['completed'])
+            or not 0 <= sample['recorded'] <= sample['round'] * sample['count']
+            or not 0 <= sample['failed'] <= sample['count']):
+        raise ValueError('invalid current round')
+    text += (f"<p>Раунд {sample['round']} из 3 · в этой части {sample['count']} записей. "
+             f"Получено сравнений с начала части — {sample['recorded']}. "
+             f"Записей с ошибкой или отсрочкой — {sample['failed']}.</p>")
+    if sample.get('between'):
+        text += ('<p>Раунд завершён. До следующей проверки того же домена сканер выдерживает '
+                 'интервал не меньше пяти минут. В это время счётчики могут не меняться.</p>')
+    return text
+
+
 def queue_status(path, fingerprint, now, *, allow_summary=False):
     """Render the most recent saved milestone without claiming the worker is alive."""
     labels = {'checking': 'Начата проверка части списка', 'reports_complete': 'Проверка завершена',
@@ -905,12 +938,12 @@ def queue_status(path, fingerprint, now, *, allow_summary=False):
         age = (now - updated).total_seconds()
         if age < 0:
             raise ValueError('future progress')
-        details = ''
+        details = queue_activity(data, updated)
         if 'folder' in data:
             folder = data['folder']
             if not re.fullmatch(r'audit-[a-zA-Z0-9_-]{1,64}', folder) or type(data.get('checkpoint')) is not bool:
                 raise ValueError('invalid audit folder')
-            details = '<p>Папка проверки · <code>' + folder + '</code></p>'
+            details += '<p>Папка проверки · <code>' + folder + '</code></p>'
             if (allow_summary and data['state'] == 'reports_complete' and data['checkpoint']
                     and age <= 86400 and re.fullmatch('[a-f0-9]{64}', data.get('manifest', ''))):
                 details += ('<p><a href="/queue-report/' + hashlib.sha256(raw).hexdigest() +

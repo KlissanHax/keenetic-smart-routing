@@ -386,6 +386,42 @@ class QueueTest(unittest.TestCase):
             self.job()
         self.assertFalse(self.calls)
 
+    @patch('audit_queue.print_progress')
+    def test_live_round_progress_is_bounded_and_contains_no_domains(self, printed):
+        from dashboard import queue_status
+        path = self.root / 'queue-status.json'
+        self.snapshot['groups'][0]['entries'] = [f'site{i}.example' for i in range(30)]
+        self.save()
+        plan = self.job(manual=True)
+        fp = plan['job']['snapshot']
+        seen = []
+        def watch(plan, first, second, **kwargs):
+            def sleep(seconds):
+                self.elapsed += seconds
+                raw = path.read_bytes()
+                if not seen or raw != seen[-1]:
+                    seen.append(raw)
+                    self.assertLessEqual(len(raw), 1024)
+                    self.assertNotIn(b'example', raw)
+                    page = queue_status(path, fp, self.now())
+                    self.assertIn('Ручной запуск', page)
+                    self.assertIn('Раунд', page)
+                    if json.loads(raw)['sample'].get('between'):
+                        self.assertIn('пяти минут', page)
+                        self.assertNotIn('сохранено раундов', page)
+            return run(plan, first, second, probe=self.probe, clock=lambda: self.elapsed,
+                       sleep=sleep, utcnow=self.now, **kwargs)
+        result = self.job(plan['digest'], manual=True, worker=watch)
+        self.assertEqual(result['outcome'], 'reports_complete')
+        self.assertEqual(printed.call_count, 93)
+        self.assertLessEqual(len(seen), 10)
+        self.assertNotIn('sample', json.loads(path.read_bytes()))
+        first = json.loads(seen[0])
+        for edit in (dict(round=0), dict(count=True), dict(recorded=91), dict(failed=-1),
+                     dict(between='yes'), dict(round=3, between=True)):
+            path.write_text(json.dumps(dict(first, sample=dict(first['sample'], **edit))))
+            self.assertIn('Нет данных', queue_status(path, fp, self.now()))
+
     def test_panel_shows_only_matching_progress(self):
         from dashboard import queue_status
         path = self.root / 'queue-status.json'
@@ -399,6 +435,7 @@ class QueueTest(unittest.TestCase):
         result = self.job(digest, worker=watch)
         page = queue_status(path, fingerprint, self.now())
         self.assertIn('Проверка завершена', page)
+        self.assertIn('Запуск по расписанию', page)
         self.assertIn('100%', page)
         self.assertIn(result['folder'], page)
         self.assertNotIn('--resume', page)

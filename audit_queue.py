@@ -209,11 +209,16 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         return (cancelled is not None and cancelled()) or stop_marker(marker, directory_identity) or (
             stop_file is not None and stop_marker(stop_file, pause_parent))
 
-    def publish(state, batch):
+    started_at = None
+
+    def publish(state, batch, sample=None):
         data = dict(version=1, snapshot=result['job']['snapshot'], digest=result['digest'],
                     updated=clock().isoformat(), state=state, batch=batch, total=len(result['batches']),
                     completed=result['completed_rows'], rows=result['rows'],
-                    summary=result.get('summary_available', False))
+                    summary=result.get('summary_available', False),
+                    started=started_at, mode='manual' if manual else 'scheduled')
+        if sample is not None:
+            data['sample'] = sample
         if 'folder' in result:
             data['folder'] = result['folder']
             if result.get('rate_limited_domains'):
@@ -230,6 +235,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True))
 
     def task():
+        nonlocal started_at
+        started_at = clock().isoformat()
         result['position'] = 0
         try:
             process()
@@ -297,25 +304,40 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             plan = prepare(snapshot, batch['group'], offset=batch['offset'])
             result['position'] = index
             publish('checking', index)
+            last_sample = None
+            last_update = None
+
+            def progress(round_number, recorded, failed, count):
+                nonlocal last_sample, last_update
+                print_progress(round_number, recorded, failed, count)
+                now = clock()
+                # Bound writes on flash storage. Do not copy domain names into the status file.
+                if (last_sample is None or round_number != last_sample['round']
+                        or (now - last_update).total_seconds() >= 60):
+                    last_sample = dict(round=round_number, recorded=recorded, failed=failed, count=count)
+                    last_update = now
+                    publish('checking', index, last_sample)
             options = dict(resumed=partial, spacing=partial['spacing']) if partial else {}
             if rate_limits:
                 options['rate_limits'] = frozenset(rate_limits)
             saved_rounds = []
-            if save_rounds:
-                def save_round(data):
-                    number = checkpoint_round(data)
-                    if not number or stopping():
-                        return
-                    if shutil.disk_usage(directory).free < 2 * MAX_REPORT_BYTES + 8 * 1024 * 1024:
-                        return
+            def finish_round(data):
+                number = data['checkpoint_round']
+                if stopping():
+                    return
+                if (save_rounds and checkpoint_round(data)
+                        and shutil.disk_usage(directory).free >= 2 * MAX_REPORT_BYTES + 8 * 1024 * 1024):
                     target = output / f'round-{index:02}-{number}.json'
                     remember(number, save_report(target, data))
                     saved_rounds.append(target)
                     result['saved_round'] = number
-                    publish('checking', index)
-                options['checkpoint'] = save_round
+                rows = data['results']
+                publish('checking', index, dict(round=number, count=len(rows), between=True,
+                        recorded=sum(len(row['comparisons']) for row in rows),
+                        failed=sum(row['error_type'] is not None for row in rows)))
+
             report = worker(plan, first, second, stop_requested=stopping,
-                            progress=print_progress, **options)
+                            progress=progress, checkpoint=finish_round, **options)
             partial = None
             path = output / f'batch-{index:02}.json'
             digests.append(save_report(path, report))
