@@ -8,7 +8,7 @@ from pathlib import Path
 import threading
 import time
 
-from audit_queue import execute, load_calendar, resume_digest
+from audit_queue import execute, load_calendar, resume_digest, scope_key
 from audit_schedule import Schedule, dispatch
 from compare_selected import private_directory
 from maintenance_scan import stop_marker
@@ -50,6 +50,7 @@ class AuditSession:
         self.schedule = load_calendar(calendar) if calendar else Schedule()
         self.timed = self._plan(False)
         self.manual = self._plan(True)
+        self.scope_id = scope_key(self.manual['job'])
         if self.manual['job']['snapshot'] != self.timed['job']['snapshot']:
             raise ValueError('snapshot changed during preview')
         binding = ['session-v1', self.manual['digest'], self.timed['digest'], str(self.root.resolve())]

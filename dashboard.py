@@ -964,7 +964,7 @@ def queue_activity(data, updated):
     return text
 
 
-def queue_status(path, fingerprint, now, *, allow_summary=False):
+def queue_status(path, fingerprint, now, *, allow_summary=False, expected_scope=None):
     """Render the most recent saved milestone without claiming the worker is alive."""
     labels = {'checking': 'Начата проверка части списка', 'reports_complete': 'Проверка завершена',
               'stopped': 'Проверка остановлена', 'interrupted': 'Проверка прервана',
@@ -986,6 +986,8 @@ def queue_status(path, fingerprint, now, *, allow_summary=False):
                 or data['state'] == 'reports_complete' and
                 (data['completed'] != data['rows'] or not data['summary'] or data['batch'] != data['total'])):
             raise ValueError('invalid progress')
+        if expected_scope is not None and data.get('scope') != expected_scope:
+            return '<p>Нет записей для выбранных списков и подключений. Другие отчёты сохранены отдельно.</p>'
         updated = datetime.fromisoformat(data['updated'])
         age = (now - updated).total_seconds()
         if age < 0:
@@ -1373,6 +1375,10 @@ class Handler(BaseHTTPRequestHandler):
                           '<button type="submit">Подтвердить остановку</button></form><a href="/">Отмена</a>',
                           referrer_policy='same-origin')
 
+    def queue_scope(self):
+        session = self.server.audit_session
+        return session.scope_id if session else None
+
     def active_pause_target(self, marker):
         if self.server.queue_status_path is None:
             return None
@@ -1519,7 +1525,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.queue_status_path is not None:
                 sequence_html += queue_status(self.server.queue_status_path, snapshot['fingerprint'],
                                               datetime.now(timezone.utc), allow_summary=self.server.queue_reports
-                                              and protected is not None and not self.server.demo_mode)
+                                              and protected is not None and not self.server.demo_mode,
+                                              expected_scope=self.queue_scope())
             batch, batch_message = None, ''
             removal_message = ''
             if self.server.removal_result_path:
@@ -1896,7 +1903,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 page = published_summary(self.server.inventory_full_path, self.server.queue_status_path,
                                          datetime.now(timezone.utc), expected=whole[1],
-                                         protect_file=self.server.protect_file)
+                                         protect_file=self.server.protect_file, expected_scope=self.queue_scope())
             except (OSError, ValueError, TypeError, RecursionError, KeyError, OverflowError):
                 return self.reply(409, CONTROL_STYLE + '<p>Проверьте свежесть очереди, снимок, сохранённые части '
                                   'и файл личной защиты. <a href="/maintenance">К ревизии</a></p>')
@@ -2204,7 +2211,7 @@ class Handler(BaseHTTPRequestHandler):
                 from audit_queue import published_summary
                 batch, coverage, report_digest, total, current = published_summary(
                     self.server.inventory_full_path, self.server.queue_status_path, now,
-                    expected=digest, protect_file=self.server.protect_file, part=part)
+                    expected=digest, protect_file=self.server.protect_file, part=part, expected_scope=self.queue_scope())
                 if current != protected:
                     raise ValueError('protection changed')
                 navigation = (f'<p>Часть {part} из {total}. Можно открыть до {DECISION_FORM_LIMIT} форм в разных вкладках. '

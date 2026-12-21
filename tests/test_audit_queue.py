@@ -205,6 +205,25 @@ class QueueTest(unittest.TestCase):
         fp = result['job']['snapshot']
         self.assertNotIn(label, queue_status(path, fp, self.now()))
         self.assertIn(label, queue_status(path, fp, self.now(), allow_summary=True))
+        # A summary from a different scope cannot be relabelled by editing only the status.
+        original = path.read_bytes()
+        try:
+            for new_scope in ('a' * 64, None):
+                record = json.loads(original)
+                if new_scope is None:
+                    del record['scope']
+                else:
+                    record['scope'] = new_scope
+                path.write_bytes(json.dumps(record).encode())
+                revised = hashlib.sha256(path.read_bytes()).hexdigest()
+                with self.assertRaises(ValueError):
+                    published_summary(self.source, path, self.now(), expected=revised, protect_file=policy,
+                                      expected_scope='a' * 64)
+                if new_scope is None:
+                    self.assertIn('Сохранить маршрут', published_summary(
+                        self.source, path, self.now(), expected=revised, protect_file=policy))
+        finally:
+            path.write_bytes(original)
         with patch('socket.socket', side_effect=AssertionError), patch('subprocess.Popen', side_effect=AssertionError):
             page = download()
         self.assertNotIn('untrusted', page)

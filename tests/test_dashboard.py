@@ -133,6 +133,20 @@ class DashboardTests(unittest.TestCase):
                 resume_probe.set()
                 s.close()
             self.assertFalse(s.thread.is_alive())
+            decisions = url.replace('/queue-report/', '/queue-decisions/') + '/1'
+            self.assertEqual(self.request(path=decisions)[0], 200)
+            for groups, second in ((['demo-2'], 'vpn'), (['demo-1', 'demo-2'], 'other-vpn')):
+                other = AuditSession(inventory, root, groups, 'wan', second, clock=lambda: now)
+                other.arm(other.digest)
+                self.server.audit_session = other
+                page = self.request(path='/maintenance')[2]
+                self.assertNotIn(url, page)
+                self.assertIn('Нет записей для выбранных списков', page)
+                self.assertEqual(self.request(path=url)[0], 409)
+                self.assertEqual(self.request(path=decisions)[0], 409)
+                other.close()
+            self.server.audit_session = s
+            self.assertEqual(self.request(path=url)[0], 200)
 
     def test_explicit_session_requires_a_matching_form_and_fresh_revision(self):
         from audit_session import AuditSession

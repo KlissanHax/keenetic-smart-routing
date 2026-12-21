@@ -28,6 +28,11 @@ def scope(job):
     return {key: job[key] for key in ('version', 'snapshot', 'groups', 'interfaces')}
 
 
+def scope_key(job):
+    """Keep the same list and interface identity across manual, timed and resumed runs."""
+    return hashlib.sha256(json.dumps(scope(job), sort_keys=True).encode()).hexdigest()
+
+
 def protection_digest(protected):
     return hashlib.sha256(json.dumps(sorted(protected), ensure_ascii=True).encode()).hexdigest()
 
@@ -214,13 +219,14 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             stop_file is not None and stop_marker(stop_file, pause_parent))
 
     started_at = None
+    scope_id = scope_key(result['job'])
 
     def publish(state, batch, sample=None):
         data = dict(version=1, snapshot=result['job']['snapshot'], digest=result['digest'],
                     updated=clock().isoformat(), state=state, batch=batch, total=len(result['batches']),
                     completed=result['completed_rows'], rows=result['rows'],
                     summary=result.get('summary_available', False),
-                    started=started_at, mode='manual' if manual else 'scheduled')
+                    started=started_at, mode='manual' if manual else 'scheduled', scope=scope_id)
         if sample is not None:
             data['sample'] = sample
         if 'folder' in result:
@@ -236,7 +242,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                 data['saved_round'] = result['saved_round']
             if state == 'reports_complete':
                 data['manifest'] = result['manifest']
-        save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True))
+        save_state(directory / 'queue-status.json', json.dumps(data, ensure_ascii=True, separators=(',', ':')))
 
     def task():
         nonlocal started_at
@@ -383,7 +389,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
     return result
 
 
-def published_summary(source, status_path, now, *, expected, protect_file=None, part=None):
+def published_summary(source, status_path, now, *, expected, protect_file=None, part=None, expected_scope=None):
     """Rebuild only the current completed queue. Never serve a saved HTML file."""
     from audit_report import collect, render_report
     status_raw = read_bounded_file(status_path, 1024, require_stable=True)
@@ -414,6 +420,9 @@ def published_summary(source, status_path, now, *, expected, protect_file=None, 
             or not all(isinstance(s, str) for s in job['groups'] + job['interfaces'])):
         raise ValueError('invalid saved scope')
     result = plan_job(snapshot, job['groups'], *job['interfaces'], Schedule('off'), True, now)
+    if (expected_scope is not None and status.get('scope') != expected_scope
+            or 'scope' in status and status['scope'] != scope_key(result['job'])):
+        raise ValueError('report lists or interfaces do not match')
     if (status['snapshot'] != result['job']['snapshot'] or status['rows'] != result['rows']
             or status['completed'] != result['rows'] or status['total'] != len(result['batches'])
             or status['batch'] != status['total']):
