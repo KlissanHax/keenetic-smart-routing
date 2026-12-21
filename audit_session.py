@@ -8,9 +8,12 @@ from pathlib import Path
 import threading
 
 from audit_queue import execute, load_calendar
-from audit_schedule import Schedule
+from audit_schedule import Schedule, dispatch
 from compare_selected import private_directory, validate_interfaces
 from maintenance_scan import stop_marker
+import domain_session
+
+IDLE = ('ready', 'complete', 'busy', 'site_complete')
 
 
 def utcnow():
@@ -20,7 +23,7 @@ def utcnow():
 class AuditSession:
     """Only the worker calls execute. HTTP can request the fixed job or stop it."""
     def __init__(self, source, directory, groups, first, second, *, calendar=None, protect=None,
-                 clock=utcnow):
+                 clock=utcnow, controls=None):
         self.source = Path(source)
         self.root = Path(directory)
         self.groups = tuple(groups)
@@ -28,12 +31,18 @@ class AuditSession:
         self.calendar = calendar
         self.protect = protect
         self.clock = clock
+        self.controls = domain_session.settings(*controls) if controls else None
+        self.site = self.site_progress = self.site_result = None
+        self.site_limits = {}
+        self.reference_limited = False
         self.schedule = load_calendar(calendar) if calendar else Schedule()
         self.timed = self._plan(False)
         self.manual = self._plan(True)
         if self.manual['job']['snapshot'] != self.timed['job']['snapshot']:
             raise ValueError('snapshot changed during preview')
         binding = ['session-v1', self.manual['digest'], self.timed['digest'], str(self.root.resolve())]
+        if self.controls:
+            binding.append(self.controls)
         self.digest = sha256(json.dumps(binding).encode()).hexdigest()
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -51,6 +60,7 @@ class AuditSession:
 
     def preview(self):
         return dict(session_digest=self.digest, plan=self.timed['job'], manual_allowed=True,
+                    domain_checks=list(self.controls) if self.controls else None,
                     protected_count=self.timed['protected_count'], save_rounds=True,
                     rows=self.timed['rows'], parts=len(self.timed['batches']),
                     maximum_comparisons=self.timed['maximum_comparisons'],
@@ -100,13 +110,26 @@ class AuditSession:
         with self.lock:
             return self.state, self.revision, self.next_slot
 
-    def request(self, action, revision):
+    def request(self, action, revision, name=None):
         with self.lock:
             if self.revision != revision or self.shutdown.is_set():
                 return False
-            if action == 'run' and self.state in ('ready', 'complete', 'busy'):
+            if action in ('run', 'site') and self.state in IDLE:
+                if action == 'site':
+                    if not self.controls or self.reference_limited:
+                        return False
+                    try:
+                        name = domain_session.site_name(name, self.controls[0])
+                    except ValueError:
+                        return False
+                    if name in self.site_limits:
+                        until = self.site_limits[name]
+                        if until is None or self.clock() < until:
+                            return False
+                self.site = name if action == 'site' else None
+                self.site_progress = None
                 self._change('requested')
-            elif action == 'stop' and self.state in ('requested', 'running', 'ready', 'complete', 'busy'):
+            elif action == 'stop' and self.state in ('requested', 'running') + IDLE:
                 self.cancel.set()
                 self._change('stopping')
             else:
@@ -135,14 +158,35 @@ class AuditSession:
             else:
                 self._change('running')
             self.next_slot = self.schedule.next_after(now)
-        plan = self.manual if manual else self.timed
-        result = self._plan(manual, expected=plan['digest'], cancelled=self.cancel.is_set)
+            name = self.site if manual else None
+        site_result = None
+        try:
+            if name:
+                def check():
+                    nonlocal site_result
+                    if self._plan(True)['digest'] != self.manual['digest']:
+                        raise ValueError('review inputs changed')
+                    site_result = domain_session.measure(self, name)
+                result = dispatch(self.schedule, self.root, check, manual=True, clock=self.clock)
+            else:
+                plan = self.manual if manual else self.timed
+                result = self._plan(manual, expected=plan['digest'], cancelled=self.cancel.is_set)
+        except InterruptedError:
+            if not self.cancel.is_set():
+                raise
+            result = {'started': False}
         with self.lock:
             self.next_slot = self.schedule.next_after(self.clock())
             if self.cancel.is_set():
                 self._change('stopped')
                 return False
-            if result['started']:
+            self.site_progress = None
+            if site_result:
+                self.site_result = site_result
+                self.reference_limited = site_result['reason'] == 'reference_limited'
+                self.site_limits[name] = None if site_result['reason'] == 'limited' else site_result['retry_after']
+                self._change('site_complete')
+            elif result['started']:
                 if result['outcome'] != 'reports_complete':
                     self._change('halted')
                     return False
@@ -172,9 +216,18 @@ def panel(session, fingerprint):
               'stopping': 'Останавливаем проверку и расписание',
               'stopped': 'Проверка и расписание остановлены',
               'complete': 'Проход завершён', 'busy': 'Запуск пропущен. Очередь была занята.',
+              'site_complete': 'Проверка отдельного домена завершена',
               'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
               'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
     text = '<section><h2>Проверка выбранных списков</h2><p>' + labels[state] + '</p>'
+    with session.lock:
+        progress, result = session.site_progress, session.site_result
+    if progress and state == 'running':
+        name, stage, index = progress
+        label = 'Ожидание перед раундом' if stage == 'waiting' else 'Раунд'
+        text += f'<p><code>{escape(name)}</code> · {label} {index} из 3.</p>'
+    if result:
+        text += domain_session.summary(result, session.clock())
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
     if state in ('stopped', 'halted', 'failed', 'stopping'):
         return text + '<p>Для нового запуска потребуется заново открыть сеанс из терминала.</p></section>'
@@ -182,6 +235,6 @@ def panel(session, fingerprint):
         text += '<p>Ближайшее время по календарю · ' + escape(due.isoformat()) + '. Занятые минуты пропускаются.</p>'
     else:
         text += '<p>Регулярные проверки отключены.</p>'
-    if state in ('ready', 'complete', 'busy'):
+    if state in IDLE:
         text += '<a href="/session-run">Проверить сейчас</a> · '
     return text + '<a href="/session-stop">Остановить сеанс</a> · <a href="/maintenance">Обновить</a></section>'

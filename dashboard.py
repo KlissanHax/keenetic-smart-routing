@@ -1264,9 +1264,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, CONTROL_STYLE + '<h1>Очередь недоступна</h1><a href="/">К панели</a>')
         nonce = secrets.token_urlsafe(32)
         self.server.pending_selection = nonce
+        note = ('После предпросмотра можно отдельно подтвердить проверку по сети. '
+                if self.server.audit_session and self.server.audit_session.controls
+                else 'Пока доступен только предварительный просмотр. ')
         return self.reply(200, CONTROL_STYLE + '<h1>Ввести домен вручную</h1>' + self.control_notice() +
-                          '<p>Пока доступен только предварительный просмотр. Проверка по сети и добавление '
-                          'в роутер этой формой не выполняются. .ru и .onion исключены.</p>'
+                          '<p>' + note + 'Эта форма не меняет роутер. .ru и .onion исключены.</p>'
                           '<form method="post" action="/selection"><input type="hidden" name="token" value="' + nonce + '">'
                           '<p><label>Домен: <input name="manual_domain" maxlength="253" autocomplete="off" required></label></p>'
                           '<p><label>Предполагаемый лимит списка (необязательно): '
@@ -1726,6 +1728,40 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
             return self.reply(503, CONTROL_STYLE + '<h1>DNS-ответы недоступны или несопоставимы</h1><a href="/">К панели</a>')
 
+    def site_offer(self, name):
+        session = self.server.audit_session
+        if not session or not session.controls or self.server.demo_mode:
+            return ''
+        from audit_session import IDLE
+        from domain_session import site_name
+        reference = session.controls[0]
+        try:
+            name = site_name(name, reference)
+        except ValueError:
+            return '<p>Для сравнения нужен другой контрольный домен.</p>'
+        state, revision, _ = session.view()
+        if state not in IDLE:
+            return '<a href="/maintenance">Проверить состояние сеанса</a>'
+        with session.lock:
+            if session.reference_limited:
+                return '<p>Контрольный сайт попросил сократить частоту запросов. Новая проверка недоступна.</p>'
+            if name in session.site_limits:
+                until = session.site_limits[name]
+                if until is None:
+                    return '<p>Сайт ограничил запросы. Повторная проверка в этом сеансе недоступна.</p>'
+                if session.clock() < until:
+                    return '<p>Повторная проверка доступна с ' + escape(until.isoformat(timespec='seconds')) + '.</p>'
+        token = secrets.token_urlsafe(32)
+        self.server.session_confirmations['site'] = (token, time.monotonic(), session, revision, name)
+        return ('<section><h2>Проверить один домен</h2><p><code>' + escape(name) +
+                '</code> · контрольный сайт <code>' + escape(reference) + '</code>.</p>'
+                '<p>После подтверждения сканер отправит HTTPS-запросы через ' +
+                escape(session.first) + ' и ' + escape(session.second) +
+                '. Для сверки выходов используется api.ipify.org. До трёх раундов с интервалами от пяти минут. '
+                'Отчёт с сетевыми адресами сохранится в папке сеанса. Список VPN не изменится.</p>'
+                '<form method="post" action="/session-site"><input type="hidden" name="token" value="' +
+                token + '"><button>Подтвердить проверку домена</button></form></section>')
+
     def session_action(self, action, form=None):
         session = self.server.audit_session
         if session is None or self.server.demo_mode:
@@ -1739,10 +1775,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, CONTROL_STYLE + '<p>Откройте подтверждение заново.</p>' + back)
             del self.server.session_confirmations[action]
             if (not 0 <= time.monotonic() - pending[1] <= 120 or pending[2] is not session
-                    or not session.request(action, pending[3])):
-                return self.reply(409, CONTROL_STYLE + '<p>Состояние изменилось или подтверждение устарело.</p>' + back)
+                    or not session.request(action, pending[3], *pending[4:])):
+                return self.reply(409, CONTROL_STYLE + '<p>Состояние изменилось, подтверждение устарело или действует пауза после проверки.</p>' + back)
             return self.reply(202, CONTROL_STYLE + '<p>Запрос принят. Проверьте состояние в ревизии.</p>' + back)
-        if state not in ('ready', 'busy', 'complete') and not (action == 'stop' and state in ('running', 'requested')):
+        from audit_session import IDLE
+        if state not in IDLE and not (action == 'stop' and state in ('running', 'requested')):
             return self.reply(409, CONTROL_STYLE + '<p>Действие сейчас недоступно.</p>' + back)
         token = secrets.token_urlsafe(32)
         self.server.session_confirmations[action] = (token, time.monotonic(), session, revision)
@@ -2154,7 +2191,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(405, 'Read-only demo')
         if self.path == '/selection':
             return self.do_selection()
-        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop'):
+        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop', '/session-site'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -2177,7 +2214,7 @@ class Handler(BaseHTTPRequestHandler):
                              keep_blank_values=self.path == '/decisions')
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
-        if self.path in ('/session-run', '/session-stop'):
+        if self.path in ('/session-run', '/session-stop', '/session-site'):
             return self.session_action(self.path[9:], form)
         if self.path == '/decisions':
             values = dict(form)
@@ -2664,6 +2701,7 @@ class Handler(BaseHTTPRequestHandler):
                           + ('<p>' + escape(confirmation_warning) + '</p>' if confirmation_warning else '')
                           + ('<p>' + escape(response_warning) + '</p>' if response_warning else '')
                           + ('<p>В выборе есть пассивные DNS-ошибки: они не подтверждают блокировку.</p>' if passive_names else '') +
+                          (self.site_offer(manual) if manual and len(selected) == 1 else '') +
                           ('<p>Домен введён вручную: наблюдение или блокировка не подтверждены.</p>'
                            '<details><summary>Проверить ошибку DNS</summary>'
                            '<p>Если браузер не находит адрес сайта, начните со сравнения DNS. '
@@ -2674,7 +2712,7 @@ class Handler(BaseHTTPRequestHandler):
                            '--panel-identity UID GID</code><p>Для трёх раундов добавьте --repeat. '
                            'Передайте отчёт панели через --dns-result comparison.json.</p></details>'
                            '<details><summary>Как проверить этот сайт до добавления?</summary>'
-                           '<p>Панель пока только показывает инструкцию. На роутере замените WAN_IF и VPN_IF '
+                           '<p>Для проверки из терминала замените WAN_IF и VPN_IF '
                            'именами прямого и VPN-интерфейсов, UID и GID — номерами непривилегированного '
                            'пользователя и группы. Выберите доступный контрольный сайт вместо check.example '
                            'и новое имя файла для результата.</p><code style="overflow-wrap:anywhere">'
@@ -2731,6 +2769,8 @@ def main():
     parser.add_argument('--audit-session', nargs=3, metavar=('DIRECTORY', 'FIRST', 'SECOND'),
                         help='preview a fixed manual and calendar session, without starting it')
     parser.add_argument('--enable-session', metavar='DIGEST', help='allow active checks for a pinned session')
+    parser.add_argument('--domain-checks', nargs=2, metavar=('REFERENCE', 'CONTEXT'),
+                        help='opt in to confirmed individual public site checks in an audit session')
     parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
     parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
@@ -2791,8 +2831,8 @@ def main():
         except (ValueError, TypeError, OSError, OverflowError, RecursionError):
             parser.error('invalid review sequence or incompatible reports')
     session = None
-    if args.enable_session is not None and not args.audit_session:
-        parser.error('--enable-session requires --audit-session')
+    if (args.enable_session is not None or args.domain_checks) and not args.audit_session:
+        parser.error('--enable-session and --domain-checks require --audit-session')
     if args.audit_session:
         if not sequence or args.sequence_report or args.queue_status or args.maintenance_stop_file:
             parser.error('session requires --inventory-full and --sequence-group without external queue status, pause or sequence reports')
@@ -2800,7 +2840,7 @@ def main():
         directory, first, second = args.audit_session
         try:
             session = AuditSession(args.inventory_full, directory, args.sequence_group, first, second,
-                                   calendar=args.schedule_file, protect=args.protect_file)
+                                   calendar=args.schedule_file, protect=args.protect_file, controls=args.domain_checks)
             if args.enable_session is None:
                 print(json.dumps(session.preview(), indent=2))
                 return

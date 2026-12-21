@@ -9,7 +9,7 @@ from inventory_diff import read_bounded_file
 
 BUNDLE_FILES = (
     "examples/review.html",
-    "audit_queue.py", "audit_report.py", "audit_schedule.py", "audit_session.py", "cleanup_review.py", "save_guard.py", "persistence_check.py",
+    "audit_queue.py", "audit_report.py", "audit_schedule.py", "audit_session.py", "domain_session.py", "cleanup_review.py", "save_guard.py", "persistence_check.py",
     "README.md", "START-HERE.html", "Start-Demo.cmd", "ROADMAP.md", "STATUS.md", "KEENETIC_ROUTING.md", "HOW_IT_WORKS_RU.md", "examples/demo-queue.json",
     "backup_evidence.py", "build_bundle.py", "chunk_selection.py", "compare.py", "compare_selected.py", "comparison_store.py", "confirmation.py", "confirmation_history.py", "confirmation_runner.py", "conntrack_delta.py", "conntrack_hint.py", "dashboard.py", "demo_dashboard.py", "demo_cases.py", "diagnose.py", "dns_answers.py", "dns_compare.py", "dns_report.py", "dns_reply.py", "dns_match.py", "dns_overlap.py", "domain_policy.py", "emergency_stop.py", "export_selection.py",
     "fqdn_runtime.py", "interface_compare.py", "inventory_diff.py", "inventory_audit.py", "import_plan.py", "keenetic_inventory.py", "maintenance_scan.py", "managed_group_guard.py", "manual_apply.py", "mutation_audit.py", "observer.py", "offline_smoke.py", "passive_review.py", "private_file.py", "process_hint.py", "process_identity.py",

@@ -51,12 +51,84 @@ class SessionTests(unittest.TestCase):
         return run(plan, first, second, **options, probe=probe, sleep=sleep,
                    clock=lambda: self.now.timestamp(), utcnow=lambda: self.now)
 
-    def session(self, timed=False):
+    def session(self, timed=False, controls=None):
         session = AuditSession(self.source, self.root, ['vpn'], 'wan', 'vpn',
-                               calendar=self.calendar if timed else None, clock=lambda: self.now)
+                               calendar=self.calendar if timed else None, clock=lambda: self.now, controls=controls)
         session.arm(session.digest)
         self.addCleanup(session.close)
         return session
+
+    def test_domain_checks_require_explicit_plan_and_separate_reference(self):
+        manual = self.session()
+        active = self.session(controls=('ref.example', 'home'))
+        self.assertFalse(manual.request('site', 0, 'example.org'))
+        self.assertNotEqual(manual.digest, active.digest)
+        for name in ('foo.ru', 'test.onion', '127.0.0.1', 'a.ref.example', 'host.lan', 'https://x.example'):
+            self.assertFalse(active.request('site', 0, name))
+        self.assertTrue(active.request('site', 0, 'EXAMPLE.org.'))
+        self.assertFalse(active.request('run', 1))
+        self.assertTrue(active.request('stop', 1))
+        self.assertFalse(active.tick())
+        self.assertFalse(list(self.root.glob('site-*.json')))
+
+    def check_site(self, responses, control=200):
+        from confirmation_runner import run_controlled
+        s = self.session(controls=('ref.example', 'home'))
+        def fake_probe(name, first, second):
+            reference = name == 'ref.example'
+            self.calls.append(name)
+            direct = control if reference else responses.pop(0)
+            attempt = dict(error=direct) if isinstance(direct, str) else dict(http_status=direct)
+            return dict(domain=name, started_at=self.now.isoformat(), automatic_route_change=False,
+                        target_address='1.1.1.1' if reference else '8.8.8.8', egress_distinct=True,
+                        observations=[dict(interface=first, egress_stable=True, attempts=[attempt]),
+                                      dict(interface=second, egress_stable=True, attempts=[dict(http_status=200)])])
+        def fake_run(*args, **kwargs):
+            def wait(seconds):
+                self.now += timedelta(seconds=seconds)
+            kwargs.update(sleep=wait, clock=lambda: self.now.timestamp())
+            return run_controlled(*args, **kwargs)
+        with patch('domain_session.run_controlled', side_effect=fake_run), \
+                patch('domain_session.bounded_measure', side_effect=fake_probe), \
+                patch('confirmation_runner.validate_interfaces'):
+            self.assertTrue(s.request('site', 0, 'news.example'))
+            self.assertTrue(s.tick())
+        self.assertEqual(s.view()[0], 'site_complete')
+        data = json.loads((self.root/s.site_result['filename']).read_bytes())
+        self.assertFalse(data['network_changes'])
+        self.assertFalse(data['automatically_approved'])
+        self.assertFalse(s.request('site', s.view()[1], 'news.example'))
+        self.assertFalse((self.root / 'queue-status.json').exists())
+        return s
+
+    def test_single_site_requires_stable_difference_and_controls(self):
+        s = self.check_site(['TimeoutError'] * 3)
+        self.assertEqual(self.calls, ['news.example', 'ref.example'] * 3)
+        self.assertEqual(s.site_result['reason'], 'review')
+        fp = s.manual['job']['snapshot']
+        self.assertIn('Можно рассмотреть', panel(s, fp))
+        self.now += timedelta(minutes=11)
+        self.assertIn('Срок проверки', panel(s, fp))
+
+    def test_site_recovers_or_control_fails_or_denial_is_http(self):
+        self.assertEqual(self.check_site(['TimeoutError', 200]).site_result['reason'], 'answered')
+        self.assertEqual(self.check_site(['TimeoutError'], 503).site_result['reason'], 'control')
+        self.assertEqual(self.check_site([403] * 3).site_result['reason'], 'http_policy_review')
+        limited = self.check_site([429])
+        self.assertEqual(limited.site_result['reason'], 'limited')
+        self.now += timedelta(hours=2)
+        self.assertFalse(limited.request('site', limited.view()[1], 'news.example'))
+        limited = self.check_site(['TimeoutError'], 429)
+        self.assertEqual(limited.site_result['reason'], 'reference_limited')
+        self.assertFalse(limited.request('site', limited.view()[1], 'another.example'))
+
+    def test_site_already_covered_by_snapshot_cannot_be_proposed(self):
+        content = json.loads(self.source.read_bytes())
+        content['groups'][0]['entries'].append('news.example')
+        self.source.write_text(json.dumps(content))
+        s = self.check_site(['TimeoutError'] * 3)
+        self.assertEqual(s.site_result['reason'], 'overlap')
+        self.assertNotIn('Можно рассмотреть', panel(s, s.manual['job']['snapshot']))
 
     def test_preview_cli_does_not_open_a_panel_or_write(self):
         path = Path(__file__).resolve().parents[1] / 'dashboard.py'

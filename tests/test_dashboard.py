@@ -22,6 +22,40 @@ def decision_token(page):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_domain_session_confirmed_name_cannot_be_substituted(self):
+        from audit_session import AuditSession
+        from demo_dashboard import demo_files
+        root = Path(self.temp.name)
+        root.chmod(0o700)
+        inventory, _ = demo_files(root, datetime.now(timezone.utc))
+        self.server.inventory_full_path = inventory
+        s = AuditSession(inventory, root, ['demo-1'], 'wan', 'vpn', controls=('ref.example', 'home'))
+        with patch('audit_session.validate_interfaces'):
+            s.arm(s.digest)
+        self.server.audit_session = s
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        def candidate(name):
+            token = decision_token(self.request(path='/manual')[2])
+            return self.request('POST', '/selection', headers=headers,
+                                body='token=' + token + '&manual_domain=' + name)
+        def post(data):
+            return self.request('POST', '/session-site', headers=headers, body=data)[0]
+        self.assertEqual(candidate('example.ru')[0], 400)
+        self.assertNotIn('/session-site', candidate('a.ref.example')[2])
+        code, _, page = candidate('Case.example')
+        self.assertEqual(code, 200)
+        self.assertIn('Подтвердить проверку домена', page)
+        self.assertEqual(s.view()[0], 'ready')
+        form = 'token=' + decision_token(page)
+        self.assertEqual(post(form+'&name=other.example'), 400)
+        self.assertEqual(post(form), 202)
+        self.assertEqual(post(form), 403)
+        self.assertEqual(s.site, 'case.example')
+        self.assertNotIn('/session-site', candidate('other.example')[2])
+        self.assertEqual(s.site, 'case.example')
+        s.close()
+
     def test_pinned_session_from_http_to_download_without_external_requests(self):
         from audit_session import AuditSession
         from audit_queue import execute
@@ -871,7 +905,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('/manual', self.request()[2])
         code, _, page = self.request(path='/manual')
         self.assertEqual(code, 200)
-        self.assertIn('добавление в роутер этой формой не выполняются', page)
+        self.assertIn('Эта форма не меняет роутер', page)
+        self.assertIn('только предварительный просмотр', page)
         headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
                    'Content-Type': 'application/x-www-form-urlencoded'}
         token = self.server.pending_selection
@@ -880,6 +915,7 @@ class DashboardTests(unittest.TestCase):
                                      body='token=' + token + '&manual_domain=example.com')
         self.assertEqual(code, 200)
         self.assertIn('example.com', page)
+        self.assertNotIn('/session-site', page)
         self.assertEqual(self.queue.read_bytes(), before)
         self.request(path='/manual')
         token = self.server.pending_selection
