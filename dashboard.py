@@ -1794,7 +1794,7 @@ class Handler(BaseHTTPRequestHandler):
         if not session or not session.controls or self.server.demo_mode:
             return ''
         from audit_session import IDLE
-        from domain_session import site_name
+        from domain_session import archive_full, site_name
         reference = session.controls[0]
         try:
             name = site_name(name, reference)
@@ -1803,6 +1803,8 @@ class Handler(BaseHTTPRequestHandler):
         state, revision, _ = session.view()
         if state not in IDLE:
             return '<a href="/maintenance">Проверить состояние сеанса</a>'
+        if archive_full(session.root):
+            return '<p>Архив проверок доменов заполнен. <a href="/maintenance">Как освободить место</a></p>'
         with session.lock:
             if session.reference_limited:
                 return '<p>Контрольный сайт попросил сократить частоту запросов. Новая проверка недоступна.</p>'

@@ -15,7 +15,7 @@ from maintenance_scan import stop_marker
 from trial_preflight import binding_check
 import domain_session
 
-IDLE = ('ready', 'complete', 'busy', 'site_complete')
+IDLE = ('ready', 'complete', 'busy', 'site_complete', 'site_full')
 
 
 class BindingUnavailable(ValueError):
@@ -156,7 +156,7 @@ class AuditSession:
                 return False
             if action in ('run', 'site'):
                 if action == 'site':
-                    if not self.controls or self.reference_limited:
+                    if not self.controls or self.reference_limited or domain_session.archive_full(self.root):
                         return False
                     try:
                         name = domain_session.site_name(name, self.controls[0])
@@ -236,6 +236,9 @@ class AuditSession:
                             or self._plan(True)['digest'] != self.manual['digest']
                             or resume['digest'] != resume_digest(self.manual['digest'], result['folder'], result['manifest'])):
                         raise ValueError('pause inputs changed')
+        except domain_session.SiteArchiveFull:
+            # Another job may have filled the archive since confirmation.
+            result = {'started': False, 'action': 'site_full'}
         except InterruptedError:
             if not self.cancel.is_set() and not self.binding_lost:
                 raise
@@ -258,6 +261,8 @@ class AuditSession:
                 self.reference_limited = site_result['reason'] == 'reference_limited'
                 self.site_limits[name] = None if site_result['reason'] == 'limited' else site_result['retry_after']
                 self._change('site_complete')
+            elif result.get('action') == 'site_full':
+                self._change('site_full')
             elif result['started']:
                 if result['outcome'] != 'reports_complete':
                     self._change('halted')
@@ -294,6 +299,7 @@ def panel(session, fingerprint):
               'stopped': 'Проверка и расписание остановлены',
               'complete': 'Проход завершён', 'busy': 'Запуск пропущен. Очередь была занята.',
               'site_complete': 'Проверка отдельного домена завершена',
+              'site_full': 'Проверка домена пропущена. Архив отдельных проверок был заполнен.',
               'binding_lost': 'Сеанс остановлен. У одного из подключений нет IPv4 или недоступна привязка. Проверьте оба интерфейса и права пользователя.',
               'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
               'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
@@ -309,6 +315,9 @@ def panel(session, fingerprint):
         text += '</p>'
     if result:
         text += domain_session.summary(result, session.clock())
+    if session.controls and domain_session.archive_full(session.root):
+        text += ('<p>В папке сеанса уже 32 отчёта отдельных проверок. Перенесите старые файлы '
+                 '<code>site-*.json</code> в закрытый архив. Ревизия списков доступна отдельно.</p>')
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
     if state in ('stopped', 'halted', 'failed', 'stopping', 'binding_lost'):
         return text + '<p>Для нового запуска потребуется заново открыть сеанс из терминала.</p></section>'

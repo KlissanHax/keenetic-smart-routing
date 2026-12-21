@@ -17,6 +17,14 @@ from private_file import write_private_new
 from rule_review import CoverageIndex
 
 
+class SiteArchiveFull(ValueError):
+    """Only site checks need space in this archive."""
+
+
+def archive_full(directory):
+    return any(index >= 32 for index, _ in enumerate(directory.glob('site-*.json'), 1))
+
+
 def settings(reference, context):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', context):
         raise ValueError('invalid network label')
@@ -89,8 +97,8 @@ def round_notes(data):
 def measure(session, name):
     ref, context = session.controls
     site_name(name, ref)
-    if sum(1 for _ in session.root.glob('site-*.json')) >= 32:
-        raise ValueError('archive full')
+    if archive_full(session.root):
+        raise SiteArchiveFull('archive full')
 
     earliest = None
 

@@ -153,6 +153,24 @@ class SessionTests(unittest.TestCase):
         self.assertIn('вход в голосовой канал', page)
         self.assertNotIn('Добавление в VPN пока не нужно', page)
 
+    def test_site_archive_can_fill_after_confirmation_without_losing_calendar(self):
+        session = self.session(timed=True, controls=('ref.example', 'home'))
+        self.assertTrue(session.request('site', 0, 'news.example'))
+        for index in range(32):
+            (self.root / f'site-{index}.json').write_bytes(b'old')
+        with patch('domain_session.bounded_measure', side_effect=AssertionError):
+            self.assertTrue(session.tick())
+        self.assertEqual(session.view()[0], 'site_full')
+        self.assertIn('32 отчёта', panel(session, session.manual['job']['snapshot']))
+        self.assertFalse(session.request('site', session.view()[1], 'news.example'))
+        self.now += timedelta(minutes=1)
+        self.assertTrue(session.tick())
+        self.assertEqual(session.view()[0], 'complete')
+        self.assertEqual(self.calls, ['example.com'] * 3)
+        self.assertEqual([p.read_bytes() for p in self.root.glob('site-*.json')], [b'old'] * 32)
+        (self.root / 'site-0.json').rename(self.root / 'archived.json')
+        self.assertTrue(session.request('site', session.view()[1], 'news.example'))
+
     def test_site_recovers_or_control_fails_or_denial_is_http(self):
         s = self.check_site(['TimeoutError', 200])
         self.assertEqual(s.site_result['reason'], 'recovered')
