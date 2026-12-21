@@ -359,6 +359,23 @@ class QueueTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.job(manual=True, resume=final['folder'])
 
+    def test_second_pause_during_copy_preserves_unfinished_batch(self):
+        prior = self.interrupted(4)
+        plan = self.job(manual=True, resume=prior)
+        def copied():
+            return any(path.parent.name != prior for path in self.root.glob('audit-*/batch-01.json'))
+        paused = self.job(plan['digest'], manual=True, resume=prior, cancelled=copied)
+        self.assertEqual(paused['outcome'], 'stopped')
+        self.assertEqual(paused['folder'], prior)
+        status = json.loads((self.root / 'queue-status.json').read_bytes())
+        self.assertTrue(status['checkpoint'])
+        self.assertEqual(status['folder'], prior)
+        self.assertEqual(list(self.root.glob('audit-*/')), [self.root / prior])
+        self.assertEqual(len(self.calls), 4)
+        final = self.job(plan['digest'], manual=True, resume=status['folder'])
+        self.assertEqual(final['outcome'], 'reports_complete')
+        self.assertEqual(len(self.calls), 6)
+
     def test_resume_blocks_mismatch_and_old_data(self):
         prior = self.interrupted(2)
         for name in ('../' + prior, str(self.root / prior)):

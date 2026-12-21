@@ -286,8 +286,17 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             result['manifest'] = hashlib.sha256(text.encode('ascii')).hexdigest()
             result['checkpoint'] = True
         if resume is not None:
+            def pause_copy():
+                # The original includes the unfinished batch. Drop only the
+                # copies created here, before publishing a new checkpoint.
+                for copied in reports:
+                    copied.unlink()
+                output.rmdir()
+                result.update(folder=resume, checkpoint=True, manifest=revision, position=len(parts))
+
             for index, digest in enumerate(parts, 1):
                 if stopping():
+                    pause_copy()
                     return
                 if shutil.disk_usage(directory).free < MAX_REPORT_BYTES + 8 * 1024 * 1024:
                     result['outcome'] = 'low_disk_space'
@@ -298,13 +307,16 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                 previous_end = _time(json.loads(raw)['created_at'])
                 reports.append(path)
                 digests.append(digest)
-            if digests:
-                remember()
         for index, batch in enumerate(result['batches'], 1):
             if index <= len(reports):
                 continue
             if stopping():
+                if resume is not None and not result['position']:
+                    pause_copy()
+                    return
                 break
+            if resume is not None and not result['position'] and digests:
+                remember()
             if shutil.disk_usage(directory).free < MAX_REPORT_BYTES + 8 * 1024 * 1024:
                 result['outcome'] = 'low_disk_space'
                 break
