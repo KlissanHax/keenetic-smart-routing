@@ -22,6 +22,101 @@ def decision_token(page):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_pinned_session_from_http_to_download_without_external_requests(self):
+        from audit_session import AuditSession
+        from audit_queue import execute
+        from demo_dashboard import demo_files
+        from maintenance_scan import run
+        root = Path(self.temp.name)
+        root.chmod(0o700)
+        now = datetime.now(timezone.utc) - timedelta(hours=1)
+        inventory, _ = demo_files(root, now)
+        self.server.inventory_full_path = inventory
+        self.server.queue_status_path = root / 'queue-status.json'
+        self.server.queue_reports = True
+        calls = []
+        done = threading.Event()
+        def worker(plan, first, second, **options):
+            def sleep(seconds):
+                nonlocal now
+                now += timedelta(seconds=seconds)
+            def probe(name, *args, **kwargs):
+                calls.append(name)
+                return dict(domain=name, started_at=now.isoformat(), target_address='8.8.8.8',
+                            automatic_route_change=False, egress_distinct=True,
+                            observations=[dict(interface=i, egress_stable=True, attempts=[dict(http_status=200)])
+                                          for i in [first, second]])
+            return run(plan, first, second, **options, probe=probe, sleep=sleep,
+                       clock=lambda: now.timestamp(), utcnow=lambda: now)
+        def synthetic(*args, **kwargs):
+            result = execute(*args, **kwargs, worker=worker)
+            if result['started']:
+                done.set()
+            return result
+        with patch('audit_session.validate_interfaces'), patch('audit_queue.validate_interfaces'), \
+                patch('maintenance_scan.validate_interfaces'), patch('audit_queue.print_progress'), \
+                patch('audit_session.execute', side_effect=synthetic), patch('subprocess.Popen', side_effect=AssertionError):
+            s = AuditSession(inventory, root, ['demo-1', 'demo-2'], 'wan', 'vpn', clock=lambda: now)
+            s.arm(s.digest)
+            self.server.audit_session = s
+            s.start()
+            try:
+                token = decision_token(self.request(path='/session-run')[2])
+                self.assertEqual(calls, [])
+                headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                           'Content-Type': 'application/x-www-form-urlencoded'}
+                self.assertEqual(self.request('POST','/session-run',headers=headers,body='token='+token)[0], 202)
+                self.assertTrue(done.wait(8), s.view())
+                page = self.request(path='/maintenance')[2]
+                url = re.search(r'href="(/queue-report/[a-f0-9]+)"', page).group(1)
+                code, _, report = self.request(path=url)
+                self.assertEqual(code, 200)
+                self.assertIn('Разных доменов — 5', report)
+                self.assertEqual(len(calls), 18)
+                self.assertNotIn('direct.example.ru', calls)
+            finally:
+                s.close()
+            self.assertFalse(s.thread.is_alive())
+
+    def test_explicit_session_requires_a_matching_form_and_fresh_revision(self):
+        from audit_session import AuditSession
+        from demo_dashboard import demo_files
+        root = Path(self.temp.name)
+        root.chmod(0o700)
+        inventory, _ = demo_files(root, datetime.now(timezone.utc))
+        self.server.inventory_full_path = inventory
+        self.assertEqual(self.request(path='/session-run')[0], 404)
+        session = AuditSession(inventory, root, ['demo-1'], 'wan', 'vpn')
+        with patch('audit_session.validate_interfaces'):
+            session.arm(session.digest)
+        self.server.audit_session = session
+        self.assertIn('Проверить сейчас', self.request(path='/maintenance')[2])
+        self.assertEqual(self.request(path='/session-run?x=1')[0], 404)
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+        def form(path):
+            code, _, page = self.request(path=path)
+            self.assertEqual(code, 200)
+            return 'token=' + decision_token(page)
+        def submit(path, body):
+            return self.request('POST', path, headers=headers, body=body)[0]
+        start = form('/session-run')
+        stop = form('/session-stop')
+        self.assertEqual(submit('/session-run', start + '&group=bad'), 400)
+        self.assertEqual(submit('/session-run', stop), 403)
+        self.assertEqual(self.request('POST', '/session-run', body=start)[0], 403)
+        self.assertEqual(session.view()[0], 'ready')
+        self.assertEqual(submit('/session-run', start), 202)
+        self.assertEqual(submit('/session-run', start), 403)
+        self.assertEqual(self.request(path='/session-run')[0], 409)
+        self.assertEqual(submit('/session-stop', stop), 409)
+        self.assertEqual(submit('/session-stop', form('/session-stop')), 202)
+        self.assertFalse(session.tick())
+        self.assertNotIn('href="/session-run"', self.request(path='/maintenance')[2])
+        self.server.demo_mode = True
+        self.assertEqual(self.request(path='/session-stop')[0], 404)
+        self.assertEqual(submit('/session-run', start), 405)
+
     def test_decision_forms_expire_individually_and_are_bounded(self):
         from dashboard import DecisionForms, DECISION_FORM_LIMIT, DECISION_FORM_TTL
         forms = DecisionForms()

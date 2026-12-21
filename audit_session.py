@@ -1,0 +1,187 @@
+"""Foreground, opt-in scheduler for one operator-pinned read-only audit plan."""
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from html import escape
+import json
+import os
+from pathlib import Path
+import threading
+
+from audit_queue import execute, load_calendar
+from audit_schedule import Schedule
+from compare_selected import private_directory, validate_interfaces
+from maintenance_scan import stop_marker
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class AuditSession:
+    """Only the worker calls execute. HTTP can request the fixed job or stop it."""
+    def __init__(self, source, directory, groups, first, second, *, calendar=None, protect=None,
+                 clock=utcnow):
+        self.source = Path(source)
+        self.root = Path(directory)
+        self.groups = tuple(groups)
+        self.first, self.second = first, second
+        self.calendar = calendar
+        self.protect = protect
+        self.clock = clock
+        self.schedule = load_calendar(calendar) if calendar else Schedule()
+        self.timed = self._plan(False)
+        self.manual = self._plan(True)
+        if self.manual['job']['snapshot'] != self.timed['job']['snapshot']:
+            raise ValueError('snapshot changed during preview')
+        binding = ['session-v1', self.manual['digest'], self.timed['digest'], str(self.root.resolve())]
+        self.digest = sha256(json.dumps(binding).encode()).hexdigest()
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.cancel = threading.Event()
+        self.shutdown = threading.Event()
+        self.state = 'preview'
+        self.revision = 0
+        self.next_slot = None
+        self.thread = None
+
+    def _plan(self, manual, **kwargs):
+        return execute(self.source, self.root, list(self.groups), self.first, self.second,
+                       self.schedule, manual=manual, clock=self.clock, protect_file=self.protect,
+                       save_rounds=True, **kwargs)
+
+    def preview(self):
+        return dict(session_digest=self.digest, plan=self.timed['job'], manual_allowed=True,
+                    protected_count=self.timed['protected_count'], save_rounds=True,
+                    rows=self.timed['rows'], parts=len(self.timed['batches']),
+                    maximum_comparisons=self.timed['maximum_comparisons'],
+                    next_planned_local=self.timed['next_planned_local'], network_changes=False,
+                    probes_started=False)
+
+    def _check(self):
+        directory = private_directory(self.root)
+        if (not os.path.samestat(directory.stat(), self.identity)
+                or stop_marker(directory / 'STOP', self.identity)
+                or self.calendar and load_calendar(self.calendar) != self.schedule):
+            raise ValueError('session inputs changed or stopped')
+
+    def arm(self, expected):
+        if self.state != 'preview' or expected != self.digest:
+            raise ValueError('check the session plan')
+        validate_interfaces(self.first, self.second)
+        self.identity = private_directory(self.root).stat()
+        reserved = {(self.root / name).resolve() for name in
+                    ('queue-status.json', 'audit.lock', 'schedule.lock', 'last-slot.utc', 'STOP')}
+        if any(Path(p).resolve() in reserved for p in (self.source, self.calendar, self.protect) if p):
+            raise ValueError('input overlaps session state')
+        self._check()
+        now = self.clock()
+        self.next_slot = self.schedule.next_after(now.replace(second=0, microsecond=0) - timedelta(seconds=1))
+        self.state = 'ready'
+
+    def start(self):
+        if self.thread is not None or self.state != 'ready':
+            raise ValueError('no armed plan')
+        thread = threading.Thread(target=self._loop, name='audit-session')
+        thread.start()
+        self.thread = thread
+
+    def close(self):
+        self.shutdown.set()
+        self.cancel.set()
+        self.wake.set()
+        if self.thread is not None:
+            self.thread.join()
+
+    def _change(self, state):
+        self.state = state
+        self.revision += 1
+
+    def view(self):
+        with self.lock:
+            return self.state, self.revision, self.next_slot
+
+    def request(self, action, revision):
+        with self.lock:
+            if self.revision != revision or self.shutdown.is_set():
+                return False
+            if action == 'run' and self.state in ('ready', 'complete', 'busy'):
+                self._change('requested')
+            elif action == 'stop' and self.state in ('requested', 'running', 'ready', 'complete', 'busy'):
+                self.cancel.set()
+                self._change('stopping')
+            else:
+                return False
+            self.wake.set()
+            return True
+
+    def tick(self):
+        """One serial decision, with no catch-up for a missed minute."""
+        self._check()
+        with self.lock:
+            if self.cancel.is_set():
+                self._change('stopped')
+                return False
+            now = self.clock()
+            manual = self.state == 'requested'
+            if not manual and (not self.next_slot or now < self.next_slot):
+                return True
+            if not manual and now >= self.next_slot.astimezone(timezone.utc) + timedelta(minutes=1):
+                self.next_slot = self.schedule.next_after(now.replace(second=0, microsecond=0) - timedelta(seconds=1))
+                if self.next_slot > now:
+                    return True
+            # A stop dialog opened after a manual request still refers to this run.
+            if manual:
+                self.state = 'running'
+            else:
+                self._change('running')
+            self.next_slot = self.schedule.next_after(now)
+        plan = self.manual if manual else self.timed
+        result = self._plan(manual, expected=plan['digest'], cancelled=self.cancel.is_set)
+        with self.lock:
+            self.next_slot = self.schedule.next_after(self.clock())
+            if self.cancel.is_set():
+                self._change('stopped')
+                return False
+            if result['started']:
+                if result['outcome'] != 'reports_complete':
+                    self._change('halted')
+                    return False
+                self._change('complete')
+            else:
+                self._change('busy' if result['action'] == 'busy' else 'ready')
+            return True
+
+    def _loop(self):
+        try:
+            while not self.shutdown.is_set():
+                self.wake.clear()
+                if not self.tick():
+                    return
+                self.wake.wait(5)
+        except Exception:
+            # Never include paths, input names or raw network errors in the browser.
+            with self.lock:
+                self._change('failed')
+
+
+def panel(session, fingerprint):
+    state, _, due = session.view()
+    if session.manual['job']['snapshot'] != fingerprint:
+        return '<p>Снимок изменён. Подготовьте новый план проверки.</p>'
+    labels = {'ready': 'Готово к запуску', 'requested': 'Запрос принят', 'running': 'Очередь занята',
+              'stopping': 'Останавливаем проверку и расписание',
+              'stopped': 'Проверка и расписание остановлены',
+              'complete': 'Проход завершён', 'busy': 'Запуск пропущен. Очередь была занята.',
+              'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
+              'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
+    text = '<section><h2>Проверка выбранных списков</h2><p>' + labels[state] + '</p>'
+    text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
+    if state in ('stopped', 'halted', 'failed', 'stopping'):
+        return text + '<p>Для нового запуска потребуется заново открыть сеанс из терминала.</p></section>'
+    if due:
+        text += '<p>Ближайшее время по календарю · ' + escape(due.isoformat()) + '. Занятые минуты пропускаются.</p>'
+    else:
+        text += '<p>Регулярные проверки отключены.</p>'
+    if state in ('ready', 'complete', 'busy'):
+        text += '<a href="/session-run">Проверить сейчас</a> · '
+    return text + '<a href="/session-stop">Остановить сеанс</a> · <a href="/maintenance">Обновить</a></section>'

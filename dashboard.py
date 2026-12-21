@@ -1035,6 +1035,8 @@ class Dashboard(HTTPServer):
         self.queue_reports = False
         self.configuration_status_path = None
         self.calendar_path = None
+        self.audit_session = None
+        self.session_confirmations = {}
         self.decision_forms = DecisionForms()
         self.protect_file = None
         self.demo_mode = False
@@ -1455,6 +1457,9 @@ class Handler(BaseHTTPRequestHandler):
                 sequence_html += (preview_html if fingerprint == snapshot['fingerprint'] else
                                   '<p>Снимок изменён. Очередь при запуске панели устарела.</p>')
             recovery, recovery_message = None, ''
+            if self.server.audit_session is not None and not self.server.demo_mode:
+                from audit_session import panel
+                sequence_html = panel(self.server.audit_session, snapshot['fingerprint']) + sequence_html
             if self.server.configuration_status_path is not None:
                 sequence_html += configuration_status(self.server.configuration_status_path, datetime.now(timezone.utc))
             if self.server.queue_status_path is not None:
@@ -1721,6 +1726,42 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
             return self.reply(503, CONTROL_STYLE + '<h1>DNS-ответы недоступны или несопоставимы</h1><a href="/">К панели</a>')
 
+    def session_action(self, action, form=None):
+        session = self.server.audit_session
+        if session is None or self.server.demo_mode:
+            return self.reply(404, 'Unavailable')
+        state, revision, _ = session.view()
+        back = '<p><a href="/maintenance">Вернуться к ревизии</a></p>'
+        if form is not None:
+            pending = self.server.session_confirmations.get(action)
+            if (not pending or len(form) != 1 or form[0][0] != 'token'
+                    or not form[0][1].isascii() or not secrets.compare_digest(pending[0], form[0][1])):
+                return self.reply(403, CONTROL_STYLE + '<p>Откройте подтверждение заново.</p>' + back)
+            del self.server.session_confirmations[action]
+            if (not 0 <= time.monotonic() - pending[1] <= 120 or pending[2] is not session
+                    or not session.request(action, pending[3])):
+                return self.reply(409, CONTROL_STYLE + '<p>Состояние изменилось или подтверждение устарело.</p>' + back)
+            return self.reply(202, CONTROL_STYLE + '<p>Запрос принят. Проверьте состояние в ревизии.</p>' + back)
+        if state not in ('ready', 'busy', 'complete') and not (action == 'stop' and state in ('running', 'requested')):
+            return self.reply(409, CONTROL_STYLE + '<p>Действие сейчас недоступно.</p>' + back)
+        token = secrets.token_urlsafe(32)
+        self.server.session_confirmations[action] = (token, time.monotonic(), session, revision)
+        if action == 'run':
+            title = 'Проверить сейчас'
+            note = ('Списки · ' + escape(', '.join(session.groups)) + '. Интерфейсы · ' +
+                    escape(session.first) + ' и ' + escape(session.second) +
+                    f". До {session.manual['maximum_comparisons']} сравнений. Будут отправлены сетевые запросы "
+                    'к сайтам из снимка. Задание выполняется по одному домену за раз. Маршруты не изменятся.')
+        else:
+            title = 'Остановить сеанс'
+            note = ('Текущий запрос может занять до 45 секунд. Новые проверки по расписанию прекратятся. '
+                    'Чтобы снова разрешить запуски, потребуется перезапустить панель из терминала. '
+                    'Наблюдатель, VPN и DNS продолжат работать независимо.')
+        return self.reply(200, CONTROL_STYLE + '<h1>' + title + '?</h1><p>' + note +
+                          '</p><form method="post" action="/session-' + action +
+                          '"><input type="hidden" name="token" value="' + token + '"><button>' +
+                          title + '</button></form>' + back, referrer_policy='same-origin')
+
     def do_GET(self):
         if not self.valid_host():
             return self.reply(400, "Invalid host")
@@ -1734,6 +1775,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if self.path == '/pause':
             return self.pause_page()
+        if self.path in ('/session-run', '/session-stop'):
+            return self.session_action(self.path[9:])
         decision = re.fullmatch(r'/decisions/([a-f0-9]{64})', self.path)
         if decision and not self.server.demo_mode:
             return self.decisions(decision[1])
@@ -2111,7 +2154,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(405, 'Read-only demo')
         if self.path == '/selection':
             return self.do_selection()
-        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions'):
+        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -2134,6 +2177,8 @@ class Handler(BaseHTTPRequestHandler):
                              keep_blank_values=self.path == '/decisions')
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
+        if self.path in ('/session-run', '/session-stop'):
+            return self.session_action(self.path[9:], form)
         if self.path == '/decisions':
             values = dict(form)
             token = values.pop('token', '')
@@ -2683,6 +2728,9 @@ def main():
                         help='cross-check a removal decision against saved measurements and receipt')
     parser.add_argument('--cleanup-route', help='Keenetic interface corresponding to the Linux VPN device')
     parser.add_argument('--sequence-group', action='append', help='group for ordered review, repeat in order')
+    parser.add_argument('--audit-session', nargs=3, metavar=('DIRECTORY', 'FIRST', 'SECOND'),
+                        help='preview a fixed manual and calendar session, without starting it')
+    parser.add_argument('--enable-session', metavar='DIGEST', help='allow active checks for a pinned session')
     parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
     parser.add_argument('--maintenance-report', type=Path, help='optional saved report of explicit list checks')
     parser.add_argument('--dns-overlap', type=Path, nargs=2, metavar=('FIRST', 'SECOND'), help='two saved DNS answer reports')
@@ -2742,6 +2790,28 @@ def main():
             sequence = sequence_preview(args.inventory_full, args.sequence_group, args.sequence_report or [])
         except (ValueError, TypeError, OSError, OverflowError, RecursionError):
             parser.error('invalid review sequence or incompatible reports')
+    session = None
+    if args.enable_session is not None and not args.audit_session:
+        parser.error('--enable-session requires --audit-session')
+    if args.audit_session:
+        if not sequence or args.sequence_report or args.queue_status or args.maintenance_stop_file:
+            parser.error('session requires --inventory-full and --sequence-group without external queue status, pause or sequence reports')
+        from audit_session import AuditSession
+        directory, first, second = args.audit_session
+        try:
+            session = AuditSession(args.inventory_full, directory, args.sequence_group, first, second,
+                                   calendar=args.schedule_file, protect=args.protect_file)
+            if args.enable_session is None:
+                print(json.dumps(session.preview(), indent=2))
+                return
+            from confirm_change import require_operator
+            require_operator(None)
+            session.arm(args.enable_session)
+        except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+            parser.error('check session plan, private directory, schedule, interfaces and non-root interactive Linux terminal')
+        args.queue_status = session.root / 'queue-status.json'
+        args.queue_reports = True
+        sequence = None
     server = Dashboard(args.queue, args.port, args.log, args.pid, args.from_log, args.refresh, args.comparison_dir, args.inventory_summary, args.inventory_full, args.dns_result, args.dns_answers, args.control_dir, args.inventory_before, args.connection_hint, args.confirmation, args.managed_declaration, args.maintenance_report, args.dns_overlap, args.dns_overlap_resolver, args.connection_delta, args.fqdn_runtime, args.maintenance_stop_file)
     server.required_controls = args.require_controls
     server.addition_result_path = args.addition_result
@@ -2753,6 +2823,7 @@ def main():
     server.configuration_status_path = args.configuration_status
     server.protect_file = args.protect_file
     server.calendar_path = args.schedule_file
+    server.audit_session = session
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
@@ -2761,6 +2832,9 @@ def main():
     print("Session password: " + server.password, flush=True)
     print("Only use on a trusted computer. Stop with Ctrl+C.", flush=True)
     try:
+        if session:
+            print("Audit session: http://127.0.0.1:%d/maintenance" % server.server_port, flush=True)
+            session.start()
         if args.lifetime_seconds:
             serve_bounded(server, args.lifetime_seconds)
         else:
@@ -2769,6 +2843,8 @@ def main():
         pass
     finally:
         server.server_close()
+        if session:
+            session.close()
 
 
 if __name__ == "__main__":
