@@ -94,7 +94,7 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(active.tick())
         self.assertFalse(list(self.root.glob('site-*.json')))
 
-    def check_site(self, responses, control=200):
+    def check_site(self, responses, control=200, name='news.example'):
         from confirmation_runner import run_controlled
         s = self.session(controls=('ref.example', 'home'))
         def fake_probe(name, first, second):
@@ -108,19 +108,22 @@ class SessionTests(unittest.TestCase):
                                       dict(interface=second, egress_stable=True, attempts=[dict(http_status=200)])])
         def fake_run(*args, **kwargs):
             def wait(seconds):
+                page = panel(s, s.manual['job']['snapshot'])
+                self.assertIn('Следующий замер не раньше', page)
+                self.assertNotIn('Можно рассмотреть', page)
                 self.now += timedelta(seconds=seconds)
             kwargs.update(sleep=wait, clock=lambda: self.now.timestamp())
             return run_controlled(*args, **kwargs)
         with patch('domain_session.run_controlled', side_effect=fake_run), \
                 patch('domain_session.bounded_measure', side_effect=fake_probe), \
                 patch('confirmation_runner.validate_interfaces'):
-            self.assertTrue(s.request('site', 0, 'news.example'))
+            self.assertTrue(s.request('site', 0, name))
             self.assertTrue(s.tick())
         self.assertEqual(s.view()[0], 'site_complete')
         data = json.loads((self.root/s.site_result['filename']).read_bytes())
         self.assertFalse(data['network_changes'])
         self.assertFalse(data['automatically_approved'])
-        self.assertFalse(s.request('site', s.view()[1], 'news.example'))
+        self.assertFalse(s.request('site', s.view()[1], name))
         self.assertFalse((self.root / 'queue-status.json').exists())
         return s
 
@@ -129,12 +132,31 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.calls, ['news.example', 'ref.example'] * 3)
         self.assertEqual(s.site_result['reason'], 'review')
         fp = s.manual['job']['snapshot']
-        self.assertIn('Можно рассмотреть', panel(s, fp))
+        page = panel(s, fp)
+        self.assertIn('Можно рассмотреть', page)
+        self.assertIn('Сверьте результат до', page)
+        self.assertIn('Сайт · раунд 3', page)
+        self.assertIn('Контроль · раунд 3', page)
+        self.assertIn('ответа не дождались', page)
+        self.assertNotIn('8.8.8.8', page)
+        self.assertNotIn('1.1.1.1', page)
+        self.assertNotIn('TimeoutError', page)
         self.now += timedelta(minutes=11)
         self.assertIn('Срок проверки', panel(s, fp))
+        self.assertTrue(s.request('site', s.view()[1], 'news.example'))
+        self.assertNotIn('Последняя проверка одного домена', panel(s, fp))
+
+    def test_service_root_success_does_not_claim_voice_is_available(self):
+        s = self.check_site([200], name='discord.com')
+        page = panel(s, s.manual['job']['snapshot'])
+        self.assertEqual(self.calls, ['discord.com'])
+        self.assertIn('вход в голосовой канал', page)
+        self.assertNotIn('Добавление в VPN пока не нужно', page)
 
     def test_site_recovers_or_control_fails_or_denial_is_http(self):
-        self.assertEqual(self.check_site(['TimeoutError', 200]).site_result['reason'], 'answered')
+        s = self.check_site(['TimeoutError', 200])
+        self.assertEqual(s.site_result['reason'], 'recovered')
+        self.assertIn('После сбоя страница снова ответила', panel(s, s.manual['job']['snapshot']))
         self.assertEqual(self.check_site(['TimeoutError'], 503).site_result['reason'], 'control')
         self.assertEqual(self.check_site([403] * 3).site_result['reason'], 'http_policy_review')
         limited = self.check_site([429])

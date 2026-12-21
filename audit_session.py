@@ -167,6 +167,8 @@ class AuditSession:
                         if until is None or self.clock() < until:
                             return False
                 self.site = name if action == 'site' else None
+                if self.site and self.site_result and self.site_result['name'] == self.site:
+                    self.site_result = None
                 self.site_progress = None
                 self.resume_plan = None
                 self._change('requested')
@@ -299,9 +301,12 @@ def panel(session, fingerprint):
     with session.lock:
         progress, result = session.site_progress, session.site_result
     if progress and state == 'running':
-        name, stage, index = progress
+        name, stage, index, earliest = progress
         label = 'Ожидание перед раундом' if stage == 'waiting' else 'Раунд'
-        text += f'<p><code>{escape(name)}</code> · {label} {index} из 3.</p>'
+        text += f'<p><code>{escape(name)}</code> · {label} {index} из 3.'
+        if earliest:
+            text += ' Следующий замер не раньше ' + earliest.strftime('%d.%m.%Y %H:%M:%S UTC') + '.'
+        text += '</p>'
     if result:
         text += domain_session.summary(result, session.clock())
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"

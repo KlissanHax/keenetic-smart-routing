@@ -1,11 +1,12 @@
 """A single, confirmed site check inside the same serial queue as list audits."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from html import escape
 import json
 import re
 import secrets
 
 from confirmation_runner import run_controlled
+from confirmation import _statuses, _visible_errors
 from control_review import review_candidate, DeferredCandidate
 from domain_policy import service_check
 from export_selection import domain_name
@@ -41,6 +42,10 @@ def verdict(data, name, context, first, second, now):
     if any(row.get('egress_distinct') is not True for row in items):
         return 'paths', None
     if data['review']['state'] == 'first_interface_root_responded_latest':
+        if service_check(name):
+            return 'service_answered', None
+        if len(items) > 1:
+            return 'recovered', None
         return 'answered', None
     try:
         result = review_candidate(data, name, context, first, second, now.isoformat())
@@ -53,19 +58,53 @@ def verdict(data, name, context, first, second, now):
     return 'review', result['evidence_deadline_utc']
 
 
+def describe_path(observation):
+    """Keep raw errors, addresses and redirect destinations out of the web page."""
+    if observation.get('egress_stable') is not True:
+        return 'выход не подтверждён'
+    codes = _statuses(observation)
+    if codes:
+        if all(200 <= code < 300 for code in codes):
+            return 'страница ответила'
+        return 'HTTP ' + ', '.join(map(str, sorted(set(codes))))
+    errors = _visible_errors(observation)
+    if errors == ['TimeoutError']:
+        return 'ответа не дождались'
+    if errors == ['ConnectionResetError']:
+        return 'соединение сброшено'
+    if errors and all(error.startswith('SSL') for error in errors):
+        return 'ошибка защищённого соединения'
+    return 'нет однозначного результата'
+
+
+def round_notes(data):
+    lines = []
+    for label, series in (('Сайт', data), ('Контроль', data['control_series'])):
+        for index, row in enumerate(series['comparisons'], 1):
+            first, second = row['observations']
+            lines.append((index, label, describe_path(first), describe_path(second)))
+    return sorted(lines, key=lambda row: row[0])
+
+
 def measure(session, name):
     ref, context = session.controls
     site_name(name, ref)
     if sum(1 for _ in session.root.glob('site-*.json')) >= 32:
         raise ValueError('archive full')
 
+    earliest = None
+
     def probe(*args):
+        nonlocal earliest
         if session.should_stop():
             raise InterruptedError()
         session._check()
         if snapshot_fingerprint(load_snapshot(session.source)) != session.manual['job']['snapshot']:
             raise ValueError('snapshot changed')
-        return bounded_measure(*args)
+        row = bounded_measure(*args)
+        if args[0] == name:
+            earliest = datetime.fromisoformat(row['started_at']).astimezone(timezone.utc) + timedelta(minutes=5)
+        return row
 
     def sleep(seconds):
         if session.cancel.wait(seconds) or session.should_stop():
@@ -73,7 +112,7 @@ def measure(session, name):
 
     def progress(stage, index, total):
         with session.lock:
-            session.site_progress = (name, stage, index)
+            session.site_progress = (name, stage, index, earliest if stage == 'waiting' else None)
 
     data = run_controlled(name, session.first, session.second, control=ref, context_label=context,
                           probe=probe, utcnow=session.clock, sleep=sleep, progress=progress)
@@ -95,7 +134,8 @@ def measure(session, name):
     write_private_new(session.root / filename, payload, sync=True)
     return dict(name=name, reason=reason, expiry=expiry, filename=filename, finished=now,
                 targets=len(data['comparisons']), references=len(data['control_series']['comparisons']),
-                retry_after=now + timedelta(minutes=5))
+                retry_after=now + timedelta(minutes=5), notes=round_notes(data),
+                interfaces=(session.first, session.second))
 
 
 def summary(result, now):
@@ -110,13 +150,27 @@ def summary(result, now):
         'control': 'Контрольный сайт тоже не прошёл проверку. Сначала проверьте соединение.',
         'paths': 'Разные выходы в интернет не подтверждены. Проверьте подключения.',
         'answered': 'При последней проверке главная страница ответила по первому пути. Добавление в VPN пока не нужно.',
+        'recovered': 'После сбоя страница снова ответила по первому пути. Устойчивой разницы нет. Оставьте маршрут без изменений.',
+        'service_answered': 'Главная страница ответила по первому пути. Работа самого сервиса ещё не проверена.',
         'http_policy_review': 'Сайт трижды вернул HTTP 403 или 451. Это может быть политикой сайта. Проверьте вручную.',
         'sensitive_scope_review': 'Нужна проверка функции сервиса и связанных правил. Одной страницы недостаточно.',
         'review': 'Три сбоя на первом пути. Второй путь и контрольный сайт работали. Можно рассмотреть добавление в VPN после сверки пересечений. Причина сбоя не установлена.',
         'expired': 'Срок проверки для предложения истёк. Для решения нужны свежие данные.',
     }.get(reason, 'Данных недостаточно. Проверьте DNS и доступность обоих подключений перед повтором.')
+    advice = service_check(result['name'])
+    if advice:
+        message += ' ' + escape(advice)
+    if reason == 'review':
+        until = datetime.fromisoformat(result['expiry']).astimezone(timezone.utc)
+        message += ' Сверьте результат до ' + until.strftime('%d.%m.%Y %H:%M UTC') + '.'
+    first, second = map(escape, result['interfaces'])
+    details = ''.join(
+        f'<li>{label} · раунд {index}. <code>{first}</code> — {one}. <code>{second}</code> — {two}.</li>'
+        for index, label, one, two in result['notes'])
+    if details:
+        details = '<details><summary>Что показали оба подключения</summary><ul>' + details + '</ul></details>'
     return ('<section><h2>Последняя проверка одного домена</h2><code>' + escape(result['name']) +
-            '</code><p>' + message + '</p><p>Маршруты не изменены.</p>'
+            '</code><p>' + message + '</p>' + details + '<p>Маршруты не изменены.</p>'
             f"<p>Замеров сайта — {result['targets']}, контрольных — {result['references']}. "
             + escape(result['finished'].isoformat(timespec='seconds')) +
             '</p><details><summary>Файл замеров</summary>'
