@@ -9,13 +9,36 @@ import unittest
 from unittest.mock import patch
 
 from audit_schedule import exclusive_run
-from audit_session import AuditSession, panel
+from audit_session import AuditSession, BindingUnavailable, panel, validate_interfaces
 from audit_queue import execute
 from dashboard import schedule_preview
 from maintenance_scan import run
 
 
 class SessionTests(unittest.TestCase):
+    def test_preflight_requires_both_bindings_and_addresses(self):
+        for bound, ready in ((True, False), (False, True), (False, False)):
+            with patch('audit_session.binding_check', return_value=dict(
+                    both_bindings_verified=bound, ready_for_comparison=ready)), self.assertRaises(BindingUnavailable):
+                validate_interfaces('wan', 'vpn')
+
+    def test_lost_interface_stops_before_next_measurement(self):
+        session = self.session()
+        self.assertTrue(session.request('run', 0))
+        def verify(*args):
+            if self.calls:
+                raise BindingUnavailable()
+        with patch('audit_session.validate_interfaces', side_effect=verify), \
+                patch('audit_session.time.monotonic', side_effect=lambda: self.now.timestamp()):
+            self.assertFalse(session.tick())
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(session.view()[0], 'binding_lost')
+        self.assertIn('нет IPv4', panel(session, session.manual['job']['snapshot']))
+        self.assertFalse(session.request('run', session.view()[1]))
+        status = json.loads((self.root / 'queue-status.json').read_bytes())
+        self.assertEqual(status['state'], 'interrupted')
+        self.assertTrue(status['checkpoint'])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

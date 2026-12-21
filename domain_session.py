@@ -60,7 +60,7 @@ def measure(session, name):
         raise ValueError('archive full')
 
     def probe(*args):
-        if session.cancel.is_set():
+        if session.should_stop():
             raise InterruptedError()
         session._check()
         if snapshot_fingerprint(load_snapshot(session.source)) != session.manual['job']['snapshot']:
@@ -68,7 +68,7 @@ def measure(session, name):
         return bounded_measure(*args)
 
     def sleep(seconds):
-        if session.cancel.wait(seconds):
+        if session.cancel.wait(seconds) or session.should_stop():
             raise InterruptedError()
 
     def progress(stage, index, total):
@@ -77,7 +77,7 @@ def measure(session, name):
 
     data = run_controlled(name, session.first, session.second, control=ref, context_label=context,
                           probe=probe, utcnow=session.clock, sleep=sleep, progress=progress)
-    if session.cancel.is_set():
+    if session.should_stop():
         return None
     session._check()
     now = session.clock()

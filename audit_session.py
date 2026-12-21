@@ -6,14 +6,26 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
 
 from audit_queue import execute, load_calendar, resume_digest
 from audit_schedule import Schedule, dispatch
-from compare_selected import private_directory, validate_interfaces
+from compare_selected import private_directory
 from maintenance_scan import stop_marker
+from trial_preflight import binding_check
 import domain_session
 
 IDLE = ('ready', 'complete', 'busy', 'site_complete')
+
+
+class BindingUnavailable(ValueError):
+    """A local interface could not be used, before measuring any website."""
+
+
+def validate_interfaces(first, second):
+    report = binding_check(first, second)
+    if report['both_bindings_verified'] is not True or report['ready_for_comparison'] is not True:
+        raise BindingUnavailable('check both IPv4 interfaces with trial_preflight.py --interfaces')
 
 
 def utcnow():
@@ -50,6 +62,8 @@ class AuditSession:
         self.pause = threading.Event()
         self.resume_plan = None
         self.shutdown = threading.Event()
+        self.binding_lost = False
+        self.next_binding_check = 0
         self.state = 'preview'
         self.revision = 0
         self.next_slot = None
@@ -75,6 +89,19 @@ class AuditSession:
                 or stop_marker(directory / 'STOP', self.identity)
                 or self.calendar and load_calendar(self.calendar) != self.schedule):
             raise ValueError('session inputs changed or stopped')
+
+    def should_stop(self):
+        if self.cancel.is_set() or self.pause.is_set() or self.binding_lost:
+            return True
+        now = time.monotonic()
+        if now >= self.next_binding_check:
+            try:
+                validate_interfaces(self.first, self.second)
+            except BindingUnavailable:
+                self.binding_lost = True
+                return True
+            self.next_binding_check = now + 30
+        return False
 
     def arm(self, expected):
         if self.state != 'preview' or expected != self.digest:
@@ -180,6 +207,11 @@ class AuditSession:
                 self._change('running')
             self.next_slot = self.schedule.next_after(now)
             name, resume = self.site, self.resume_plan
+        self.next_binding_check = 0
+        if self.should_stop() and self.binding_lost:
+            with self.lock:
+                self._change('binding_lost')
+            return False
         site_result = None
         try:
             if name:
@@ -192,7 +224,7 @@ class AuditSession:
             else:
                 plan = resume or (self.manual if manual else self.timed)
                 result = self._plan(manual, expected=plan['digest'], resume=plan.get('resume'),
-                                    cancelled=lambda: self.cancel.is_set() or self.pause.is_set())
+                                    cancelled=self.should_stop)
                 if (self.pause.is_set() and result.get('outcome') in ('stopped', 'interrupted')
                         and result.get('checkpoint') and not self.cancel.is_set()):
                     # Pin the exact report chain that this run just wrote. Recheck on resume.
@@ -202,11 +234,14 @@ class AuditSession:
                             or resume['digest'] != resume_digest(self.manual['digest'], result['folder'], result['manifest'])):
                         raise ValueError('pause inputs changed')
         except InterruptedError:
-            if not self.cancel.is_set():
+            if not self.cancel.is_set() and not self.binding_lost:
                 raise
             result = {'started': False}
         with self.lock:
             self.next_slot = self.schedule.next_after(self.clock())
+            if self.binding_lost:
+                self._change('binding_lost')
+                return False
             if self.cancel.is_set():
                 self._change('stopped')
                 return False
@@ -256,6 +291,7 @@ def panel(session, fingerprint):
               'stopped': 'Проверка и расписание остановлены',
               'complete': 'Проход завершён', 'busy': 'Запуск пропущен. Очередь была занята.',
               'site_complete': 'Проверка отдельного домена завершена',
+              'binding_lost': 'Сеанс остановлен. У одного из подключений нет IPv4 или недоступна привязка. Проверьте оба интерфейса и права пользователя.',
               'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
               'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
     text = '<section class="review-group"><h2>Проверка выбранных списков</h2><p role="status">' + labels[state] + '</p>'
@@ -268,7 +304,7 @@ def panel(session, fingerprint):
     if result:
         text += domain_session.summary(result, session.clock())
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
-    if state in ('stopped', 'halted', 'failed', 'stopping'):
+    if state in ('stopped', 'halted', 'failed', 'stopping', 'binding_lost'):
         return text + '<p>Для нового запуска потребуется заново открыть сеанс из терминала.</p></section>'
     if state == 'paused':
         with session.lock:

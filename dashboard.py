@@ -2904,7 +2904,7 @@ def main():
     if args.audit_session:
         if not sequence or args.sequence_report or args.queue_status or args.maintenance_stop_file:
             parser.error('session requires --inventory-full and --sequence-group without external queue status, pause or sequence reports')
-        from audit_session import AuditSession
+        from audit_session import AuditSession, BindingUnavailable
         directory, first, second = args.audit_session
         try:
             session = AuditSession(args.inventory_full, directory, args.sequence_group, first, second,
@@ -2915,6 +2915,8 @@ def main():
             from confirm_change import require_operator
             require_operator(None)
             session.arm(args.enable_session)
+        except BindingUnavailable:
+            parser.error('interface binding or IPv4 unavailable; run trial_preflight.py --interfaces FIRST SECOND as the panel user')
         except (OSError, ValueError, TypeError, RecursionError, OverflowError):
             parser.error('check session plan, private directory, schedule, interfaces and non-root interactive Linux terminal')
         args.queue_status = session.root / 'queue-status.json'
