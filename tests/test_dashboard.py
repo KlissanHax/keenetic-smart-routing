@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import tempfile
@@ -16,7 +17,26 @@ from private_file import write_private_new
 from inventory_diff import snapshot_fingerprint
 
 
+def decision_token(page):
+    return re.search(r'name="token" value="([A-Za-z0-9_-]+)"', page).group(1)
+
+
 class DashboardTests(unittest.TestCase):
+    def test_decision_forms_expire_individually_and_are_bounded(self):
+        from dashboard import DecisionForms, DECISION_FORM_LIMIT, DECISION_FORM_TTL
+        forms = DecisionForms()
+        with patch('dashboard.time.monotonic', return_value=100) as clock:
+            keys = [forms.issue('hash', frozenset(), i) for i in range(DECISION_FORM_LIMIT + 1)]
+            self.assertIsNone(forms.take(keys[0]))
+            self.assertIsNone(forms.take('не ключ'))
+            self.assertEqual(forms.take(keys[1]), ('hash', frozenset(), 1))
+            self.assertIsNone(forms.take(keys[1]))
+            clock.return_value += 20
+            newer = forms.issue('other', frozenset(), None)
+            clock.return_value += DECISION_FORM_TTL - 10
+            self.assertIsNone(forms.take(keys[-1]))
+            self.assertEqual(forms.take(newer), ('other', frozenset(), None))
+
     def test_queue_example_is_demo_only(self):
         self.assertEqual(self.request(path='/demo-queue-review')[0],404)
         self.server.demo_mode = True
@@ -53,7 +73,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(path, self.request(path='/maintenance')[2])
             code, _, page = self.request(path=path)
             self.assertEqual(code, 200)
-            return page, 'token=' + self.server.pending_decisions[0]
+            return page, 'token=' + decision_token(page)
         def send(body):
             return self.request('POST', '/decisions', headers=headers, body=body)
         page, token = sheet()
@@ -342,12 +362,13 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIn('Часть 2 из 3', page)
             self.assertIn(base_url+'3', page)
-            def submit():
+            other_page = self.request(path=base_url+'3')[2]
+            def submit(sheet):
                 headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
                            'Content-Type': 'application/x-www-form-urlencoded'}
-                values = 'token=' + self.server.pending_decisions[0] + ''.join('&%d=k' % i for i in range(30))
+                values = 'token=' + decision_token(sheet) + ''.join('&%d=k' % i for i in range(30))
                 return self.request('POST','/decisions',headers=headers,body=values)
-            code, headers, body = submit()
+            code, headers, body = submit(page)
             self.assertEqual(code, 200)
             self.assertIn('audit-decisions-02.json', dict(headers)['Content-Disposition'])
             notes = json.loads(body)
@@ -355,10 +376,15 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(len(notes['choices']),30)
             folder = root/json.loads(self.server.queue_status_path.read_bytes())['folder']
             self.assertEqual(notes['report_sha256'],hashlib.sha256((folder/'batch-02.json').read_bytes()).hexdigest())
-            self.assertEqual(self.request(path=base_url+'2')[0], 200)
+            self.assertEqual(submit(page)[0], 403)
+            code, headers, body = submit(other_page)
+            self.assertEqual(code, 200)
+            self.assertIn('audit-decisions-03.json', dict(headers)['Content-Disposition'])
+            self.assertEqual(json.loads(body)['report_sha256'], hashlib.sha256((folder/'batch-03.json').read_bytes()).hexdigest())
+            page = self.request(path=base_url+'2')[2]
             changed = folder/'batch-01.json'
             changed.write_bytes(changed.read_bytes()+b' ')
-            self.assertEqual(submit()[0],409)
+            self.assertEqual(submit(page)[0],409)
             self.assertEqual(len(calls),270)
 
     @unittest.skipUnless(os.name == 'posix', 'requires secure directory operations')

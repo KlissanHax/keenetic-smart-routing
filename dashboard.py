@@ -252,6 +252,37 @@ def schedule_preview(query, now, *, download=False):
              if frequency == 'monthly' and chosen > 28 else ''))
 
 
+DECISION_FORM_LIMIT = 8
+DECISION_FORM_TTL = 600
+
+
+class DecisionForms:
+    """Bounded single-use tickets for independent review tabs on the serial HTTPServer."""
+    def __init__(self):
+        self.pending = {}
+
+    def prune(self, now):
+        self.pending = {key: item for key, item in self.pending.items()
+                        if 0 <= now - item[0] <= DECISION_FORM_TTL}
+
+    def issue(self, digest, protected, part):
+        now = time.monotonic()
+        self.prune(now)
+        if len(self.pending) >= DECISION_FORM_LIMIT:
+            del self.pending[next(iter(self.pending))]
+        token = secrets.token_urlsafe(32)
+        self.pending[token] = (now, digest, protected, part)
+        return token
+
+    def take(self, token):
+        self.prune(time.monotonic())
+        if token.isascii():
+            for key in self.pending:
+                if secrets.compare_digest(key, token):
+                    return self.pending.pop(key)[1:]
+        return None
+
+
 def review_outcome(reason, state, domain=None, protected=frozenset(), coverage=None):
     if state == 'rate_limited':
         return 'limited'
@@ -971,7 +1002,7 @@ class Dashboard(HTTPServer):
         self.queue_reports = False
         self.configuration_status_path = None
         self.calendar_path = None
-        self.pending_decisions = None
+        self.decision_forms = DecisionForms()
         self.protect_file = None
         self.demo_mode = False
         self.pending_rehearsal = None
@@ -2002,8 +2033,8 @@ class Handler(BaseHTTPRequestHandler):
                     expected=digest, protect_file=self.server.protect_file, part=part)
                 if current != protected:
                     raise ValueError('protection changed')
-                navigation = (f'<p>Часть {part} из {total}. Скачайте решения перед переходом к другой части. '
-                              'Несохранённый выбор сбросится.</p><nav class="review" aria-label="Части очереди">' +
+                navigation = (f'<p>Часть {part} из {total}. Можно открыть до {DECISION_FORM_LIMIT} форм в разных вкладках. '
+                              'При переходе в этой же вкладке несохранённый выбор сбросится.</p><nav class="review" aria-label="Части очереди">' +
                               ''.join(f'<a href="/queue-decisions/{digest}/{i}">{i}</a>' if i != part
                                       else f'<strong aria-current="page">{i}</strong>' for i in range(1, total+1)) +
                               '</nav>')
@@ -2032,8 +2063,7 @@ class Handler(BaseHTTPRequestHandler):
                          report_sha256=report_digest, created_at=now.isoformat(), choices=choices,
                          network_changes=False, automatic_removal_allowed=False)
             return self.reply(200, json.dumps(draft, ensure_ascii=False, indent=2), decision_download=True, part=part)
-        token = secrets.token_urlsafe(32)
-        self.server.pending_decisions = (token, digest, time.monotonic(), protected, part)
+        token = self.server.decision_forms.issue(digest, protected, part)
         return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + '<h1>Решения по доменам</h1>' + navigation + maintenance_summary(batch, coverage, protected) +
                           '<p>Сохраните заметки в файл за 10 минут. Сайты не проверяются повторно, '
                           'задания не создаются. Данные не отправляются на роутер. '
@@ -2072,13 +2102,13 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
         if self.path == '/decisions':
-            pending, self.server.pending_decisions = self.server.pending_decisions, None
             values = dict(form)
             token = values.pop('token', '')
-            if (not pending or len(form) != len(values) + 1 or not token.isascii()
-                    or not secrets.compare_digest(pending[0], token) or not 0 <= time.monotonic() - pending[2] <= 600):
+            pending = self.server.decision_forms.take(token) if len(form) == len(values) + 1 else None
+            if not pending:
                 return self.reply(403, CONTROL_STYLE + '<p>Откройте решения заново из ревизии.</p>')
-            return self.decisions(pending[1], values, pending[3], pending[4])
+            digest, protected, part = pending
+            return self.decisions(digest, values, protected, part)
         if self.path == '/rehearse':
             pending, self.server.pending_rehearsal = self.server.pending_rehearsal, None
         elif self.path == '/proposal':
