@@ -70,12 +70,17 @@ class DashboardTests(unittest.TestCase):
         self.server.queue_reports = True
         calls = []
         done = threading.Event()
+        paused = threading.Event()
+        resume_probe = threading.Event()
         def worker(plan, first, second, **options):
             def sleep(seconds):
                 nonlocal now
                 now += timedelta(seconds=seconds)
             def probe(name, *args, **kwargs):
                 calls.append(name)
+                if len(calls) == 1:
+                    paused.set()
+                    resume_probe.wait(5)
                 return dict(domain=name, started_at=now.isoformat(), target_address='8.8.8.8',
                             automatic_route_change=False, egress_distinct=True,
                             observations=[dict(interface=i, egress_stable=True, attempts=[dict(http_status=200)])
@@ -84,7 +89,7 @@ class DashboardTests(unittest.TestCase):
                        clock=lambda: now.timestamp(), utcnow=lambda: now)
         def synthetic(*args, **kwargs):
             result = execute(*args, **kwargs, worker=worker)
-            if result['started']:
+            if result.get('outcome') == 'reports_complete':
                 done.set()
             return result
         with patch('audit_session.validate_interfaces'), patch('audit_queue.validate_interfaces'), \
@@ -100,6 +105,22 @@ class DashboardTests(unittest.TestCase):
                 headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
                            'Content-Type': 'application/x-www-form-urlencoded'}
                 self.assertEqual(self.request('POST','/session-run',headers=headers,body='token='+token)[0], 202)
+                self.assertTrue(paused.wait(5))
+                self.assertIn('session-pause', self.request(path='/maintenance')[2])
+                pause = decision_token(self.request(path='/session-pause')[2])
+                self.assertEqual(self.request('POST','/session-pause',headers=headers,body='token='+pause)[0], 202)
+                resume_probe.set()
+                for _ in range(100):
+                    if s.view()[0] == 'paused':
+                        break
+                    done.wait(.025)
+                self.assertEqual(s.view()[0], 'paused')
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(self.request(path='/session-run')[0], 409)
+                self.assertIn('Сохранено сравнений — 1', self.request(path='/maintenance')[2])
+                resume = decision_token(self.request(path='/session-resume')[2])
+                self.assertEqual(self.request('POST','/session-resume',headers=headers,body='token='+resume)[0], 202)
+                self.assertEqual(self.request('POST','/session-resume',headers=headers,body='token='+resume)[0], 403)
                 self.assertTrue(done.wait(8), s.view())
                 page = self.request(path='/maintenance')[2]
                 url = re.search(r'href="(/queue-report/[a-f0-9]+)"', page).group(1)
@@ -109,6 +130,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(len(calls), 18)
                 self.assertNotIn('direct.example.ru', calls)
             finally:
+                resume_probe.set()
                 s.close()
             self.assertFalse(s.thread.is_alive())
 

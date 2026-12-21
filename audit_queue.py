@@ -32,6 +32,10 @@ def protection_digest(protected):
     return hashlib.sha256(json.dumps(sorted(protected), ensure_ascii=True).encode()).hexdigest()
 
 
+def resume_digest(digest, folder, revision):
+    return hashlib.sha256(f'{digest}:{folder}:{revision}'.encode()).hexdigest()
+
+
 def saved_part(folder, index, digest):
     raw = read_bounded_file(folder / f'batch-{index:02}.json', MAX_REPORT_BYTES, require_stable=True)
     if hashlib.sha256(raw).hexdigest() != digest:
@@ -167,7 +171,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             result['restart_batch'] = restart
         result.update(resume=resume, reuse_rows=done, reuse_batches=len(parts),
                       reuse_samples=sum(map(len, partial['histories'].values())) if partial else 0)
-        result['digest'] = hashlib.sha256((result['digest'] + ':' + resume + ':' + revision).encode()).hexdigest()
+        result['digest'] = resume_digest(result['digest'], resume, revision)
     if stop_file is not None:
         if (not manual or not stop_file.is_absolute()
                 or not re.fullmatch(r'pause-[0-9a-f]{32}', stop_file.name)):

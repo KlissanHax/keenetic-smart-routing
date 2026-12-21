@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import threading
 
-from audit_queue import execute, load_calendar
+from audit_queue import execute, load_calendar, resume_digest
 from audit_schedule import Schedule, dispatch
 from compare_selected import private_directory, validate_interfaces
 from maintenance_scan import stop_marker
@@ -47,6 +47,8 @@ class AuditSession:
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.cancel = threading.Event()
+        self.pause = threading.Event()
+        self.resume_plan = None
         self.shutdown = threading.Event()
         self.state = 'preview'
         self.revision = 0
@@ -110,11 +112,21 @@ class AuditSession:
         with self.lock:
             return self.state, self.revision, self.next_slot
 
+    def available(self, action):
+        # Called with the lock held by request(), or as a non-authoritative UI hint.
+        if action in ('run', 'site'):
+            return self.state in IDLE
+        if action == 'pause':
+            return self.state == 'running' and self.site is None
+        if action == 'resume':
+            return self.state == 'paused'
+        return action == 'stop' and self.state in ('requested', 'running', 'paused', 'pausing') + IDLE
+
     def request(self, action, revision, name=None):
         with self.lock:
-            if self.revision != revision or self.shutdown.is_set():
+            if self.revision != revision or self.shutdown.is_set() or not self.available(action):
                 return False
-            if action in ('run', 'site') and self.state in IDLE:
+            if action in ('run', 'site'):
                 if action == 'site':
                     if not self.controls or self.reference_limited:
                         return False
@@ -128,12 +140,17 @@ class AuditSession:
                             return False
                 self.site = name if action == 'site' else None
                 self.site_progress = None
+                self.resume_plan = None
                 self._change('requested')
-            elif action == 'stop' and self.state in ('requested', 'running') + IDLE:
+            elif action == 'pause':
+                self.pause.set()
+                self._change('pausing')
+            elif action == 'resume':
+                self.pause.clear()
+                self._change('requested')
+            else:
                 self.cancel.set()
                 self._change('stopping')
-            else:
-                return False
             self.wake.set()
             return True
 
@@ -144,6 +161,8 @@ class AuditSession:
             if self.cancel.is_set():
                 self._change('stopped')
                 return False
+            if self.state == 'paused':
+                return True
             now = self.clock()
             manual = self.state == 'requested'
             if not manual and (not self.next_slot or now < self.next_slot):
@@ -156,9 +175,11 @@ class AuditSession:
             if manual:
                 self.state = 'running'
             else:
+                self.site = None
+                self.resume_plan = None
                 self._change('running')
             self.next_slot = self.schedule.next_after(now)
-            name = self.site if manual else None
+            name, resume = self.site, self.resume_plan
         site_result = None
         try:
             if name:
@@ -169,8 +190,17 @@ class AuditSession:
                     site_result = domain_session.measure(self, name)
                 result = dispatch(self.schedule, self.root, check, manual=True, clock=self.clock)
             else:
-                plan = self.manual if manual else self.timed
-                result = self._plan(manual, expected=plan['digest'], cancelled=self.cancel.is_set)
+                plan = resume or (self.manual if manual else self.timed)
+                result = self._plan(manual, expected=plan['digest'], resume=plan.get('resume'),
+                                    cancelled=lambda: self.cancel.is_set() or self.pause.is_set())
+                if (self.pause.is_set() and result.get('outcome') in ('stopped', 'interrupted')
+                        and result.get('checkpoint') and not self.cancel.is_set()):
+                    # Pin the exact report chain that this run just wrote. Recheck on resume.
+                    resume = self._plan(True, resume=result['folder'])
+                    if (resume['job'] != self.manual['job'] or resume.get('restart_batch')
+                            or self._plan(True)['digest'] != self.manual['digest']
+                            or resume['digest'] != resume_digest(self.manual['digest'], result['folder'], result['manifest'])):
+                        raise ValueError('pause inputs changed')
         except InterruptedError:
             if not self.cancel.is_set():
                 raise
@@ -181,7 +211,11 @@ class AuditSession:
                 self._change('stopped')
                 return False
             self.site_progress = None
-            if site_result:
+            if (self.pause.is_set() and result.get('outcome') in ('interrupted', 'stopped')
+                    or resume and not result['started']):
+                self.resume_plan = resume or self.manual
+                self._change('paused')
+            elif site_result:
                 self.site_result = site_result
                 self.reference_limited = site_result['reason'] == 'reference_limited'
                 self.site_limits[name] = None if site_result['reason'] == 'limited' else site_result['retry_after']
@@ -193,6 +227,9 @@ class AuditSession:
                 self._change('complete')
             else:
                 self._change('busy' if result['action'] == 'busy' else 'ready')
+            if self.state != 'paused':
+                self.pause.clear()
+                self.resume_plan = None
             return True
 
     def _loop(self):
@@ -211,8 +248,10 @@ class AuditSession:
 def panel(session, fingerprint):
     state, _, due = session.view()
     if session.manual['job']['snapshot'] != fingerprint:
-        return '<p>Снимок изменён. Подготовьте новый план проверки.</p>'
+        return ('<p>Снимок изменён. Подготовьте новый план проверки.</p>' +
+                ('<a href="/session-stop">Остановить сеанс</a>' if session.available('stop') else ''))
     labels = {'ready': 'Готово к запуску', 'requested': 'Запрос принят', 'running': 'Очередь занята',
+              'paused': 'Проверка на паузе', 'pausing': 'Завершаем текущий запрос перед паузой',
               'stopping': 'Останавливаем проверку и расписание',
               'stopped': 'Проверка и расписание остановлены',
               'complete': 'Проход завершён', 'busy': 'Запуск пропущен. Очередь была занята.',
@@ -231,10 +270,18 @@ def panel(session, fingerprint):
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
     if state in ('stopped', 'halted', 'failed', 'stopping'):
         return text + '<p>Для нового запуска потребуется заново открыть сеанс из терминала.</p></section>'
-    if due:
+    if state == 'paused':
+        with session.lock:
+            saved = session.resume_plan or {}
+        reused = saved.get('recorded_in_complete_parts', 0) + saved.get('reuse_samples', 0)
+        text += (f'<p>Сохранено сравнений — {reused}. Пока действует пауза, запуски по календарю пропускаются.</p>'
+                 '<a href="/session-resume">Продолжить проверку</a> · ')
+    elif due:
         text += '<p>Ближайшее время по календарю · ' + escape(due.isoformat()) + '. Занятые минуты пропускаются.</p>'
     else:
         text += '<p>Регулярные проверки отключены.</p>'
     if state in IDLE:
         text += '<a href="/session-run">Проверить сейчас</a> · '
+    if session.available('pause'):
+        text += '<a href="/session-pause">Поставить на паузу</a> · '
     return text + '<a href="/session-stop">Остановить сеанс</a> · <a href="/maintenance">Обновить</a></section>'

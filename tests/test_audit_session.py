@@ -179,6 +179,62 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(s.tick())
         self.assertFalse(self.calls)
 
+    def pause_after_one(self, *, timed=False):
+        s = self.session(timed)
+        if timed:
+            self.now += timedelta(minutes=1)
+        else:
+            self.assertTrue(s.request('run', 0))
+        original = self.worker
+        def watch(*args, **kwargs):
+            def progress(*_):
+                self.assertIn('session-pause', panel(s, s.manual['job']['snapshot']))
+                self.assertTrue(s.request('pause', s.view()[1]))
+            kwargs['progress'] = progress
+            return original(*args, **kwargs)
+        self.worker = watch
+        try:
+            self.assertTrue(s.tick())
+        finally:
+            self.worker = original
+        self.assertEqual(self.calls, ['example.com'])
+        self.assertEqual(s.view()[0], 'paused')
+        self.assertEqual(s.resume_plan['reuse_samples'], 1)
+        self.assertIn('session-resume', panel(s, s.manual['job']['snapshot']))
+        return s
+
+    def test_calendar_pause_then_resume_uses_only_two_more_samples(self):
+        session = self.pause_after_one(timed=True)
+        self.assertFalse(session.request('run', session.view()[1]))
+        self.assertTrue(session.tick())
+        self.assertTrue(session.request('resume', session.view()[1]))
+        with exclusive_run(self.root):
+            self.assertTrue(session.tick())
+        self.assertEqual(session.view()[0], 'paused')
+        self.assertTrue(session.request('resume', session.view()[1]))
+        self.assertTrue(session.tick())
+        self.assertEqual(session.view()[0], 'complete')
+        self.assertEqual(len(self.calls), 3)
+        self.assertIsNotNone(session.view()[2])
+
+    def test_resume_rejects_replaced_part_before_sending_requests(self):
+        s = self.pause_after_one()
+        part = self.root / s.resume_plan['resume'] / 'batch-01.json'
+        part.write_bytes(part.read_bytes() + b' ')
+        self.assertTrue(s.request('resume', s.view()[1]))
+        with self.assertRaises(ValueError):
+            s.tick()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_stopped_session_never_resumes_a_paused_job(self):
+        s = self.pause_after_one()
+        previous = s.view()[1]
+        self.assertTrue(s.request('stop', previous))
+        self.assertFalse(s.request('resume', previous))
+        self.assertFalse(s.tick())
+        self.assertEqual(s.view()[0], 'stopped')
+        self.assertEqual(len(self.calls), 1)
+
     def test_thread_stops_during_run_and_does_not_start_again(self):
         s = self.session(True)
         started = threading.Event()

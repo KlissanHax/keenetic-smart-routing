@@ -1706,8 +1706,10 @@ class Handler(BaseHTTPRequestHandler):
                     ('<p><a href="/dns-overlap">Пересечение сохранённых DNS-ответов</a></p>'
                      if self.server.dns_overlap_paths else '') + '<p><a href="/">К панели</a></p>')
             return self.reply(200, CONTROL_STYLE + body)
-        except (OSError, ValueError, UnicodeError, TypeError):
-            return self.reply(503, CONTROL_STYLE + '<h1>Снимок списков недоступен</h1><a href="/">К панели</a>')
+        except (OSError, ValueError, UnicodeError, TypeError, RecursionError, OverflowError):
+            stop = ('<p><a href="/session-stop">Остановить сеанс</a></p>'
+                    if self.server.audit_session and not self.server.demo_mode else '')
+            return self.reply(503, CONTROL_STYLE + '<h1>Снимок списков недоступен</h1>' + stop + '<a href="/">К панели</a>')
 
     def dns_overlap_page(self):
         if not self.server.dns_overlap_paths or not self.server.dns_overlap_resolver:
@@ -1778,8 +1780,7 @@ class Handler(BaseHTTPRequestHandler):
                     or not session.request(action, pending[3], *pending[4:])):
                 return self.reply(409, CONTROL_STYLE + '<p>Состояние изменилось, подтверждение устарело или действует пауза после проверки.</p>' + back)
             return self.reply(202, CONTROL_STYLE + '<p>Запрос принят. Проверьте состояние в ревизии.</p>' + back)
-        from audit_session import IDLE
-        if state not in IDLE and not (action == 'stop' and state in ('running', 'requested')):
+        if not session.available(action):
             return self.reply(409, CONTROL_STYLE + '<p>Действие сейчас недоступно.</p>' + back)
         token = secrets.token_urlsafe(32)
         self.server.session_confirmations[action] = (token, time.monotonic(), session, revision)
@@ -1789,6 +1790,14 @@ class Handler(BaseHTTPRequestHandler):
                     escape(session.first) + ' и ' + escape(session.second) +
                     f". До {session.manual['maximum_comparisons']} сравнений. Будут отправлены сетевые запросы "
                     'к сайтам из снимка. Задание выполняется по одному домену за раз. Маршруты не изменятся.')
+        elif action == 'pause':
+            title = 'Поставить на паузу'
+            note = ('После текущего запроса сканер сохранит замеры. Запуски по расписанию будут пропущены '
+                    'до продолжения. Оставьте терминал открытым.')
+        elif action == 'resume':
+            title = 'Продолжить проверку'
+            note = ('Сканер сверит сохранённые замеры и повторно начнёт сетевые запросы к оставшимся доменам. '
+                    'Если данные изменены или устарели, продолжение отменится. Расписание возобновится после успешного прохода.')
         else:
             title = 'Остановить сеанс'
             note = ('Текущий запрос может занять до 45 секунд. Новые проверки по расписанию прекратятся. '
@@ -1812,7 +1821,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if self.path == '/pause':
             return self.pause_page()
-        if self.path in ('/session-run', '/session-stop'):
+        if self.path in ('/session-run', '/session-stop', '/session-pause', '/session-resume'):
             return self.session_action(self.path[9:])
         decision = re.fullmatch(r'/decisions/([a-f0-9]{64})', self.path)
         if decision and not self.server.demo_mode:
@@ -2191,7 +2200,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(405, 'Read-only demo')
         if self.path == '/selection':
             return self.do_selection()
-        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop', '/session-site'):
+        if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop',
+                             '/session-pause', '/session-resume', '/session-site'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -2214,7 +2224,7 @@ class Handler(BaseHTTPRequestHandler):
                              keep_blank_values=self.path == '/decisions')
         except (OSError, UnicodeError, ValueError):
             return self.reply(400, 'Invalid request')
-        if self.path in ('/session-run', '/session-stop', '/session-site'):
+        if self.path in ('/session-run', '/session-stop', '/session-site', '/session-pause', '/session-resume'):
             return self.session_action(self.path[9:], form)
         if self.path == '/decisions':
             values = dict(form)
