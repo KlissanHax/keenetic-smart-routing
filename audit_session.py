@@ -35,8 +35,8 @@ def binding_problem(report):
     return 'Не удалось подтвердить привязку к обоим интерфейсам.'
 
 
-def validate_interfaces(first, second):
-    report = binding_check(first, second)
+def validate_interfaces(first, second, *, binding_socket=None):
+    report = binding_check(first, second, binding_socket=binding_socket)
     if report['both_bindings_verified'] is not True or report['ready_for_comparison'] is not True:
         raise BindingUnavailable(binding_problem(report))
 
@@ -48,11 +48,12 @@ def utcnow():
 class AuditSession:
     """Only the worker calls execute. HTTP can request the fixed job or stop it."""
     def __init__(self, source, directory, groups, first, second, *, calendar=None, protect=None,
-                 clock=utcnow, controls=None):
+                 clock=utcnow, controls=None, binding_socket=None):
         self.source = Path(source)
         self.root = Path(directory)
         self.groups = tuple(groups)
         self.first, self.second = first, second
+        self.binding_socket = Path(binding_socket) if binding_socket is not None else None
         self.calendar = calendar
         self.protect = protect
         self.clock = clock
@@ -70,6 +71,10 @@ class AuditSession:
         binding = ['session-v1', self.manual['digest'], self.timed['digest'], str(self.root.resolve())]
         if self.controls:
             binding.append(self.controls)
+        if self.binding_socket is not None:
+            if not self.binding_socket.is_absolute():
+                raise ValueError('binding helper socket must use an absolute path')
+            binding.append(str(self.binding_socket))
         self.digest = sha256(json.dumps(binding).encode()).hexdigest()
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -113,7 +118,7 @@ class AuditSession:
         now = time.monotonic()
         if now >= self.next_binding_check:
             try:
-                validate_interfaces(self.first, self.second)
+                self._validate_binding()
             except BindingUnavailable as exc:
                 self.binding_message = str(exc) or None
                 self.binding_lost = True
@@ -121,10 +126,16 @@ class AuditSession:
             self.next_binding_check = now + 30
         return False
 
+    def _validate_binding(self):
+        if self.binding_socket is None:
+            validate_interfaces(self.first, self.second)
+        else:
+            validate_interfaces(self.first, self.second, binding_socket=self.binding_socket)
+
     def arm(self, expected):
         if self.state != 'preview' or expected != self.digest:
             raise ValueError('check the session plan')
-        validate_interfaces(self.first, self.second)
+        self._validate_binding()
         self.identity = private_directory(self.root).stat()
         reserved = {(self.root / name).resolve() for name in
                     ('queue-status.json', 'audit.lock', 'schedule.lock', 'last-slot.utc', 'STOP')}
@@ -253,7 +264,8 @@ class AuditSession:
             else:
                 plan = resume or (self.manual if manual else self.timed)
                 result = self._plan(manual, expected=plan['digest'], resume=plan.get('resume'),
-                                    cancelled=self.should_stop, cancel_active=self.cancel.is_set)
+                                    cancelled=self.should_stop, cancel_active=self.cancel.is_set,
+                                    binding_socket=self.binding_socket)
                 if (self.pause.is_set() and result.get('outcome') in ('stopped', 'interrupted')
                         and result.get('checkpoint') and not self.cancel.is_set()):
                     # Pin the exact report chain that this run just wrote. Recheck on resume.

@@ -5,6 +5,7 @@ run explicitly with sufficient privileges for SO_BINDTODEVICE; it is not part
 of the unprivileged background observer.
 """
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import http.client
 import ipaddress
@@ -98,15 +99,26 @@ def verify_source(raw, interface):
     raise BindingUnverified('socket source mismatch')
 
 
-def request(interface, host, address, read_body=False, *, attempt=None):
+@contextmanager
+def open_interface_socket(interface, binding_socket=None):
+    if binding_socket is not None:
+        from binding_helper import request_bound_socket
+        with request_bound_socket(binding_socket, interface) as raw:
+            yield raw
+        return
+    if not hasattr(socket, "SO_BINDTODEVICE"):
+        raise BindingUnverified("interface binding is unavailable")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode("ascii") + b"\0")
+        yield raw
+
+
+def request(interface, host, address, read_body=False, *, attempt=None, binding_socket=None):
     target = ipaddress.ip_address(address)
     if target.version != 4 or not target.is_global or target.is_multicast:
         raise ValueError("non-public destination")
-    if not hasattr(socket, "SO_BINDTODEVICE"):
-        raise OSError("interface binding is unavailable")
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+    with open_interface_socket(interface, binding_socket) as raw:
         raw.settimeout(5)
-        raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode("ascii") + b"\0")
         verify_binding(raw, interface)
         try:
             raw.connect((address, 443))
@@ -128,8 +140,8 @@ def request(interface, host, address, read_body=False, *, attempt=None):
             return response.status, body
 
 
-def egress(interface, host, address):
-    status, body = request(interface, host, address, read_body=True)
+def egress(interface, host, address, **binding):
+    status, body = request(interface, host, address, read_body=True, **binding)
     address = ipaddress.ip_address(body)
     if status != 200 or address.version != 4 or not address.is_global or address.is_multicast:
         raise ValueError("egress service did not return a public IP")
@@ -160,7 +172,7 @@ def review_hint(observations, egress_distinct):
     return "no_matching_pattern"
 
 
-def measure(domain, first, second, repeats=2, target_address=None):
+def measure(domain, first, second, repeats=2, target_address=None, *, binding_socket=None):
     started_at = datetime.now(timezone.utc).isoformat()
     if first == second:
         raise ValueError("interfaces must differ")
@@ -197,6 +209,7 @@ def measure(domain, first, second, repeats=2, target_address=None):
     except (socket.gaierror, ValueError) as exc:
         raise TargetResolutionFailed() from exc
     observations = []
+    binding = {'binding_socket': binding_socket} if binding_socket is not None else {}
     rate_limited = False
     for interface in (first, second):
         observation = {"interface": interface}
@@ -205,13 +218,13 @@ def measure(domain, first, second, repeats=2, target_address=None):
             observations.append(observation)
             continue
         try:
-            before = egress(interface, check_host, check_ip)
+            before = egress(interface, check_host, check_ip, **binding)
             attempts = []
             for _ in range(repeats):
                 started = time.monotonic()
                 try:
                     attempt = {}
-                    status, target = request(interface, domain, target_ip, attempt=attempt)
+                    status, target = request(interface, domain, target_ip, attempt=attempt, **binding)
                     attempt["http_status"] = status
                     if target:
                         attempt["redirect_host"] = target
@@ -227,7 +240,7 @@ def measure(domain, first, second, repeats=2, target_address=None):
                 if attempt.get('browser_challenge'):
                     break
             observation["attempts"] = attempts
-            after = egress(interface, check_host, check_ip)
+            after = egress(interface, check_host, check_ip, **binding)
             observation["egress_stable"] = before == after
             observation["_egress"] = before if before == after else None
         except (OSError, ValueError, http.client.HTTPException) as exc:
@@ -243,7 +256,7 @@ def measure(domain, first, second, repeats=2, target_address=None):
             "note": "HTTPS root only; elapsed_ms covers TCP, TLS and response headers, not DNS lookup or download speed. Interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
 
 
-def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address=None, cancelled=None):
+def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address=None, cancelled=None, binding_socket=None):
     """Run one comparison in a child that can be stopped on timeout or interrupt."""
     deadline = time.monotonic() + timeout_seconds
     if cancelled is not None and cancelled():
@@ -251,6 +264,8 @@ def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address
     command = [sys.executable, '-E', '-s', '-S', '-B', str(Path(__file__).resolve()), domain, first, second]
     if target_address is not None:
         command.extend(['--address', target_address])
+    if binding_socket is not None:
+        command.extend(['--binding-socket', str(binding_socket)])
     proc = subprocess.Popen(command,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
@@ -291,10 +306,11 @@ def main():
     parser.add_argument("second_interface")
     parser.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     parser.add_argument("--address", help="explicit public IPv4 destination; certificate still checked for domain")
+    parser.add_argument('--binding-socket', type=Path, help='optional local socket for the bounded Linux binding trial')
     args = parser.parse_args()
     try:
         print(json.dumps(measure(args.domain, args.first_interface, args.second_interface, args.repeats,
-                                 target_address=args.address), ensure_ascii=False, indent=2))
+                                 target_address=args.address, binding_socket=args.binding_socket), ensure_ascii=False, indent=2))
     except (TargetResolutionFailed, ExitResolutionFailed) as exc:
         for code, error in RESOLVER_EXIT_CODES.items():
             if isinstance(exc, error):

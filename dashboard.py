@@ -3060,6 +3060,7 @@ def main():
     parser.add_argument('--audit-session', nargs=3, metavar=('DIRECTORY', 'FIRST', 'SECOND'),
                         help='preview a fixed manual and calendar session, without starting it')
     parser.add_argument('--enable-session', metavar='DIGEST', help='allow active checks for a pinned session')
+    parser.add_argument('--binding-socket', type=Path, help='optional local socket for the bounded Linux binding trial')
     parser.add_argument('--domain-checks', nargs=2, metavar=('REFERENCE', 'CONTEXT'),
                         help='opt in to confirmed individual public site checks in an audit session')
     parser.add_argument('--sequence-report', action='append', type=Path, help='ordered saved report for selected groups')
@@ -3127,8 +3128,8 @@ def main():
         except (ValueError, TypeError, OSError, OverflowError, RecursionError):
             parser.error('invalid review sequence or incompatible reports')
     session = None
-    if (args.enable_session is not None or args.domain_checks) and not args.audit_session:
-        parser.error('--enable-session and --domain-checks require --audit-session')
+    if (args.enable_session is not None or args.domain_checks or args.binding_socket) and not args.audit_session:
+        parser.error('--enable-session, --domain-checks and --binding-socket require --audit-session')
     if args.audit_session:
         if not sequence or args.sequence_report or args.queue_status or args.maintenance_stop_file:
             parser.error('session requires --inventory-full and --sequence-group without external queue status, pause or sequence reports')
@@ -3136,7 +3137,8 @@ def main():
         directory, first, second = args.audit_session
         try:
             session = AuditSession(args.inventory_full, directory, args.sequence_group, first, second,
-                                   calendar=args.schedule_file, protect=args.protect_file, controls=args.domain_checks)
+                                   calendar=args.schedule_file, protect=args.protect_file, controls=args.domain_checks,
+                                   binding_socket=args.binding_socket)
             if args.enable_session is None:
                 print(json.dumps(session.preview(), indent=2))
                 return

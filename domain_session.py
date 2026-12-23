@@ -122,7 +122,8 @@ def measure(session, name, *, recovery=False):
         session._check()
         if snapshot_fingerprint(load_snapshot(session.source)) != session.manual['job']['snapshot']:
             raise ValueError('snapshot changed')
-        row = bounded_measure(*args, cancelled=session.cancel.is_set)
+        binding = {'binding_socket': session.binding_socket} if session.binding_socket is not None else {}
+        row = bounded_measure(*args, cancelled=session.cancel.is_set, **binding)
         if args[0] == name:
             earliest = datetime.fromisoformat(row['started_at']).astimezone(timezone.utc) + timedelta(minutes=5)
         return row

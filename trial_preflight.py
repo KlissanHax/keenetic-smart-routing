@@ -115,11 +115,12 @@ def inspect(uid, gid):
                      'network safety, test readiness or recovery. No service is started.')}
 
 
-def binding_check(first, second):
+def binding_check(first, second, *, binding_socket=None):
     """Test this process's binding permissions without connecting to any host."""
     import re
     import socket
     from interface_compare import verify_binding, BindingUnverified, primary_ipv4
+    from binding_helper import request_bound_socket
     if first == second or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', name) for name in (first, second)):
         raise ValueError('two different valid interface names required')
     states = []
@@ -130,8 +131,11 @@ def binding_check(first, second):
         if hasattr(socket, 'SO_BINDTODEVICE') and hasattr(socket, 'if_nametoindex'):
             try:
                 socket.if_nametoindex(name)
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
-                    raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode('ascii') + b'\0')
+                factory = (socket.socket(socket.AF_INET, socket.SOCK_STREAM) if binding_socket is None
+                           else request_bound_socket(binding_socket, name))
+                with factory as raw:
+                    if binding_socket is None:
+                        raw.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode('ascii') + b'\0')
                     verify_binding(raw, name)
                     state = 'verified'
                     try:
@@ -158,15 +162,16 @@ def main():
     parser.add_argument('--gid', type=int)
     parser.add_argument('--interfaces', nargs=2, metavar=('FIRST', 'SECOND'),
                         help='check socket binding as the current account without sending traffic')
+    parser.add_argument('--binding-socket', type=Path, help='optional local socket for the bounded Linux binding trial')
     args = parser.parse_args()
     try:
         if args.interfaces:
             if args.uid is not None or args.gid is not None:
                 parser.error('binding check uses only the current account')
-            report = binding_check(*args.interfaces)
+            report = binding_check(*args.interfaces, binding_socket=args.binding_socket)
             print(json.dumps(report, indent=2))
             return 0 if report['ready_for_comparison'] else 2
-        if args.uid is None or args.gid is None:
+        if args.uid is None or args.gid is None or args.binding_socket is not None:
             parser.error('use --uid and --gid, or --interfaces')
         print(json.dumps(inspect(args.uid, args.gid), ensure_ascii=False, indent=2))
     except ValueError as exc:

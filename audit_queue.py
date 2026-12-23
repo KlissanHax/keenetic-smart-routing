@@ -160,7 +160,7 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
             expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
             browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None, protect_file=None,
-            save_rounds=False, cancel_active=None):
+            save_rounds=False, cancel_active=None, binding_socket=None):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
     protected = read_protected(protect_file)
@@ -349,6 +349,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
                 options['rate_limits'] = frozenset(rate_limits)
             if cancel_active is not None:
                 options['cancel_active'] = cancel_active
+            if binding_socket is not None:
+                options['binding_socket'] = binding_socket
             saved_rounds = []
             def finish_round(data):
                 number = data['checkpoint_round']

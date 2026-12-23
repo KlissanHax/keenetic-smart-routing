@@ -8,6 +8,7 @@ import zipfile
 from inventory_diff import read_bounded_file
 
 BUNDLE_FILES = (
+    "binding_helper.py",
     "examples/review.html",
     "audit_queue.py", "audit_report.py", "audit_schedule.py", "audit_session.py", "domain_session.py", "cleanup_review.py", "save_guard.py", "persistence_check.py",
     "README.md", "START-HERE.html", "Start-Demo.cmd", "ROADMAP.md", "STATUS.md", "KEENETIC_ROUTING.md", "HOW_IT_WORKS_RU.md", "examples/demo-queue.json",
