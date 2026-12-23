@@ -1096,6 +1096,7 @@ class Dashboard(HTTPServer):
         self.session_confirmations = {}
         self.decision_forms = DecisionForms()
         self.site_download_forms = DecisionForms()
+        self.recovery_forms = DecisionForms()
         self.site_declarations = ()
         self.protect_file = None
         self.demo_mode = False
@@ -1906,6 +1907,9 @@ class Handler(BaseHTTPRequestHandler):
         part = re.fullmatch(r'/queue-decisions/([a-f0-9]{64})/([1-9]|[12][0-9]|3[012])', self.path)
         if part and not self.server.demo_mode:
             return self.decisions(part[1], part=int(part[2]))
+        recovery = re.fullmatch(r'/queue-recovery/([a-f0-9]{64})/([1-9]|[12][0-9]|3[012])/([0-9]|[12][0-9])', self.path)
+        if recovery and not self.server.demo_mode:
+            return self.queue_recovery(recovery[1], int(recovery[2]), int(recovery[3]))
         dns_download = re.fullmatch(r'/dns-report/([a-f0-9]{64})', self.path)
         if dns_download and self.server.dns_result_path:
             from dns_report import document
@@ -2305,6 +2309,47 @@ class Handler(BaseHTTPRequestHandler):
         return (proposal_digest([manifest, first, current, data, dns_record]), hashlib.sha256(raw_series).hexdigest(),
                 verdict['evidence_deadline_utc'], dns_record['source_sha256'] if dns_record else None)
 
+    def queue_recovery(self, digest, part, index, *, confirmed=None):
+        from audit_queue import published_summary
+        from domain_session import site_name
+
+        server = self.server
+        session = server.audit_session
+        if not (session and session.controls and server.queue_reports
+                and server.inventory_full_path and server.queue_status_path):
+            return self.reply(404, 'Unavailable')
+        _, revision, _ = session.view()
+        back = '<p><a href="/maintenance">Вернуться к ревизии</a></p>'
+        try:
+            session._check()
+            if not session.available('recovery'):
+                raise ValueError('session unavailable')
+            batch, coverage, report_digest, _, protected = published_summary(
+                server.inventory_full_path, server.queue_status_path, session.clock(),
+                expected=digest, protect_file=server.protect_file, part=part, expected_scope=session.scope_id)
+            name, state = list(batch['states'].items())[index]
+            if review_outcome(batch['reason'], state, name, protected, coverage) != 'check':
+                raise ValueError('row no longer eligible')
+            site_name(name, session.controls[0])
+            binding = (session, revision, report_digest, name)
+        except (OSError, KeyError, IndexError, TypeError, ValueError, RecursionError, OverflowError):
+            return self.reply(409, CONTROL_STYLE + '<p>Проверьте очередь, свежесть отчёта, защиту и контрольный сайт.</p>' + back)
+        if confirmed is not None:
+            if confirmed != binding or not session.request('recovery', revision, name):
+                return self.reply(409, CONTROL_STYLE + '<p>Проверка сейчас недоступна. Сверьте состояние сеанса.</p>' + back)
+            return self.reply(202, CONTROL_STYLE + '<p>Повторная проверка принята.</p>' + back)
+
+        token = server.recovery_forms.issue(digest, part, index, binding)
+        return self.reply(200, CONTROL_STYLE +
+                          '<h1>Проверить перед исключением</h1><p>Домен <strong>' + escape(name) +
+                          '</strong> из списка <code>' + escape(batch['source_group']) +
+                          '</code>. Сканер сделает до трёх раундов с контрольным сайтом <code>' +
+                          escape(session.controls[0]) + '</code> и сверит выходы через api.ipify.org. '
+                          'Список останется без изменений.</p><form method="post" action="/queue-recovery">' +
+                          '<input type="hidden" name="token" value="' + token +
+                          '"><button>Подтвердить повторную проверку</button></form>' + back,
+                          referrer_policy='same-origin')
+
     def decisions(self, digest, form=None, prior_protected=None, part=None):
         from audit_report import collect
         now = datetime.now(timezone.utc)
@@ -2355,11 +2400,14 @@ class Handler(BaseHTTPRequestHandler):
                 hint += ' Включена личная защита.'
             hint += ' ' + ' '.join(coverage.warnings(domain))
             hint += ' ' + (service_check(domain) or '')
+            repeat = ''
+            if eligible and part is not None and self.server.audit_session and self.server.audit_session.controls:
+                repeat = f'<a href="/queue-recovery/{digest}/{part}/{index}">Проверить перед исключением</a>'
             fields.append(f'<div class="decision-row"><label for="choice-{index}"><code>' + escape(domain) +
                           f'</code></label><select id="choice-{index}" aria-describedby="hint-{index}" name="' + str(index) +
                           '"><option value="k">Оставить в VPN</option><option value="r">Проверить позже</option>' +
                           ('<option value="m">Рассмотреть исключение</option>' if eligible else '') +
-                          f'</select><small id="hint-{index}">' + escape(hint.strip()) + '</small></div>')
+                          f'</select><small id="hint-{index}">' + escape(hint.strip()) + '</small>' + repeat + '</div>')
         if form is not None:
             if len(form) != len(choices):
                 return self.reply(400, 'Invalid choice count')
@@ -2369,8 +2417,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, json.dumps(draft, ensure_ascii=False, indent=2), decision_download=True, part=part)
         token = self.server.decision_forms.issue(digest, protected, part)
         return self.reply(200, CONTROL_STYLE + REVIEW_STYLE + '<h1>Решения по доменам</h1>' + navigation + maintenance_summary(batch, coverage, protected) +
-                          '<p>Сохраните заметки в файл за 10 минут. Сайты не проверяются повторно, '
-                          'задания не создаются. Данные не отправляются на роутер. '
+                          '<p>Скачайте файл решений за 10 минут. Скачивание само по себе не запускает проверку. '
                           'Рассмотреть исключение можно после трёх успешных проверок без известных '
                           'пересечений и предупреждений о функциях сервиса. Перед изменением проверьте сам сервис.</p>'
                           '<form action="/decisions" method="post"><input type="hidden" name="token" value="' +
@@ -2383,7 +2430,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/selection':
             return self.do_selection()
         if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop',
-                             '/session-pause', '/session-resume', '/session-site', '/site-download'):
+                             '/session-pause', '/session-resume', '/session-site', '/site-download', '/queue-recovery'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -2408,11 +2455,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, 'Invalid request')
         if self.path in ('/session-run', '/session-stop', '/session-site', '/session-pause', '/session-resume'):
             return self.session_action(self.path[9:], form)
-        if self.path == '/site-download':
-            ticket = self.server.site_download_forms.take(form[0][1]) if len(form) == 1 and form[0][0] == 'token' else None
-            if not ticket:
-                return self.reply(403, CONTROL_STYLE + '<p>Заново откройте выбор списка.</p>')
-            return self.site_lists(ticket[0], ticket=ticket)
+        if self.path in ('/site-download', '/queue-recovery'):
+            if len(form) != 1 or form[0][0] != 'token':
+                return self.reply(403, CONTROL_STYLE + '<p>Заново откройте страницу подтверждения.</p>')
+            if self.path == '/site-download':
+                ticket = self.server.site_download_forms.take(form[0][1])
+            else:
+                ticket = self.server.recovery_forms.take(form[0][1])
+            if self.path == '/site-download' and ticket:
+                return self.site_lists(ticket[0], ticket=ticket)
+            if self.path == '/queue-recovery' and ticket:
+                return self.queue_recovery(*ticket[:3], confirmed=ticket[3])
+            return self.reply(403, CONTROL_STYLE + '<p>Заново откройте страницу подтверждения.</p>')
         if self.path == '/decisions':
             values = dict(form)
             token = values.pop('token', '')

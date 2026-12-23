@@ -94,7 +94,7 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(active.tick())
         self.assertFalse(list(self.root.glob('site-*.json')))
 
-    def check_site(self, responses, control=200, name='news.example'):
+    def check_site(self, responses, control=200, name='news.example', action='site'):
         from confirmation_runner import run_controlled
         s = self.session(controls=('ref.example', 'home'))
         def fake_probe(name, first, second):
@@ -117,7 +117,7 @@ class SessionTests(unittest.TestCase):
         with patch('domain_session.run_controlled', side_effect=fake_run), \
                 patch('domain_session.bounded_measure', side_effect=fake_probe), \
                 patch('confirmation_runner.validate_interfaces'):
-            self.assertTrue(s.request('site', 0, name))
+            self.assertTrue(s.request(action, 0, name))
             self.assertTrue(s.tick())
         self.assertEqual(s.view()[0], 'site_complete')
         data = json.loads((self.root/s.site_result['filename']).read_bytes())
@@ -126,6 +126,19 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(s.request('site', s.view()[1], name))
         self.assertFalse((self.root / 'queue-status.json').exists())
         return s
+
+    def test_removal_recheck_uses_controls_in_every_successful_round(self):
+        s = self.check_site([200] * 3, action='recovery')
+        self.assertEqual(self.calls, ['news.example', 'ref.example'] * 3)
+        self.assertEqual(s.site_result['reason'], 'recovery_review')
+        data = json.loads((self.root / s.site_result['filename']).read_bytes())
+        self.assertEqual(data['purpose'], 'recovery')
+        self.assertFalse(data['automatically_approved'])
+        self.assertIn('перед исключением', panel(s, s.manual['job']['snapshot']))
+
+        s = self.check_site([200, 'TimeoutError'], action='recovery')
+        self.assertEqual(s.site_result['reason'], 'recovery_incomplete')
+        self.assertEqual(s.site_result['targets'], 2)
 
     def test_single_site_requires_stable_difference_and_controls(self):
         s = self.check_site(['TimeoutError'] * 3)

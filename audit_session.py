@@ -45,6 +45,7 @@ class AuditSession:
         self.clock = clock
         self.controls = domain_session.settings(*controls) if controls else None
         self.site = self.site_progress = self.site_result = None
+        self.recheck = False
         self.site_limits = {}
         self.reference_limited = False
         self.schedule = load_calendar(calendar) if calendar else Schedule()
@@ -143,7 +144,7 @@ class AuditSession:
 
     def available(self, action):
         # Called with the lock held by request(), or as a non-authoritative UI hint.
-        if action in ('run', 'site'):
+        if action in ('run', 'site', 'recovery'):
             return self.state in IDLE
         if action == 'pause':
             return self.state == 'running' and self.site is None
@@ -155,8 +156,8 @@ class AuditSession:
         with self.lock:
             if self.revision != revision or self.shutdown.is_set() or not self.available(action):
                 return False
-            if action in ('run', 'site'):
-                if action == 'site':
+            if action in ('run', 'site', 'recovery'):
+                if action in ('site', 'recovery'):
                     if not self.controls or self.reference_limited or domain_session.archive_full(self.root):
                         return False
                     try:
@@ -167,7 +168,8 @@ class AuditSession:
                         until = self.site_limits[name]
                         if until is None or self.clock() < until:
                             return False
-                self.site = name if action == 'site' else None
+                self.site = name if action != 'run' else None
+                self.recheck = action == 'recovery'
                 if self.site and self.site_result and self.site_result['name'] == self.site:
                     self.site_result = None
                 self.site_progress = None
@@ -216,7 +218,7 @@ class AuditSession:
                 self.resume_plan = None
                 self._change('running')
             self.next_slot = self.schedule.next_after(now)
-            name, resume = self.site, self.resume_plan
+            name, resume, recheck = self.site, self.resume_plan, self.recheck
         self.next_binding_check = 0
         if self.should_stop() and self.binding_lost:
             with self.lock:
@@ -229,7 +231,7 @@ class AuditSession:
                     nonlocal site_result
                     if self._plan(True)['digest'] != self.manual['digest']:
                         raise ValueError('review inputs changed')
-                    site_result = domain_session.measure(self, name)
+                    site_result = domain_session.measure(self, name, recovery=recheck)
                 result = dispatch(self.schedule, self.root, check, manual=True, clock=self.clock)
             else:
                 plan = resume or (self.manual if manual else self.timed)

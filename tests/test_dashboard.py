@@ -230,6 +230,22 @@ class DashboardTests(unittest.TestCase):
                 other.close()
             self.server.audit_session = s
             self.assertEqual(self.request(path=url)[0], 200)
+            recheck = AuditSession(inventory, root, ['demo-1', 'demo-2'], 'wan', 'vpn',
+                                   clock=lambda: now, controls=('reference.test', 'home'))
+            self.addCleanup(recheck.close)
+            recheck.arm(recheck.digest)
+            self.server.audit_session = recheck
+            page = self.request(path=decisions)[2]
+            repeat_url = re.search(r'href="(/queue-recovery/[^"]+)"', page).group(1)
+            status, _, page = self.request(path=repeat_url)
+            self.assertEqual(status, 200, page)
+            token = 'token=' + decision_token(page)
+            with patch('domain_session.bounded_measure', side_effect=AssertionError):
+                self.assertEqual(self.request('POST', '/site-download', headers=headers, body=token)[0], 403)
+                self.assertEqual(self.request('POST', '/queue-recovery', headers=headers, body=token)[0], 202)
+                self.assertEqual(self.request('POST', '/queue-recovery', headers=headers, body=token)[0], 403)
+            self.assertTrue(recheck.recheck)
+            self.assertEqual(recheck.view()[0], 'requested')
 
     def test_explicit_session_requires_a_matching_form_and_fresh_revision(self):
         from audit_session import AuditSession

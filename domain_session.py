@@ -39,7 +39,7 @@ def site_name(value, reference):
     return name
 
 
-def verdict(data, name, context, first, second, now):
+def verdict(data, name, context, first, second, now, *, recovery=False):
     """A positive result allows only manual review and expires with the evidence."""
     items = data['comparisons']
     if any(has_rate_limit(row) for row in data['control_series']['comparisons']):
@@ -53,6 +53,10 @@ def verdict(data, name, context, first, second, now):
         return ('control' if data['error_type'] == 'ControlUnavailable' else 'unknown'), None
     if any(row.get('egress_distinct') is not True for row in items):
         return 'paths', None
+    if recovery:
+        if (data.get('control_review') or {}).get('state') == 'recovery_manual_review':
+            return 'recovery_review', None
+        return 'recovery_incomplete', None
     if data['review']['state'] == 'first_interface_root_responded_latest':
         if service_check(name):
             return 'service_answered', None
@@ -100,7 +104,7 @@ def round_notes(data):
     return sorted(lines, key=lambda row: row[0])
 
 
-def measure(session, name):
+def measure(session, name, *, recovery=False):
     ref, context = session.controls
     site_name(name, ref)
     if archive_full(session.root):
@@ -129,12 +133,13 @@ def measure(session, name):
             session.site_progress = (name, stage, index, earliest if stage == 'waiting' else None)
 
     data = run_controlled(name, session.first, session.second, control=ref, context_label=context,
-                          probe=probe, utcnow=session.clock, sleep=sleep, progress=progress)
+                          probe=probe, utcnow=session.clock, sleep=sleep, progress=progress,
+                          recovery=recovery)
     if session.should_stop():
         return None
     session._check()
     now = session.clock()
-    reason, expiry = verdict(data, name, context, session.first, session.second, now)
+    reason, expiry = verdict(data, name, context, session.first, session.second, now, recovery=recovery)
     if reason == 'review':
         snapshot = load_snapshot(session.source)
         coverage = CoverageIndex(normalize(snapshot))
@@ -150,7 +155,7 @@ def measure(session, name):
                 evidence_sha256=hashlib.sha256(payload.encode('utf-8')).hexdigest(),
                 targets=len(data['comparisons']), references=len(data['control_series']['comparisons']),
                 retry_after=now + timedelta(minutes=5), notes=round_notes(data),
-                interfaces=(session.first, session.second))
+                interfaces=(session.first, session.second), recovery=recovery)
 
 
 def summary(result, now):
@@ -168,6 +173,8 @@ def summary(result, now):
         'paths': 'Разные выходы в интернет не подтверждены. Проверьте подключения.',
         'answered': 'При последней проверке главная страница ответила по первому пути. Добавление в VPN пока не нужно.',
         'recovered': 'После сбоя страница снова ответила по первому пути. Устойчивой разницы нет. Оставьте маршрут без изменений.',
+        'recovery_review': 'Сайт и контрольный сайт ответили по обоим путям в трёх раундах. Сверьте результат с решением об исключении и проверьте нужную функцию напрямую.',
+        'recovery_incomplete': 'Повторная проверка не подтвердила три успешных раунда с контрольным сайтом. Оставьте запись в списке.',
         'service_answered': 'Главная страница ответила по первому пути. Работа самого сервиса ещё не проверена.',
         'http_policy_review': 'Сайт трижды вернул HTTP 403 или 451. Это может быть политикой сайта. Проверьте вручную.',
         'sensitive_scope_review': 'Нужна проверка функции сервиса и связанных правил. Одной страницы недостаточно.',
@@ -186,7 +193,8 @@ def summary(result, now):
         for index, label, one, two in result['notes'])
     if details:
         details = '<details><summary>Что показали оба подключения</summary><ul>' + details + '</ul></details>'
-    return ('<section><h2>Последняя проверка одного домена</h2><code>' + escape(result['name']) +
+    title = 'Последняя проверка перед исключением' if result.get('recovery') else 'Последняя проверка одного домена'
+    return ('<section><h2>' + title + '</h2><code>' + escape(result['name']) +
             '</code><p>' + message + '</p>' + details + '<p>Маршруты не изменены.</p>'
             f"<p>Замеров сайта — {result['targets']}, контрольных — {result['references']}. "
             + escape(result['finished'].isoformat(timespec='seconds')) +
