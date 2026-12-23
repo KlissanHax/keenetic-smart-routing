@@ -458,6 +458,10 @@ def read_maintenance_report(path, now, data=None):
             if not limited:
                 if error == 'TimeoutExpired':
                     note = 'истекло время всего сравнения'
+                elif error == 'TargetResolutionFailed':
+                    note = 'системный DNS не дал пригодного IPv4-адреса сайта'
+                elif error == 'ExitResolutionFailed':
+                    note = 'системный DNS не дал адреса сервису проверки выходов'
                 elif error is not None:
                     note = 'проверка завершилась ошибкой'
                 elif not comparisons:
@@ -677,6 +681,7 @@ def read_confirmation(path):
             if not isinstance(error, str) or not 1 <= len(error) <= 80 or data['review'] is not None:
                 raise ValueError('invalid incomplete confirmation run')
             known = ('IncomparableComparisons', 'TimeoutExpired', 'monotonic_clock_changed', 'OSError', 'ValueError',
+                     'TargetResolutionFailed', 'ExitResolutionFailed',
                      'ControlUnavailable', 'incompatible_control')
             reason = _reference_failure(data) if error == 'ControlUnavailable' else error if error in known else 'other'
             return {'run_incomplete': True, 'reason': reason}
@@ -2377,7 +2382,9 @@ class Handler(BaseHTTPRequestHandler):
                 if current != protected:
                     raise ValueError('protection changed')
                 navigation = (f'<p>Часть {part} из {total}. Можно открыть до {DECISION_FORM_LIMIT} форм в разных вкладках. '
-                              'При переходе в этой же вкладке несохранённый выбор сбросится.</p><nav class="review" aria-label="Части очереди">' +
+                              'При переходе в этой же вкладке несохранённый выбор сбросится.</p>'
+                              '<p>Исходный файл в папке сеанса · <code>' + escape(batch['original_report']) + '</code>.</p>'
+                              '<nav class="review" aria-label="Части очереди">' +
                               ''.join(f'<a href="/queue-decisions/{digest}/{i}">{i}</a>' if i != part
                                       else f'<strong aria-current="page">{i}</strong>' for i in range(1, total+1)) +
                               '</nav>')

@@ -461,7 +461,9 @@ def published_summary(source, status_path, now, *, expected, protect_file=None, 
         for i, digest in enumerate(hashes):
             if i not in relevant:
                 saved_part(folder, i+1, digest)
-        page = batches[relevant.index(part-1)], coverage, hashes[part-1], len(paths), protected
+        batch = batches[relevant.index(part-1)]
+        batch['original_report'] = folder.name + '/' + paths[part-1].name
+        page = batch, coverage, hashes[part-1], len(paths), protected
     if (status_raw != read_bounded_file(status_path, 1024, require_stable=True)
             or raw != read_bounded_file(folder / 'progress.json', 65536, require_stable=True)
             or protected != read_protected(protect_file)

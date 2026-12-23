@@ -5,6 +5,28 @@ import interface_compare as comparison
 
 
 class InterfaceComparisonTests(unittest.TestCase):
+    @patch('interface_compare.socket.if_nametoindex')
+    @patch('interface_compare.public_ipv4')
+    @patch('interface_compare.egress', side_effect=AssertionError)
+    def test_dns_failure_reports_the_scope_before_any_bound_requests(self, _egress, resolve, _index):
+        error = comparison.socket.gaierror(comparison.socket.EAI_NONAME, 'private')
+        resolve.side_effect = [error]
+        with self.assertRaises(comparison.ExitResolutionFailed):
+            comparison.measure('example.com', 'wan', 'vpn')
+        resolve.side_effect = ['1.1.1.1', error]
+        with self.assertRaises(comparison.TargetResolutionFailed):
+            comparison.measure('example.com', 'wan', 'vpn')
+
+    @patch('interface_compare.subprocess.Popen')
+    def test_bounded_probe_preserves_resolver_failure_without_reading_diagnostics(self, spawn):
+        child = spawn.return_value
+        child.communicate.return_value = b'', b'private'
+        for code, error in comparison.RESOLVER_EXIT_CODES.items():
+            child.returncode = code
+            with self.assertRaises(error) as caught:
+                comparison.bounded_measure('example.com', 'wan', 'vpn')
+            self.assertNotIn('private', str(caught.exception))
+
     @patch.object(comparison.socket, 'SO_BINDTODEVICE', 25, create=True)
     @patch('interface_compare.primary_ipv4', return_value='192.0.2.1')
     @patch('interface_compare.socket.socket')

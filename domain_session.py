@@ -50,7 +50,10 @@ def verdict(data, name, context, first, second, now, *, recovery=False):
         if any(any(has_browser_challenge(path) for path in row['observations']) for row in series):
             return label, None
     if data['error_type']:
-        return ('control' if data['error_type'] == 'ControlUnavailable' else 'unknown'), None
+        reason = {'ControlUnavailable': 'control',
+                  'TargetResolutionFailed': 'dns_target',
+                  'ExitResolutionFailed': 'dns_exit'}.get(data['error_type'], 'unknown')
+        return reason, None
     if any(row.get('egress_distinct') is not True for row in items):
         return 'paths', None
     if recovery:
@@ -170,6 +173,8 @@ def summary(result, now):
         'reference_challenge': 'Контрольный сайт запросил проверку браузера. Для следующего сеанса выберите другой контрольный сайт.',
         'overlap': 'В снимке уже есть связанные правила или снимок изменился. Проверьте маршрут и исключения.',
         'control': 'Контрольный сайт тоже не прошёл проверку. Сначала проверьте соединение.',
+        'dns_target': 'Системный DNS не дал пригодного IPv4-адреса для основного или контрольного сайта. Сверьте DNS-ответы перед повтором.',
+        'dns_exit': 'Системный DNS не дал адреса сервису проверки выходов. Сначала проверьте DNS и оба подключения.',
         'paths': 'Разные выходы в интернет не подтверждены. Проверьте подключения.',
         'answered': 'При последней проверке главная страница ответила по первому пути. Добавление в VPN пока не нужно.',
         'recovered': 'После сбоя страница снова ответила по первому пути. Устойчивой разницы нет. Оставьте маршрут без изменений.',

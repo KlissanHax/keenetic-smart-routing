@@ -236,6 +236,7 @@ class DashboardTests(unittest.TestCase):
             recheck.arm(recheck.digest)
             self.server.audit_session = recheck
             page = self.request(path=decisions)[2]
+            self.assertRegex(page, r'audit-[a-zA-Z0-9_-]+/batch-01\.json')
             repeat_url = re.search(r'href="(/queue-recovery/[^"]+)"', page).group(1)
             status, _, page = self.request(path=repeat_url)
             self.assertEqual(status, 200, page)

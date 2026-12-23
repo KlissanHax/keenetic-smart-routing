@@ -53,6 +53,17 @@ class BindingUnverified(OSError):
     """Local validation failure, never a remote transport failure."""
 
 
+class TargetResolutionFailed(OSError):
+    """The system resolver failed to return a usable IPv4 address for the site."""
+
+
+class ExitResolutionFailed(OSError):
+    """The system resolver failed to return an address for the egress check."""
+
+
+RESOLVER_EXIT_CODES = {3: TargetResolutionFailed, 4: ExitResolutionFailed}
+
+
 def verify_binding(raw, interface):
     try:
         bound = raw.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16)
@@ -177,8 +188,14 @@ def measure(domain, first, second, repeats=2, target_address=None):
             raise ValueError("explicit destination must be a public IPv4 address")
         target_address = str(candidate)
     check_host = "api.ipify.org"
-    check_ip = public_ipv4(check_host)
-    target_ip = target_address if target_address is not None else public_ipv4(domain)
+    try:
+        check_ip = public_ipv4(check_host)
+    except (socket.gaierror, ValueError) as exc:
+        raise ExitResolutionFailed() from exc
+    try:
+        target_ip = target_address if target_address is not None else public_ipv4(domain)
+    except (socket.gaierror, ValueError) as exc:
+        raise TargetResolutionFailed() from exc
     observations = []
     rate_limited = False
     for interface in (first, second):
@@ -242,6 +259,8 @@ def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address
             pass
         proc.communicate()
         raise
+    if proc.returncode in RESOLVER_EXIT_CODES:
+        raise RESOLVER_EXIT_CODES[proc.returncode]()
     if proc.returncode != 0:
         raise OSError('comparison process failed')
     if len(stdout) > 65536:
@@ -260,6 +279,10 @@ def main():
     try:
         print(json.dumps(measure(args.domain, args.first_interface, args.second_interface, args.repeats,
                                  target_address=args.address), ensure_ascii=False, indent=2))
+    except (TargetResolutionFailed, ExitResolutionFailed) as exc:
+        for code, error in RESOLVER_EXIT_CODES.items():
+            if isinstance(exc, error):
+                parser.exit(code, "Comparison failed: " + error.__name__ + "\n")
     except (OSError, ValueError) as exc:
         parser.exit(1, "Comparison failed: " + type(exc).__name__ + "\n")
 

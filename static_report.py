@@ -291,6 +291,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
                    'incompatible_control': 'контрольные замеры несопоставимы с основной серией',
                    'TimeoutExpired': 'сравнение превысило ограничение времени',
                    'monotonic_clock_changed': 'часы ожидания изменились',
+                   'TargetResolutionFailed': 'системный DNS не дал пригодного IPv4-адреса сайта',
+                   'ExitResolutionFailed': 'системный DNS не дал адреса сервису проверки выходов',
                    'OSError': 'ошибка запуска или выполнения проверки',
                    'ValueError': 'результат проверки оказался некорректным', 'other': 'неизвестная ошибка'}
         confirmation_section = ('<section><h2>История проверок</h2><p>Серия прервана: ' +
