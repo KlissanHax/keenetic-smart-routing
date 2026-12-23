@@ -17,3 +17,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python ci_tests.py
+      - name: Verify the unprivileged session on two isolated Linux interfaces
+        if: matrix.python == '3.11'
+        timeout-minutes: 2
+        run: sudo unshare --net -- "$(command -v python)" -B -m tests.linux_session_trial

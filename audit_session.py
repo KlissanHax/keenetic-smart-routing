@@ -68,6 +68,7 @@ class AuditSession:
         self.state = 'preview'
         self.revision = 0
         self.next_slot = None
+        self.skipped_slot = None
         self.thread = None
 
     def _plan(self, manual, **kwargs):
@@ -191,16 +192,22 @@ class AuditSession:
             if self.cancel.is_set():
                 self._change('stopped')
                 return False
+            now = self.clock().astimezone(timezone.utc)
+            due = self.next_slot.astimezone(timezone.utc) if self.next_slot else None
             if self.state == 'paused':
+                if due is not None and due <= now:
+                    self.skipped_slot = self.next_slot, 'очередь на паузе'
+                    self.next_slot = self.schedule.next_after(now)
                 return True
-            now = self.clock()
             manual = self.state == 'requested'
-            if not manual and (not self.next_slot or now < self.next_slot):
+            if not manual and (due is None or now < due):
                 return True
-            if not manual and now >= self.next_slot.astimezone(timezone.utc) + timedelta(minutes=1):
+            if due is not None and now >= due + timedelta(minutes=1):
+                self.skipped_slot = self.next_slot, 'назначенная минута прошла'
                 self.next_slot = self.schedule.next_after(now.replace(second=0, microsecond=0) - timedelta(seconds=1))
-                if self.next_slot > now:
+                if not manual and self.next_slot.astimezone(timezone.utc) > now:
                     return True
+            slot_at_start = self.next_slot
             # A stop dialog opened after a manual request still refers to this run.
             if manual:
                 self.state = 'running'
@@ -244,7 +251,15 @@ class AuditSession:
                 raise
             result = {'started': False}
         with self.lock:
-            self.next_slot = self.schedule.next_after(self.clock())
+            finished_at = self.clock().astimezone(timezone.utc)
+            if self.next_slot and self.next_slot.astimezone(timezone.utc) <= finished_at:
+                self.skipped_slot = self.next_slot, 'очередь была занята'
+            elif slot_at_start and slot_at_start.astimezone(timezone.utc) <= now:
+                if result.get('action') == 'busy':
+                    self.skipped_slot = slot_at_start, 'очередь была занята'
+                elif manual and result.get('started'):
+                    self.skipped_slot = slot_at_start, 'совпал с ручным запуском'
+            self.next_slot = self.schedule.next_after(finished_at)
             if self.binding_lost:
                 self._change('binding_lost')
                 return False
@@ -288,8 +303,37 @@ class AuditSession:
                 self._change('failed')
 
 
+def calendar_summary(schedule, due, skipped, state, now):
+    if schedule.frequency == 'off':
+        return '<h3>Расписание сеанса</h3><p>Регулярные проверки отключены.</p>'
+    if schedule.frequency == 'weekly':
+        weekday = ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс')[schedule.day - 1]
+        repeat = f'Еженедельно, {weekday}'
+    elif schedule.frequency == 'monthly':
+        repeat = f'Ежемесячно, {schedule.day}-го числа'
+    else:
+        repeat = 'Ежедневно'
+    text = f'<h3>Расписание сеанса</h3><p>{repeat} в {schedule.at} ({escape(schedule.zone)}).</p>'
+    if skipped:
+        slot, reason = skipped
+        text += '<p>Пропущен запуск ' + slot.strftime('%d.%m.%Y %H:%M') + ' — ' + reason + '.</p>'
+    if state in IDLE or state in ('running', 'requested', 'pausing', 'paused'):
+        start = now.astimezone(timezone.utc)
+        minute = start.replace(second=0, microsecond=0)
+        if due is None or due.astimezone(timezone.utc) < minute:
+            due = schedule.next_after(minute - timedelta(seconds=1))
+        text += ('<details><summary>Ближайшая дата по календарю · ' +
+                 due.strftime('%d.%m.%Y %H:%M %z') + '</summary><p>Следующие две даты при свободной очереди</p><ol>')
+        for _ in range(2):
+            due = schedule.next_after(due)
+            text += '<li>' + due.strftime('%d.%m.%Y %H:%M %z') + '</li>'
+        text += '</ol></details>'
+    return text
+
+
 def panel(session, fingerprint):
-    state, _, due = session.view()
+    with session.lock:
+        state, due, skipped = session.state, session.next_slot, session.skipped_slot
     if session.manual['job']['snapshot'] != fingerprint:
         return ('<p>Снимок изменён. Подготовьте новый план проверки.</p>' +
                 ('<a href="/session-stop">Остановить сеанс</a>' if session.available('stop') else ''))
@@ -319,6 +363,7 @@ def panel(session, fingerprint):
         text += ('<p>В папке сеанса уже 32 отчёта отдельных проверок. Перенесите старые файлы '
                  '<code>site-*.json</code> в закрытый архив. Ревизия списков доступна отдельно.</p>')
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
+    text += calendar_summary(session.schedule, due, skipped, state, session.clock())
     if state in ('stopped', 'halted', 'failed', 'stopping', 'binding_lost'):
         return text + '<p>Для нового запуска потребуется заново открыть сеанс из терминала.</p></section>'
     if state == 'paused':
@@ -326,10 +371,7 @@ def panel(session, fingerprint):
             saved = session.resume_plan or {}
         reused = saved.get('recorded_in_complete_parts', 0) + saved.get('reuse_samples', 0)
         text += f'<p>Сохранено сравнений — {reused}. Пока действует пауза, запуски по календарю пропускаются.</p>'
-    elif due:
-        text += '<p>Ближайшее время по календарю · ' + escape(due.isoformat()) + '. Занятые минуты пропускаются.</p>'
-    else:
-        text += '<p>Регулярные проверки отключены.</p>'
+    text += '<p><a href="/schedule">Подготовить расписание для следующего сеанса</a></p>'
     text += '<nav class="review-actions" aria-label="Управление проверкой">'
     if state == 'paused':
         text += '<a class="primary" href="/session-resume">Продолжить проверку</a>'
