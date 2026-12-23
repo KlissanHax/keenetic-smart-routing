@@ -8,14 +8,14 @@ from pathlib import Path
 import threading
 import time
 
-from audit_queue import execute, load_calendar, resume_digest, scope_key
+from audit_queue import audit_archive_full, execute, load_calendar, resume_digest, scope_key
 from audit_schedule import Schedule, dispatch
 from compare_selected import private_directory
 from maintenance_scan import stop_marker
 from trial_preflight import binding_check
 import domain_session
 
-IDLE = ('ready', 'complete', 'busy', 'site_complete', 'site_full')
+IDLE = ('ready', 'complete', 'busy', 'site_complete', 'site_full', 'archive_full')
 
 
 class BindingUnavailable(ValueError):
@@ -156,6 +156,8 @@ class AuditSession:
         with self.lock:
             if self.revision != revision or self.shutdown.is_set() or not self.available(action):
                 return False
+            if action in ('run', 'resume') and audit_archive_full(self.root):
+                return False
             if action in ('run', 'site', 'recovery'):
                 if action in ('site', 'recovery'):
                     if not self.controls or self.reference_limited or domain_session.archive_full(self.root):
@@ -236,7 +238,7 @@ class AuditSession:
             else:
                 plan = resume or (self.manual if manual else self.timed)
                 result = self._plan(manual, expected=plan['digest'], resume=plan.get('resume'),
-                                    cancelled=self.should_stop)
+                                    cancelled=self.should_stop, cancel_active=self.cancel.is_set)
                 if (self.pause.is_set() and result.get('outcome') in ('stopped', 'interrupted')
                         and result.get('checkpoint') and not self.cancel.is_set()):
                     # Pin the exact report chain that this run just wrote. Recheck on resume.
@@ -259,6 +261,8 @@ class AuditSession:
             elif slot_at_start and slot_at_start.astimezone(timezone.utc) <= now:
                 if result.get('action') == 'busy':
                     self.skipped_slot = slot_at_start, 'очередь была занята'
+                elif result.get('outcome') == 'archive_full':
+                    self.skipped_slot = slot_at_start, 'архив отчётов заполнен'
                 elif manual and result.get('started'):
                     self.skipped_slot = slot_at_start, 'совпал с ручным запуском'
             self.next_slot = self.schedule.next_after(finished_at)
@@ -270,7 +274,7 @@ class AuditSession:
                 return False
             self.site_progress = None
             if (self.pause.is_set() and result.get('outcome') in ('interrupted', 'stopped')
-                    or resume and not result['started']):
+                    or resume and (not result['started'] or result.get('outcome') == 'archive_full')):
                 self.resume_plan = resume or self.manual
                 self._change('paused')
             elif site_result:
@@ -280,6 +284,8 @@ class AuditSession:
                 self._change('site_complete')
             elif result.get('action') == 'site_full':
                 self._change('site_full')
+            elif result.get('outcome') == 'archive_full':
+                self._change('archive_full')
             elif result['started']:
                 if result['outcome'] != 'reports_complete':
                     self._change('halted')
@@ -346,6 +352,7 @@ def panel(session, fingerprint):
               'complete': 'Проход завершён', 'busy': 'Запуск пропущен. Очередь была занята.',
               'site_complete': 'Проверка отдельного домена завершена',
               'site_full': 'Проверка домена пропущена. Архив отдельных проверок был заполнен.',
+              'archive_full': 'Проход пропущен. В архиве ревизии не было места для нового отчёта.',
               'binding_lost': 'Сеанс остановлен. У одного из подключений нет IPv4 или недоступна привязка. Проверьте оба интерфейса и права пользователя.',
               'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
               'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
@@ -364,6 +371,10 @@ def panel(session, fingerprint):
     if session.controls and domain_session.archive_full(session.root):
         text += ('<p>В папке сеанса уже 32 отчёта отдельных проверок. Перенесите старые файлы '
                  '<code>site-*.json</code> в закрытый архив. Ревизия списков доступна отдельно.</p>')
+    full = audit_archive_full(session.root)
+    if full:
+        text += ('<p>В папке сеанса уже 32 прохода. Перенесите старые папки <code>audit-*</code> в закрытый архив. '
+                 'Оставьте последний отчёт и данные прохода, который ещё на паузе.</p>')
     text += '<p>' + escape(', '.join(session.groups)) + f" · записей — {session.manual['rows']}.</p>"
     text += calendar_summary(session.schedule, due, skipped, state, session.clock())
     if state in ('stopped', 'halted', 'failed', 'stopping', 'binding_lost'):
@@ -375,9 +386,9 @@ def panel(session, fingerprint):
         text += f'<p>Сохранено сравнений — {reused}. Пока действует пауза, запуски по календарю пропускаются.</p>'
     text += '<p><a href="/schedule">Подготовить расписание для следующего сеанса</a></p>'
     text += '<nav class="review-actions" aria-label="Управление проверкой">'
-    if state == 'paused':
+    if state == 'paused' and not full:
         text += '<a class="primary" href="/session-resume">Продолжить проверку</a>'
-    elif state in IDLE:
+    elif state in IDLE and not full:
         text += '<a class="primary" href="/session-run">Проверить сейчас</a>'
     if session.available('pause'):
         text += '<a href="/session-pause">Поставить на паузу</a>'

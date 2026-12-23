@@ -48,6 +48,10 @@ def saved_part(folder, index, digest):
     return raw
 
 
+def audit_archive_full(directory):
+    return any(index >= 32 for index, _ in enumerate(directory.glob('audit-*/'), 1))
+
+
 def restore(folder, snapshot, result, now, *, summary_only=False, rate_limits=None, selections=None):
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError('invalid prior folder')
@@ -156,7 +160,7 @@ def plan_job(snapshot, groups, first, second, schedule, manual, now):
 def execute(source, directory, groups, first, second, schedule, *, manual=False,
             expected=None, clock=lambda: datetime.now(timezone.utc), worker=run,
             browser_confirm=False, identity=None, stop_file=None, cancelled=None, resume=None, protect_file=None,
-            save_rounds=False):
+            save_rounds=False, cancel_active=None):
     snapshot = load_snapshot(source)
     result = plan_job(snapshot, groups, first, second, schedule, manual, clock())
     protected = read_protected(protect_file)
@@ -253,7 +257,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
         except (Exception, KeyboardInterrupt):
             publish('failed', result['position'])
             raise
-        publish(result['outcome'], result['position'])
+        if result['outcome'] != 'archive_full':
+            publish(result['outcome'], result['position'])
 
     def process():
         validate_interfaces(first, second)
@@ -262,7 +267,7 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             return
         if read_protected(protect_file) != protected:
             raise ValueError('protected domains changed')
-        if sum(1 for _ in directory.glob('audit-*/')) >= 32:
+        if audit_archive_full(directory):
             result.update(outcome='archive_full')
             return
         reports = []
@@ -342,6 +347,8 @@ def execute(source, directory, groups, first, second, schedule, *, manual=False,
             options = dict(resumed=partial, spacing=partial['spacing']) if partial else {}
             if rate_limits:
                 options['rate_limits'] = frozenset(rate_limits)
+            if cancel_active is not None:
+                options['cancel_active'] = cancel_active
             saved_rounds = []
             def finish_round(data):
                 number = data['checkpoint_round']

@@ -347,7 +347,7 @@ def paths_unverified(item):
 def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
         clock=time.monotonic, sleep=time.sleep, utcnow=lambda: datetime.now(timezone.utc),
         spacing=MIN_SPACING, pace_seconds=DEFAULT_PACE, resumed=None, stop_requested=None, progress=None, checkpoint=None,
-        rate_limits=frozenset()):
+        rate_limits=frozenset(), cancel_active=None):
     """Explicit active probes, one at a time; partial data never authorizes changes."""
     if (not isinstance(seconds, int) or isinstance(seconds, bool) or not 60 <= seconds <= MAX_SECONDS
             or not isinstance(spacing, int) or isinstance(spacing, bool) or not MIN_SPACING <= spacing <= 600
@@ -446,7 +446,10 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                 starts[name] = current
                 try:
                     dispatched = utcnow()
-                    item = probe(name, first, second, timeout_seconds=min(45, deadline - current))
+                    options = dict(timeout_seconds=min(45, deadline - current))
+                    if cancel_active is not None and probe is bounded_measure:
+                        options['cancelled'] = cancel_active
+                    item = probe(name, first, second, **options)
                     if len(json.dumps(item, ensure_ascii=False).encode('utf-8')) > MAX_COMPARISON_BYTES:
                         raise ValueError('comparison exceeds local limit')
                     review = evaluate([item], spacing, utcnow().isoformat(), 86400)
@@ -460,6 +463,9 @@ def run(plan, first, second, *, seconds=1200, probe=bounded_measure,
                         errors[name] = 'RateLimited'
                     if paths_unverified(item):
                         reason = 'paths_unverified'
+                except InterruptedError:
+                    reason = 'interrupted'
+                    break
                 except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:
                     errors[name] = type(exc).__name__
                     consecutive_failures += 1

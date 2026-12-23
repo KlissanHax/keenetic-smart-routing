@@ -243,15 +243,31 @@ def measure(domain, first, second, repeats=2, target_address=None):
             "note": "HTTPS root only; elapsed_ms covers TCP, TLS and response headers, not DNS lookup or download speed. Interface binding and egress checks do not prove the path of other traffic or the cause of an error."}
 
 
-def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address=None):
+def bounded_measure(domain, first, second, *, timeout_seconds=45, target_address=None, cancelled=None):
     """Run one comparison in a child that can be stopped on timeout or interrupt."""
+    deadline = time.monotonic() + timeout_seconds
+    if cancelled is not None and cancelled():
+        raise InterruptedError('comparison stopped')
     command = [sys.executable, '-E', '-s', '-S', '-B', str(Path(__file__).resolve()), domain, first, second]
     if target_address is not None:
         command.extend(['--address', target_address])
     proc = subprocess.Popen(command,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        stdout, _stderr = proc.communicate(timeout=timeout_seconds)
+        if cancelled is None:
+            stdout, _stderr = proc.communicate(timeout=timeout_seconds)
+        else:
+            while True:
+                if cancelled():
+                    raise InterruptedError('comparison stopped')
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout_seconds)
+                try:
+                    stdout, _stderr = proc.communicate(timeout=min(remaining, 1))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
     except BaseException:
         try:
             proc.kill()

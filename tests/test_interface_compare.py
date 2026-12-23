@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -5,6 +7,40 @@ import interface_compare as comparison
 
 
 class InterfaceComparisonTests(unittest.TestCase):
+    @patch('interface_compare.subprocess.Popen')
+    def test_cancellation_reaps_the_running_probe_instead_of_waiting_for_its_timeout(self, spawn):
+        child = spawn.return_value
+        cancelled = MagicMock(side_effect=[False, False, True])
+        child.communicate.side_effect = [comparison.subprocess.TimeoutExpired('probe', 1), (b'', b'')]
+        with self.assertRaises(InterruptedError):
+            comparison.bounded_measure('example.com', 'wan', 'vpn', cancelled=cancelled)
+        child.kill.assert_called_once_with()
+        self.assertEqual(child.communicate.call_args_list[0].kwargs['timeout'], 1)
+        self.assertEqual(child.communicate.call_count, 2)
+
+    def test_running_child_really_exits_on_cancellation(self):
+        spawned = []
+        real_spawn = subprocess.Popen
+
+        def fake_probe(_command, **kwargs):
+            child = real_spawn([sys.executable, '-B', '-c', 'import time; time.sleep(30)'], **kwargs)
+            spawned.append(child)
+            return child
+
+        def cleanup():
+            for child in spawned:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+
+        self.addCleanup(cleanup)
+        cancelled = MagicMock(side_effect=[False, False, True])
+        with patch('interface_compare.subprocess.Popen', side_effect=fake_probe):
+            with self.assertRaises(InterruptedError):
+                comparison.bounded_measure('example.com', 'wan', 'vpn', cancelled=cancelled)
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].poll())
+
     @patch('interface_compare.socket.if_nametoindex')
     @patch('interface_compare.public_ipv4')
     @patch('interface_compare.egress', side_effect=AssertionError)

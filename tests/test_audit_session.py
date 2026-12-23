@@ -97,7 +97,8 @@ class SessionTests(unittest.TestCase):
     def check_site(self, responses, control=200, name='news.example', action='site'):
         from confirmation_runner import run_controlled
         s = self.session(controls=('ref.example', 'home'))
-        def fake_probe(name, first, second):
+        def fake_probe(name, first, second, *, cancelled):
+            self.assertFalse(cancelled())
             reference = name == 'ref.example'
             self.calls.append(name)
             direct = control if reference else responses.pop(0)
@@ -183,6 +184,29 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([p.read_bytes() for p in self.root.glob('site-*.json')], [b'old'] * 32)
         (self.root / 'site-0.json').rename(self.root / 'archived.json')
         self.assertTrue(session.request('site', session.view()[1], 'news.example'))
+
+    def test_full_list_archive_skips_slot_and_preserves_previous_report(self):
+        session = self.session(timed=True)
+        self.assertTrue(session.request('run', 0))
+        self.assertTrue(session.tick())
+        self.assertEqual(len(self.calls), 3)
+        status = self.root / 'queue-status.json'
+        before = status.read_bytes()
+        for index in range(31):
+            (self.root / f'audit-old-{index}').mkdir()
+        self.assertFalse(session.request('run', session.view()[1]))
+        self.now = session.view()[2] + timedelta(seconds=20)
+        self.assertTrue(session.tick())
+        self.assertEqual(session.view()[0], 'archive_full')
+        self.assertEqual(status.read_bytes(), before)
+        self.assertEqual(len(self.calls), 3)
+        page = panel(session, session.manual['job']['snapshot'])
+        self.assertIn('архив отчётов заполнен', page)
+        self.assertNotIn('/session-run', page)
+        (self.root / 'audit-old-0').rename(self.root / 'stored-old')
+        self.assertTrue(session.request('run', session.view()[1]))
+        self.assertTrue(session.tick())
+        self.assertEqual(len(self.calls), 6)
 
     def test_site_recovers_or_control_fails_or_denial_is_http(self):
         s = self.check_site(['TimeoutError', 200])
