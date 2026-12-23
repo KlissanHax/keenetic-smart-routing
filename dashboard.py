@@ -1770,7 +1770,7 @@ class Handler(BaseHTTPRequestHandler):
                       '<a href="/demo-queue-review">Сводка двух списков</a>' if self.server.demo_mode
                       else '<a href="/manual">Ввести домен</a>')
             body = (REVIEW_STYLE + '<nav class="review"><a href="/">К панели</a>' + action +
-                    '<a href="/schedule">Расписание</a></nav>'
+                    '<a href="/find-in-lists">Поиск в списках</a><a href="/schedule">Расписание</a></nav>'
                     '<h1>Ревизия списков</h1><p class="stamp">Снимок от ' + snapshot_time(snapshot['created_at']) +
                     '</p><details class="info"><summary>Как читать отчёт</summary>'
                     '<p>Здесь показаны все группы снимка, включая группы без VPN. Это не текущее состояние роутера. '
@@ -1899,6 +1899,8 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urlsplit(self.path)
         except ValueError:
             return self.reply(400, "Invalid query")
+        if parsed.path == '/find-in-lists' and not (parsed.scheme or parsed.netloc or parsed.fragment):
+            return self.find_in_lists(parsed.query)
         if self.path == '/pause':
             return self.pause_page()
         lists = re.fullmatch(r'/site-lists/([0-9a-f]{64})', self.path)
@@ -2164,6 +2166,65 @@ class Handler(BaseHTTPRequestHandler):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
         self.reply(200, page)
+
+    def find_in_lists(self, query):
+        if self.server.inventory_full_path is None:
+            return self.reply(404, 'Unavailable')
+        try:
+            fields = parse_qsl(query, strict_parsing=True, keep_blank_values=True, max_num_fields=1) if query else []
+            if fields and fields[0][0] != 'domain':
+                raise ValueError('invalid filter')
+            value = fields[0][1].strip() if fields else ''
+            if len(value) > 253:
+                raise ValueError('domain too long')
+            name = value.removesuffix('.').encode('idna').decode('ascii').lower()
+            if len(name) > 253:
+                raise ValueError('domain too long')
+            if value and not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+'
+                                          r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name):
+                raise ValueError('invalid domain name')
+        except ValueError:
+            return self.reply(400, CONTROL_STYLE + '<p>Введите доменное имя без ссылки.</p>'
+                              '<a href="/find-in-lists">Вернуться к поиску</a>')
+        try:
+            snapshot = read_inventory_full(self.server.inventory_full_path)
+        except (OSError, ValueError, TypeError, RecursionError):
+            return self.reply(503, CONTROL_STYLE + '<p>Снимок списков недоступен.</p>')
+        page = (CONTROL_STYLE + REVIEW_STYLE + '<h1>Поиск в списках</h1>'
+                '<form method="get" action="/find-in-lists">'
+                '<label>Домен <input name="domain" maxlength="253" autocomplete="off" value="' + escape(value) + '" required></label> '
+                '<button>Найти</button></form><p><a href="/maintenance">К ревизии</a></p>')
+        if not name:
+            return self.reply(200, page)
+
+        relations = ('Точное имя', 'Родительское правило', 'Поддомен')
+        matches = []
+        for group, data in snapshot['groups'].items():
+            interfaces = ', '.join(sorted({dict(route)['interface'] for route in data['routes']}))
+            for field, mode in (('entries', 'Включение'), ('excluded_entries', 'Исключение')):
+                for entry in data[field]:
+                    saved_name = entry.lower().removesuffix('.')
+                    if name == saved_name:
+                        relation = 0
+                    elif at_or_below(name, saved_name):
+                        relation = 1
+                    elif at_or_below(saved_name, name):
+                        relation = 2
+                    else:
+                        continue
+                    matches.append((relation, group, entry, mode, interfaces))
+        page += ('<p>Совпадений — ' + str(len(matches)) + '. Снимок от ' + escape(snapshot['created_at']) +
+                 '. Таблица показывает правила из снимка.</p>')
+        if matches:
+            page += ('<table><thead><tr><th>Отношение</th><th>Список</th><th>Запись</th>'
+                     '<th>Действие правила</th><th>Подключение списка</th></tr></thead><tbody>')
+            for relation, group, entry, mode, interfaces in sorted(matches)[:80]:
+                row = (relations[relation], group, entry, mode, interfaces or '—')
+                page += '<tr>' + ''.join('<td>' + escape(text) + '</td>' for text in row) + '</tr>'
+            page += '</tbody></table>'
+        if len(matches) > 80:
+            page += '<p>Показаны первые 80 записей. Уточните имя, чтобы сузить поиск.</p>'
+        return self.reply(200, page)
 
     def address_conflicts(self, selected):
         dns_overlap_html = ''

@@ -22,6 +22,25 @@ def decision_token(page):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_find_domain_lists_shows_matches_and_exclusions_from_snapshot(self):
+        source = Path(self.temp.name) / 'inventory.json'
+        source.write_text(json.dumps(dict(
+            network_changes=False, created_at=datetime.now(timezone.utc).isoformat(),
+            groups=[dict(name='<vpn>', entries=['example.com', 'other.test', 'IMG.shop.example.com'],
+                         excluded_entries=['shop.example.com'], routes=[{'interface': 'Wireguard0'}])])))
+        self.server.inventory_full_path = source
+        url = '/find-in-lists?domain=Shop.example.com.'
+        self.assertEqual(self.request(path=url, headers={'Authorization': 'Basic invalid'})[0], 401)
+        code, _, page = self.request(path=url)
+        self.assertEqual(code, 200)
+        for value in ('Совпадений — 3', 'Точное имя', 'Исключение', 'Родительское правило',
+                      'Поддомен', 'Wireguard0', '&lt;vpn&gt;'):
+            self.assertIn(value, page)
+        self.assertNotIn('other.test', page)
+        self.assertEqual(self.request(path='/find-in-lists?domain=https%3A%2F%2Fexample.com')[0], 400)
+        self.assertEqual(self.request(path='/find-in-lists?domain=example.com&domain=other.test')[0], 400)
+        self.assertIn('Совпадений — 0', self.request(path='/find-in-lists?domain=unrelated.ru')[2])
+
     def test_domain_result_download_binds_report_and_selection(self):
         from audit_session import AuditSession
         from manual_apply import check_proposal
