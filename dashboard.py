@@ -1072,7 +1072,9 @@ def sequence_preview(inventory_path, group_names, paths):
 
 class Dashboard(HTTPServer):
     def __init__(self, queue_path, port=0, log_path=None, observer_pid=None, queue_from_log=False, refresh_seconds=0, comparison_dir=None, inventory_path=None, inventory_full_path=None, dns_result_path=None, dns_answers_path=None, control_dir=None, inventory_before_path=None, connection_hint_path=None, confirmation_path=None, managed_declaration_path=None, maintenance_report_path=None, dns_overlap_paths=None, dns_overlap_resolver=None, connection_delta_path=None, fqdn_runtime_path=None, maintenance_stop_file=None):
-        self.queue_path = Path(queue_path)
+        if queue_path is None and queue_from_log:
+            raise ValueError('log queue requires a source file')
+        self.queue_path = Path(queue_path) if queue_path is not None else None
         self.queue_from_log = queue_from_log
         self.comparison_dir = Path(comparison_dir) if comparison_dir is not None else None
         self.inventory_path = Path(inventory_path) if inventory_path is not None else None
@@ -1219,6 +1221,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def selection_queue(self):
+        if self.server.queue_path is None:
+            return {'candidates': [], 'standalone_session': True}
         with open_regular_file(self.server.queue_path) as source:
             if self.server.queue_from_log:
                 source.seek(0, 2)
@@ -1234,7 +1238,9 @@ class Handler(BaseHTTPRequestHandler):
                 if len(raw) > MAX_QUEUE_BYTES:
                     raise ValueError('queue too large')
         text = raw.decode('utf-8-sig')
-        return make_queue(summarize(text.splitlines())) if self.server.queue_from_log else json.loads(text)
+        if not self.server.queue_from_log:
+            return json.loads(text)
+        return dict(make_queue(summarize(text.splitlines())), partial_history=start > 0)
 
     def selection_page(self):
         self.server.pending_selection = None
@@ -2014,24 +2020,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, "Invalid query")
         try:
-            with open_regular_file(self.server.queue_path) as source:
-                if self.server.queue_from_log:
-                    source.seek(0, 2)
-                    end = source.tell()
-                    start = max(0, end - MAX_QUEUE_BYTES)
-                    source.seek(start)
-                    data = source.read(end - start)
-                    if start:
-                        newline = data.find(b"\n")
-                        data = data[newline + 1:] if newline >= 0 else b""
-                else:
-                    data = source.read(MAX_QUEUE_BYTES + 1)
-                    if len(data) > MAX_QUEUE_BYTES:
-                        raise ValueError("queue too large")
-            decoded = data.decode("utf-8-sig")
-            queue = make_queue(summarize(decoded.splitlines())) if self.server.queue_from_log else json.loads(decoded)
-            if self.server.queue_from_log:
-                queue["partial_history"] = start > 0
+            queue = self.selection_queue()
             if self.server.comparison_dir is not None:
                 try:
                     queue = attach_available(queue, load_directory(self.server.comparison_dir))
@@ -2161,7 +2150,8 @@ class Handler(BaseHTTPRequestHandler):
                           connection_hint=connection_hint, confirmation=confirmation,
                           confirmation_error=confirmation_error, managed_inspection=managed_inspection,
                           dns_overlap_enabled=bool(self.server.dns_overlap_paths and self.server.dns_overlap_resolver),
-                          connection_delta=connection_delta, fqdn_runtime=fqdn_runtime)
+                          connection_delta=connection_delta, fqdn_runtime=fqdn_runtime,
+                          site_checks_enabled=bool(self.server.audit_session and self.server.audit_session.controls))
         except (OSError, ValueError, TypeError, UnicodeError):
             link = ' <a href="/control">Остановить наблюдатель</a>' if self.server.control_dir is not None else ''
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
@@ -3028,7 +3018,7 @@ def serve_bounded(server, seconds, clock=time.monotonic):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("queue", type=Path)
+    parser.add_argument("queue", nargs='?', type=Path, help='observer queue or log, optional for a standalone audit session')
     parser.add_argument("--port", type=int, default=0, help="localhost port, or 0 for automatic")
     parser.add_argument("--log", type=Path, help="optional local observer log (contains private domains)")
     parser.add_argument("--from-log", action="store_true", help="treat queue input as observer log and derive a fresh review queue")
@@ -3076,6 +3066,8 @@ def main():
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
+    if args.queue is None and (args.from_log or not args.audit_session):
+        parser.error('specify an observer queue or run a standalone --audit-session')
     site_declarations = tuple(dict.fromkeys(([args.managed_declaration] if args.managed_declaration else []) + args.session_list))
     if args.session_list and not (args.audit_session and args.domain_checks and args.inventory_before):
         parser.error('--session-list requires --audit-session, --domain-checks and --inventory-before')

@@ -255,6 +255,8 @@ class SessionTests(unittest.TestCase):
                '--sequence-group', 'vpn', '--audit-session', str(self.root), 'wan', 'vpn']
         result = subprocess.run(cmd, capture_output=True, timeout=15, check=True)
         self.assertEqual(json.loads(result.stdout), self.session().preview())
+        standalone = subprocess.run(cmd[:3] + cmd[4:], capture_output=True, timeout=15, check=True)
+        self.assertEqual(json.loads(standalone.stdout), json.loads(result.stdout))
         self.assertEqual(before, set(self.root.iterdir()))
         self.assertEqual(subprocess.run(cmd + ['--enable-session', 'bad'], capture_output=True,
                                         timeout=15).returncode, 2)

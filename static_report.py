@@ -156,7 +156,7 @@ def persistence_message(confirmation):
     return labels.get(confirmation.get('persistence_hint'), '')
 
 
-def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False, connection_delta=None, fqdn_runtime=None):
+def render(queue, live=False, recent_events=None, process_status=None, search="", refresh_seconds=0, inventory_summary=None, inventory_full=None, overlap_review=None, dns_comparison=None, dns_answers=None, control_enabled=False, connection_hint=None, confirmation=None, confirmation_error=None, managed_inspection=None, dns_overlap_enabled=False, connection_delta=None, fqdn_runtime=None, site_checks_enabled=False):
     if not isinstance(queue, dict) or not isinstance(queue.get("candidates"), list):
         raise ValueError("expected a review queue")
     candidates = queue["candidates"]
@@ -218,6 +218,8 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     if live:
         state = process_status or "Состояние процесса сканера не определяется."
         source_description = "Очередь перечитывается при обновлении страницы. " + text(state)
+        if queue.get('standalone_session') is True:
+            source_description = "Самостоятельный сеанс ревизии без очереди наблюдателя."
     else:
         source_description = "Это локальный снимок, а не текущее состояние сканера."
     search_form = ('<form method="get" action="/"><label for="q">Поиск по домену, спискам и журналу</label> '
@@ -226,9 +228,11 @@ def render(queue, live=False, recent_events=None, process_status=None, search=""
     control_link = ('<p><a href="/control">Остановить наблюдатель</a> — потребуется подтверждение.</p>'
                     if live and control_enabled else '')
     selection_link = ('<p><a href="/selection">Выбрать домены для предварительного просмотра</a></p>'
-                      if live and queue.get('demo') is not True else '')
+                      if live and queue.get('demo') is not True and queue.get('standalone_session') is not True else '')
     if live and queue.get('demo') is not True:
-        selection_link += '<p><a href="/manual">Ввести домен вручную</a> — пока только предварительный просмотр.</p>'
+        selection_link += '<p><a href="/manual">Ввести домен вручную</a>. '
+        selection_link += ('Сетевую проверку можно подтвердить после предпросмотра.' if site_checks_enabled else
+                           'Доступен предварительный просмотр.') + '</p>'
     if live and inventory_full:
         selection_link += ('<p><a href="/maintenance">Подготовить ревизию списков</a> '
                            '— только просмотр сохранённого снимка, без сетевых проверок.</p>')

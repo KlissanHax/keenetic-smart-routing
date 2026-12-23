@@ -135,6 +135,8 @@ class DashboardTests(unittest.TestCase):
         with patch('audit_session.validate_interfaces'):
             s.arm(s.digest)
         self.server.audit_session = s
+        self.server.queue_path = None
+        self.assertIn('Самостоятельный сеанс ревизии без очереди наблюдателя', self.request()[2])
         headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
                    'Content-Type': 'application/x-www-form-urlencoded'}
         def candidate(name):
