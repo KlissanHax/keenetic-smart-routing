@@ -21,6 +21,11 @@ class SessionTests(unittest.TestCase):
             with patch('audit_session.binding_check', return_value=dict(
                     both_bindings_verified=bound, ready_for_comparison=ready)), self.assertRaises(BindingUnavailable):
                 validate_interfaces('wan', 'vpn')
+        with patch('audit_session.binding_check', return_value=dict(
+                binding_in_order=['permission_denied', 'permission_denied'],
+                both_bindings_verified=False, ready_for_comparison=False)):
+            with self.assertRaisesRegex(BindingUnavailable, 'Ядро не разрешило'):
+                validate_interfaces('wan', 'vpn')
 
     def test_lost_interface_stops_before_next_measurement(self):
         session = self.session()

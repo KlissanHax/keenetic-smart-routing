@@ -3082,8 +3082,8 @@ def main():
             from confirm_change import require_operator
             require_operator(None)
             session.arm(args.enable_session)
-        except BindingUnavailable:
-            parser.error('interface binding or IPv4 unavailable; run trial_preflight.py --interfaces FIRST SECOND as the panel user')
+        except BindingUnavailable as exc:
+            parser.error(str(exc) + ' Выполните trial_preflight.py --interfaces FIRST SECOND от имени пользователя панели.')
         except (OSError, ValueError, TypeError, RecursionError, OverflowError):
             parser.error('check session plan, private directory, schedule, interfaces and non-root interactive Linux terminal')
         args.queue_status = session.root / 'queue-status.json'

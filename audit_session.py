@@ -22,10 +22,23 @@ class BindingUnavailable(ValueError):
     """A local interface could not be used, before measuring any website."""
 
 
+def binding_problem(report):
+    states = report.get('binding_in_order', ())
+    if 'unsupported' in states:
+        return 'На этой системе нет привязки сокета к сетевому интерфейсу.'
+    if 'permission_denied' in states:
+        return 'Ядро не разрешило этой учётной записи привязать сокет к одному из интерфейсов.'
+    if 'unavailable' in states:
+        return 'Один из интерфейсов отсутствует или недоступен.'
+    if report['both_bindings_verified'] is True:
+        return 'У одного из подключений нет IPv4-адреса.'
+    return 'Не удалось подтвердить привязку к обоим интерфейсам.'
+
+
 def validate_interfaces(first, second):
     report = binding_check(first, second)
     if report['both_bindings_verified'] is not True or report['ready_for_comparison'] is not True:
-        raise BindingUnavailable('check both IPv4 interfaces with trial_preflight.py --interfaces')
+        raise BindingUnavailable(binding_problem(report))
 
 
 def utcnow():
@@ -65,6 +78,7 @@ class AuditSession:
         self.resume_plan = None
         self.shutdown = threading.Event()
         self.binding_lost = False
+        self.binding_message = None
         self.next_binding_check = 0
         self.state = 'preview'
         self.revision = 0
@@ -100,7 +114,8 @@ class AuditSession:
         if now >= self.next_binding_check:
             try:
                 validate_interfaces(self.first, self.second)
-            except BindingUnavailable:
+            except BindingUnavailable as exc:
+                self.binding_message = str(exc) or None
                 self.binding_lost = True
                 return True
             self.next_binding_check = now + 30
@@ -357,6 +372,8 @@ def panel(session, fingerprint):
               'halted': 'Проход прерван. Расписание приостановлено. Посмотрите журнал.',
               'failed': 'Сеанс прерван. Проверьте снимок, календарь, защиту, подключения и папку очереди.'}
     text = '<section class="review-group"><h2>Проверка выбранных списков</h2><p role="status">' + labels[state] + '</p>'
+    if state == 'binding_lost' and session.binding_message:
+        text += '<p>' + escape(session.binding_message) + '</p>'
     with session.lock:
         progress, result = session.site_progress, session.site_result
     if progress and state == 'running':
