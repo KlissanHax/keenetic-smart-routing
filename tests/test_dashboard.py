@@ -22,6 +22,89 @@ def decision_token(page):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_domain_result_download_binds_report_and_selection(self):
+        from audit_session import AuditSession
+        from manual_apply import check_proposal
+        from inventory_diff import load_snapshot
+        from domain_session import verdict
+
+        root = Path(self.temp.name)
+        now = datetime.now(timezone.utc)
+        first, current = root / 'before.json', root / 'current.json'
+        snapshot = dict(network_changes=False,
+                        source_commands=['show rc object-group fqdn', 'show rc dns-proxy route'],
+                        groups=[dict(name='scanner', entries=['old.example'], excluded_entries=[],
+                                     routes=[dict(interface='Wireguard0')])])
+        first.write_text(json.dumps(dict(snapshot, created_at=(now - timedelta(minutes=2)).isoformat())))
+        current.write_text(json.dumps(dict(snapshot, created_at=(now - timedelta(minutes=1)).isoformat())))
+        manifest = root / 'manifest.json'
+        manifest.write_text(json.dumps(dict(version=1, group='scanner', interface='Wireguard0',
+                                            entries=['old.example'])))
+        self.server.inventory_before_path = first
+        self.server.inventory_full_path = current
+        self.server.site_declarations = (manifest,)
+        session = AuditSession(current, root, ['scanner'], 'wan', 'vpn', clock=lambda: now,
+                               controls=('reference.test', 'home'))
+        self.addCleanup(session.close)
+        with patch('audit_session.validate_interfaces'):
+            session.arm(session.digest)
+        self.server.audit_session = session
+
+        def series(domain, target_address, direct):
+            return dict(comparisons=[
+                dict(domain=domain, target_address=target_address,
+                     started_at=(now - timedelta(minutes=offset)).isoformat(),
+                     egress_distinct=True, automatic_route_change=False,
+                     observations=[dict(interface='wan', egress_stable=True, attempts=[direct]),
+                                   dict(interface='vpn', egress_stable=True, attempts=[dict(http_status=200)])])
+                for offset in (11, 6, 1)],
+                context_label='home', automatically_approved=False, network_changes=False, error_type=None)
+        name = 'new.example'
+        data = dict(series(name, '8.8.8.8', dict(error='TimeoutError')),
+                    control_series=series('reference.test', '1.1.1.1', dict(http_status=200)),
+                    review=dict(state='repeated_difference_manual_review'))
+        reason, expiry = verdict(data, name, 'home', 'wan', 'vpn', now)
+        self.assertEqual(reason, 'review')
+        evidence = root / 'site-demo.json'
+        raw = json.dumps(data).encode()
+        evidence.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        session.site_result = dict(name=name, reason=reason, expiry=expiry, filename=evidence.name,
+                                   evidence_sha256=digest, finished=now, notes=[], targets=3, references=3,
+                                   interfaces=('wan', 'vpn'))
+        url = '/site-lists/' + digest
+        self.assertIn(url, self.request(path='/maintenance')[2])
+        headers = {'Origin': 'http://127.0.0.1:' + str(self.server.server_port),
+                   'Content-Type': 'application/x-www-form-urlencoded'}
+
+        def offer():
+            status, _, page = self.request(path=url)
+            self.assertEqual(status, 200, page)
+            return 'token=' + decision_token(page)
+
+        def download(token):
+            return self.request('POST', '/site-download', headers=headers, body=token)
+
+        token = offer()
+        evidence.write_bytes(raw + b' ')
+        self.assertEqual(download(token)[0], 409)
+        evidence.write_bytes(raw)
+        token = offer()
+        self.server.protect_file = root / 'protected.txt'
+        self.server.protect_file.write_text(name)
+        self.assertEqual(download(token)[0], 409)
+        self.server.protect_file = None
+        token = offer()
+        status, response_headers, body = download(token)
+        self.assertEqual(status, 200, body)
+        self.assertIn('attachment', dict(response_headers)['Content-Disposition'])
+        payload = json.loads(body)
+        self.assertEqual((payload['domain'], payload['group']), (name, 'scanner'))
+        check_proposal(load_snapshot(current), payload)
+        self.assertEqual(download(token)[0], 403)
+        now += timedelta(minutes=11)
+        self.assertEqual(self.request(path=url)[0], 409)
+
     def test_domain_session_confirmed_name_cannot_be_substituted(self):
         from audit_session import AuditSession
         from demo_dashboard import demo_files

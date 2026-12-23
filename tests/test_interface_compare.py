@@ -5,6 +5,37 @@ import interface_compare as comparison
 
 
 class InterfaceComparisonTests(unittest.TestCase):
+    @patch.object(comparison.socket, 'SO_BINDTODEVICE', 25, create=True)
+    @patch('interface_compare.primary_ipv4', return_value='192.0.2.1')
+    @patch('interface_compare.socket.socket')
+    @patch('interface_compare.ssl.create_default_context')
+    @patch('interface_compare.http.client.HTTPResponse')
+    def test_only_exact_challenge_header_is_recorded(self, http, context, factory, primary):
+        raw = factory.return_value.__enter__.return_value
+        raw.getsockname.return_value = ('192.0.2.1', 12345)
+        raw.getsockopt.return_value = b'wan'
+        http.return_value.status = 403
+        for value, expected in (('challenge', {'browser_challenge': True}), ('', {}),
+                                ('challenge, private text', {})):
+            http.return_value.getheader.return_value = value
+            attempt = {}
+            self.assertEqual(comparison.request('wan', 'example.com', '1.1.1.1', attempt=attempt), (403, None))
+            self.assertEqual(attempt, expected)
+        http.return_value.read.assert_not_called()
+
+    @patch('interface_compare.socket.if_nametoindex', return_value=1)
+    @patch('interface_compare.public_ipv4', return_value='1.1.1.1')
+    @patch('interface_compare.egress', side_effect=['8.8.8.8', '8.8.8.8', '1.1.1.1', '1.1.1.1'])
+    def test_challenge_on_both_paths_stops_retries_per_path(self, _egress, _resolve, _index):
+        def challenged(*args, attempt):
+            attempt['browser_challenge'] = True
+            return 403, None
+        with patch('interface_compare.request', side_effect=challenged) as request:
+            result = comparison.measure('example.com', 'wan', 'vpn', repeats=3)
+        self.assertEqual([call.args[0] for call in request.call_args_list], ['wan', 'vpn'])
+        self.assertEqual(result['review_hint'], 'browser_challenge')
+        self.assertTrue(all(path['attempts'][0]['browser_challenge'] for path in result['observations']))
+
     @patch('interface_compare.socket.if_nametoindex', return_value=1)
     @patch('interface_compare.public_ipv4', return_value='1.1.1.1')
     @patch('interface_compare.request', return_value=(429, None))

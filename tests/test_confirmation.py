@@ -23,6 +23,15 @@ def sample(time, direct=403, vpn=200):
 
 
 class ConfirmationTests(unittest.TestCase):
+    def test_browser_challenge_does_not_count_as_denial_or_success(self):
+        from control_review import healthy_pair
+        for direct, vpn, challenged in ((403, 200, 0), (200, 200, 0), (403, 200, 1)):
+            rows = [sample('2026-12-03T10:%02d:00+00:00' % n, direct, vpn) for n in (0, 5, 10)]
+            for row in rows:
+                row['observations'][challenged]['attempts'][0]['browser_challenge'] = True
+                self.assertFalse(healthy_pair(row))
+            self.assertEqual(evaluate(rows, 300, '2026-12-03T10:11:00+00:00')['state'], 'inconclusive')
+
     def test_path_error_overrides_stale_attempts(self):
         for index in (0, 1):
             for attempt in ({'http_status': 403}, {'error': 'TimeoutError'}):

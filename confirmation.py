@@ -33,8 +33,14 @@ def _usable_path(observation):
             and observation.get('error') is None)
 
 
+def has_browser_challenge(observation):
+    attempts = observation.get('attempts') if isinstance(observation, dict) else None
+    return (isinstance(attempts, list) and 1 <= len(attempts) <= 3
+            and any(isinstance(attempt, dict) and attempt.get('browser_challenge') is True for attempt in attempts))
+
+
 def _statuses(observation):
-    if not _usable_path(observation):
+    if not _usable_path(observation) or has_browser_challenge(observation):
         return None
     attempts = observation.get('attempts')
     if not isinstance(attempts, list) or not 1 <= len(attempts) <= 3:
@@ -58,7 +64,7 @@ def _first_outcome(observation):
         if all(status in (403, 451) for status in statuses):
             return 'http_denied'
         return None
-    if not _usable_path(observation):
+    if not _usable_path(observation) or has_browser_challenge(observation):
         return None
     attempts = observation.get('attempts')
     if (not isinstance(attempts, list) or not 1 <= len(attempts) <= 3

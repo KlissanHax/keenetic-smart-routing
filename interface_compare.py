@@ -87,7 +87,7 @@ def verify_source(raw, interface):
     raise BindingUnverified('socket source mismatch')
 
 
-def request(interface, host, address, read_body=False):
+def request(interface, host, address, read_body=False, *, attempt=None):
     target = ipaddress.ip_address(address)
     if target.version != 4 or not target.is_global or target.is_multicast:
         raise ValueError("non-public destination")
@@ -109,6 +109,8 @@ def request(interface, host, address, read_body=False):
             tls.sendall(request_bytes)
             response = http.client.HTTPResponse(tls)
             response.begin()
+            if attempt is not None and response.getheader("cf-mitigated", "").strip().lower() == "challenge":
+                attempt["browser_challenge"] = True
             body = response.read(100).decode("ascii").strip() if read_body else (
                 redirect_host(host, response.getheader("Location"))
                 if response.status in (301, 302, 303, 307, 308) else None)
@@ -131,6 +133,8 @@ def review_hint(observations, egress_distinct):
         return "insufficient_evidence"
     first = observations[0].get("attempts", [])
     second = observations[1].get("attempts", [])
+    if any(attempt.get("browser_challenge") is True for attempt in first + second):
+        return "browser_challenge"
     if len(first) < 2 or len(second) < 2:
         return "insufficient_evidence"
     for attempts in (first, second):
@@ -189,8 +193,9 @@ def measure(domain, first, second, repeats=2, target_address=None):
             for _ in range(repeats):
                 started = time.monotonic()
                 try:
-                    status, target = request(interface, domain, target_ip)
-                    attempt = {"http_status": status}
+                    attempt = {}
+                    status, target = request(interface, domain, target_ip, attempt=attempt)
+                    attempt["http_status"] = status
                     if target:
                         attempt["redirect_host"] = target
                 except BindingUnverified:
@@ -201,6 +206,8 @@ def measure(domain, first, second, repeats=2, target_address=None):
                 attempts.append(attempt)
                 if attempt.get('http_status') == 429:
                     rate_limited = True
+                    break
+                if attempt.get('browser_challenge'):
                     break
             observation["attempts"] = attempts
             after = egress(interface, check_host, check_ip)

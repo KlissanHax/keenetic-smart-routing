@@ -2,11 +2,12 @@
 from datetime import datetime, timedelta, timezone
 from html import escape
 import json
+import hashlib
 import re
 import secrets
 
 from confirmation_runner import run_controlled
-from confirmation import _statuses, _visible_errors
+from confirmation import _statuses, _visible_errors, has_browser_challenge
 from control_review import review_candidate, DeferredCandidate
 from domain_policy import service_check
 from export_selection import domain_name
@@ -45,6 +46,9 @@ def verdict(data, name, context, first, second, now):
         return 'reference_limited', None
     if any(has_rate_limit(row) for row in items):
         return 'limited', None
+    for label, series in (('browser_challenge', items), ('reference_challenge', data['control_series']['comparisons'])):
+        if any(any(has_browser_challenge(path) for path in row['observations']) for row in series):
+            return label, None
     if data['error_type']:
         return ('control' if data['error_type'] == 'ControlUnavailable' else 'unknown'), None
     if any(row.get('egress_distinct') is not True for row in items):
@@ -70,6 +74,8 @@ def describe_path(observation):
     """Keep raw errors, addresses and redirect destinations out of the web page."""
     if observation.get('egress_stable') is not True:
         return 'выход не подтверждён'
+    if has_browser_challenge(observation):
+        return 'сайт запросил проверку браузера'
     codes = _statuses(observation)
     if codes:
         if all(200 <= code < 300 for code in codes):
@@ -141,6 +147,7 @@ def measure(session, name):
     filename = 'site-' + secrets.token_hex(16) + '.json'
     write_private_new(session.root / filename, payload, sync=True)
     return dict(name=name, reason=reason, expiry=expiry, filename=filename, finished=now,
+                evidence_sha256=hashlib.sha256(payload.encode('utf-8')).hexdigest(),
                 targets=len(data['comparisons']), references=len(data['control_series']['comparisons']),
                 retry_after=now + timedelta(minutes=5), notes=round_notes(data),
                 interfaces=(session.first, session.second))
@@ -154,6 +161,8 @@ def summary(result, now):
     message = {
         'limited': 'Сайт ограничил частоту запросов. Отдельная повторная проверка этого домена отключена до конца сеанса.',
         'reference_limited': 'Контрольный сайт ограничил запросы. Проверки отдельных доменов остановлены до конца сеанса.',
+        'browser_challenge': 'Сайт запросил проверку браузера. Откройте страницу в браузере для диагностики.',
+        'reference_challenge': 'Контрольный сайт запросил проверку браузера. Для следующего сеанса выберите другой контрольный сайт.',
         'overlap': 'В снимке уже есть связанные правила или снимок изменился. Проверьте маршрут и исключения.',
         'control': 'Контрольный сайт тоже не прошёл проверку. Сначала проверьте соединение.',
         'paths': 'Разные выходы в интернет не подтверждены. Проверьте подключения.',

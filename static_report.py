@@ -33,6 +33,7 @@ HINT_LABELS = {
     "inconsistent_or_incomplete": "Результаты различаются или проверка прервана",
     "redirect_requires_separate_check": "Нужно отдельно проверить перенаправление",
     "no_matching_pattern": "Повторяемое различие не выявлено",
+    "browser_challenge": "Сайт запросил проверку браузера. Откройте страницу в браузере.",
 }
 
 

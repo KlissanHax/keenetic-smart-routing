@@ -35,7 +35,7 @@ from domain_policy import gaming_platform_scope, shared_platform_scope, excluded
 from passive_review import passive_choices
 from verify_import import verify as verify_import, snapshot_source, timestamps_ordered
 from verify_removal import detect_one as detect_saved_removal
-from confirmation import VISIBLE_ERRORS, _statuses, _first_outcome, evaluate as evaluate_confirmation
+from confirmation import VISIBLE_ERRORS, _statuses, _first_outcome, has_browser_challenge, evaluate as evaluate_confirmation
 from maintenance_scan import MAX_DOMAINS, batch_digest, checkpoint_round, resume_plan, prepare as prepare_batch, sequence_summary, sequence_progress, read_sequence_reports, pause_identity
 from dns_compare import read_dns_comparison, dns_proposal_guard
 from manual_apply import undo_plan, read_receipt, proposal, proposal_digest, unique_fields, check_proposal, RuleConflict, CapacityError, prepare as prepare_manual_apply
@@ -275,13 +275,13 @@ class DecisionForms:
         self.pending = {key: item for key, item in self.pending.items()
                         if 0 <= now - item[0] <= DECISION_FORM_TTL}
 
-    def issue(self, digest, protected, part):
+    def issue(self, *values):
         now = time.monotonic()
         self.prune(now)
         if len(self.pending) >= DECISION_FORM_LIMIT:
             del self.pending[next(iter(self.pending))]
         token = secrets.token_urlsafe(32)
-        self.pending[token] = (now, digest, protected, part)
+        self.pending[token] = (now, *values)
         return token
 
     def take(self, token):
@@ -314,6 +314,9 @@ def path_summary(comparisons):
 
     def describe(index):
         observations = [item['observations'][index] for item in comparisons]
+        challenges = sum(has_browser_challenge(item) for item in observations)
+        if challenges:
+            return f'сайт запросил проверку браузера в {challenges} из {len(observations)} замеров'
         statuses = [_statuses(item) for item in observations]
         success = sum(bool(values) and all(200 <= n < 300 for n in values) for values in statuses)
         if success == len(observations):
@@ -1092,6 +1095,8 @@ class Dashboard(HTTPServer):
         self.audit_session = None
         self.session_confirmations = {}
         self.decision_forms = DecisionForms()
+        self.site_download_forms = DecisionForms()
+        self.site_declarations = ()
         self.protect_file = None
         self.demo_mode = False
         self.pending_rehearsal = None
@@ -1520,6 +1525,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.audit_session is not None and not self.server.demo_mode:
                 from audit_session import panel
                 sequence_html = panel(self.server.audit_session, snapshot['fingerprint']) + sequence_html
+                session = self.server.audit_session
+                with session.lock:
+                    result = session.site_result
+                if (self.server.site_declarations and result and result['reason'] == 'review'
+                        and result['finished'] <= session.clock() <= datetime.fromisoformat(result['expiry'])
+                        and snapshot['fingerprint'] == session.manual['job']['snapshot']):
+                    sequence_html += ('<p><a href="/site-lists/' + result['evidence_sha256'] +
+                                      '">Выбрать VPN-список для ' + escape(result['name']) + '</a></p>')
             if self.server.configuration_status_path is not None:
                 sequence_html += configuration_status(self.server.configuration_status_path, datetime.now(timezone.utc))
             if self.server.queue_status_path is not None:
@@ -1882,6 +1895,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, "Invalid query")
         if self.path == '/pause':
             return self.pause_page()
+        lists = re.fullmatch(r'/site-lists/([0-9a-f]{64})', self.path)
+        if lists and not self.server.demo_mode:
+            return self.site_lists(lists[1])
         if self.path in ('/session-run', '/session-stop', '/session-pause', '/session-resume'):
             return self.session_action(self.path[9:])
         decision = re.fullmatch(r'/decisions/([a-f0-9]{64})', self.path)
@@ -2140,9 +2156,108 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503, '<meta charset="utf-8">Не удалось прочитать очередь.' + link)
         self.reply(200, page)
 
-    def checked_evidence(self, payload):
+    def address_conflicts(self, selected):
+        dns_overlap_html = ''
+        if self.server.dns_overlap_paths and self.server.dns_overlap_resolver:
+            try:
+                dns_overlap = read_dns_overlap(self.server.dns_overlap_paths, self.server.dns_overlap_resolver)
+                relevant = [name for name in selected if any(at_or_below(host, name) for host in dns_overlap['domains'])]
+                if relevant and dns_overlap['shared_addresses']:
+                    dns_overlap_html = ('<p>В сохранённых DNS-ответах для имени, совпадающего с ' + escape(', '.join(relevant)) +
+                                        ' или его поддоменом, обнаружен общий адрес с другим доменом. Возможен общий маршрут. '
+                                        '<a href="/dns-overlap">Посмотреть результаты</a>. '
+                                        'Текущие адреса и путь соединения не подтверждены.</p>')
+            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+                dns_overlap_html = '<p>Не удалось проверить сохранённые DNS-ответы на пересечение адресов.</p>'
+        runtime_overlap_html = ''
+        if self.server.dns_answers_path and self.server.fqdn_runtime_path:
+            try:
+                dns_data = read_dns_answers(self.server.dns_answers_path)
+                runtime = read_fqdn_runtime(self.server.fqdn_runtime_path)
+                if any(at_or_below(dns_data['domain'], name) for name in selected):
+                    addresses = set()
+                    for observation in dns_data['results']:
+                        try:
+                            addresses.update(extract_dns_answers(dns_data, observation['resolver'])[3])
+                        except ValueError:
+                            continue
+                    if runtime['target_address'] in addresses and runtime['matches']:
+                        runtime_overlap_html = ('<p>Сохранённый DNS-ответ для ' + escape(dns_data['domain']) +
+                                                ' содержит адрес, найденный в сохранённой таблице доменных маршрутов. '
+                                                'Он может быть общим с другими службами. <a href="/">Посмотреть записи</a>. '
+                                                'Текущие адреса и путь соединения не подтверждены.</p>')
+            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
+                runtime_overlap_html = '<p>Не удалось сопоставить DNS-ответ и сохранённую таблицу доменных маршрутов.</p>'
+        return dns_overlap_html, runtime_overlap_html
+
+    def site_lists(self, evidence_hash, ticket=None):
+        server = self.server
+        session = server.audit_session
+        if not (session and session.controls and server.site_declarations):
+            return self.reply(404, 'Unavailable')
+        with session.lock:
+            result = session.site_result
+        back = '<p><a href="/maintenance">Вернуться к ревизии</a></p>'
+        if (not result or result['reason'] != 'review' or result['evidence_sha256'] != evidence_hash
+                or not result['finished'] <= session.clock() <= datetime.fromisoformat(result['expiry'])):
+            return self.reply(409, CONTROL_STYLE + '<p>Для выбора списка требуется свежая проверка домена.</p>' + back)
+        name = result['name']
+        errors = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError)
+        try:
+            session._check()
+            snapshot = load_snapshot(server.inventory_full_path)
+            if (snapshot_fingerprint(snapshot) != session.manual['job']['snapshot']
+                    or protected_scope(name, read_protected(server.protect_file)) or service_check(name)):
+                raise ValueError('snapshot or eligibility changed')
+            dns_message, runtime_message = self.address_conflicts([name])
+            if dns_message or runtime_message:
+                return self.reply(409, CONTROL_STYLE + dns_message + runtime_message + back)
+        except errors:
+            return self.reply(409, CONTROL_STYLE + '<p>Сверьте снимок, личную защиту и состояние сеанса.</p>' + back)
+
+        forms = []
+        for path in server.site_declarations:
+            if ticket and path != ticket[1]:
+                continue
+            try:
+                declaration = json.loads(read_bounded_file(path, 65536, require_stable=True)
+                                         .decode('utf-8-sig'), object_pairs_hook=unique_fields)
+                group, interface = declaration['group'], declaration['interface']
+                if group not in session.groups:
+                    continue
+                plan = prepare_manual_apply(snapshot, group, interface, name)
+                payload = json.dumps(proposal(plan), ensure_ascii=False, indent=2)
+                stamp = self.checked_evidence(payload, series_path=session.root / result['filename'],
+                                              controls=(session.controls[1], session.first, session.second),
+                                              declaration_path=path, now=session.clock())
+                if stamp[1] != evidence_hash or stamp[2] != result['expiry']:
+                    raise ValueError('evidence changed')
+            except errors:
+                continue
+            if ticket:
+                if ticket != (evidence_hash, path, stamp):
+                    break
+                with session.lock:
+                    if session.site_result is not result:
+                        break
+                return self.reply(200, payload + '\n', proposal_download=True)
+            token = server.site_download_forms.issue(evidence_hash, path, stamp)
+            forms.append('<form method="post" action="/site-download"><input type="hidden" name="token" value="' +
+                         token + '"><p>Список <strong>' + escape(group) + '</strong> · подключение <code>' +
+                         escape(interface) + '</code> · после добавления ' + str(plan['rows_used'] + 1) +
+                         ' из 300 строк.</p><button>Скачать предложение для ' + escape(group) + '</button></form>')
+        if not forms:
+            return self.reply(409, CONTROL_STYLE + '<p>Подходящий список не найден. Проверьте замеры, декларации '
+                              'групп, их заполненность и историю домена.</p>' + back)
+        return self.reply(200, CONTROL_STYLE + '<h1>Выбрать VPN-список</h1><p>Домен <strong>' + escape(name) +
+                          '</strong>. Скачивается предложение для ручной записи через ' +
+                          '<code>manual_apply.py</code>.</p>' + ''.join(forms) + back, referrer_policy='same-origin')
+
+    def checked_evidence(self, payload, *, series_path=None, controls=None, declaration_path=None, now=None):
         from control_review import review_candidate
         server = self.server
+        controls = controls or server.required_controls
+        now = now or datetime.now(timezone.utc)
         data = json.loads(payload)
         name = data['domain']
         dns_record = None
@@ -2151,13 +2266,13 @@ class Handler(BaseHTTPRequestHandler):
             if dns_record['domain'] != name:
                 dns_record = None
         if dns_record is not None:
-            reason = dns_proposal_guard(dns_record, name, server.required_controls[1:], datetime.now(timezone.utc))
+            reason = dns_proposal_guard(dns_record, name, controls[1:], now)
             if reason:
                 raise DeferredCandidate(reason)
-        raw_series = read_bounded_file(server.confirmation_path, 65536, require_stable=True)
+        raw_series = read_bounded_file(series_path or server.confirmation_path, 65536, require_stable=True)
         series = json.loads(raw_series.decode('utf-8-sig'), object_pairs_hook=unique_fields)
-        verdict = review_candidate(series, name, *server.required_controls, datetime.now(timezone.utc).isoformat())
-        manifest = json.loads(read_bounded_file(server.managed_declaration_path, 65536, require_stable=True)
+        verdict = review_candidate(series, name, *controls, now.isoformat())
+        manifest = json.loads(read_bounded_file(declaration_path or server.managed_declaration_path, 65536, require_stable=True)
                               .decode('utf-8-sig'), object_pairs_hook=unique_fields)
         first = load_snapshot(server.inventory_before_path)
         current = load_snapshot(server.inventory_full_path)
@@ -2268,7 +2383,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/selection':
             return self.do_selection()
         if self.path not in ('/stop', '/pause', '/proposal', '/rehearse', '/decisions', '/session-run', '/session-stop',
-                             '/session-pause', '/session-resume', '/session-site'):
+                             '/session-pause', '/session-resume', '/session-site', '/site-download'):
             return self.reply(405, 'Method not allowed')
         if not self.valid_host():
             return self.reply(400, 'Invalid host')
@@ -2293,6 +2408,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, 'Invalid request')
         if self.path in ('/session-run', '/session-stop', '/session-site', '/session-pause', '/session-resume'):
             return self.session_action(self.path[9:], form)
+        if self.path == '/site-download':
+            ticket = self.server.site_download_forms.take(form[0][1]) if len(form) == 1 and form[0][0] == 'token' else None
+            if not ticket:
+                return self.reply(403, CONTROL_STYLE + '<p>Заново откройте выбор списка.</p>')
+            return self.site_lists(ticket[0], ticket=ticket)
         if self.path == '/decisions':
             values = dict(form)
             token = values.pop('token', '')
@@ -2631,37 +2751,7 @@ class Handler(BaseHTTPRequestHandler):
                     candidate_guard_html += '<p>По сохранённому снимку план ручной записи подготовить не удалось.</p>'
             except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
                 candidate_guard_html = '<p>Не удалось проверить домен для предполагаемой группы; запись не разрешена.</p>'
-        dns_overlap_html = ''
-        if self.server.dns_overlap_paths and self.server.dns_overlap_resolver:
-            try:
-                dns_overlap = read_dns_overlap(self.server.dns_overlap_paths, self.server.dns_overlap_resolver)
-                relevant = [name for name in selected if any(at_or_below(host, name) for host in dns_overlap['domains'])]
-                if relevant and dns_overlap['shared_addresses']:
-                    dns_overlap_html = ('<p>В сохранённых DNS-ответах для имени, совпадающего с ' + escape(', '.join(relevant)) +
-                                        ' или его поддоменом, обнаружен общий адрес с другим доменом. Возможен общий маршрут. '
-                                        '<a href="/dns-overlap">Посмотреть результаты</a>. '
-                                        'Текущие адреса и путь соединения не подтверждены.</p>')
-            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
-                dns_overlap_html = '<p>Не удалось проверить сохранённые DNS-ответы на пересечение адресов.</p>'
-        runtime_overlap_html = ''
-        if self.server.dns_answers_path and self.server.fqdn_runtime_path:
-            try:
-                dns_data = read_dns_answers(self.server.dns_answers_path)
-                runtime = read_fqdn_runtime(self.server.fqdn_runtime_path)
-                if any(at_or_below(dns_data['domain'], name) for name in selected):
-                    addresses = set()
-                    for observation in dns_data['results']:
-                        try:
-                            addresses.update(extract_dns_answers(dns_data, observation['resolver'])[3])
-                        except ValueError:
-                            continue
-                    if runtime['target_address'] in addresses and runtime['matches']:
-                        runtime_overlap_html = ('<p>Сохранённый DNS-ответ для ' + escape(dns_data['domain']) +
-                                                ' содержит адрес, найденный в сохранённой таблице доменных маршрутов. '
-                                                'Он может быть общим с другими службами. <a href="/">Посмотреть записи</a>. '
-                                                'Текущие адреса и путь соединения не подтверждены.</p>')
-            except (OSError, UnicodeError, ValueError, TypeError, OverflowError):
-                runtime_overlap_html = '<p>Не удалось сопоставить DNS-ответ и сохранённую таблицу доменных маршрутов.</p>'
+        dns_overlap_html, runtime_overlap_html = self.address_conflicts(selected)
         verification_html = ''
         if target_group:
             try:
@@ -2836,6 +2926,8 @@ def main():
     parser.add_argument('--require-controls', nargs=3, metavar=('CONTEXT', 'FIRST', 'SECOND'),
                         help='restrict single proposal downloads to a recent controlled transport comparison')
     parser.add_argument('--managed-declaration', type=Path, help='optional group declaration; requires both full snapshots')
+    parser.add_argument('--session-list', type=Path, action='append', default=[],
+                        help='managed declaration offered after a successful site check, repeat for each group')
     receipts = parser.add_mutually_exclusive_group()
     receipts.add_argument('--addition-result', type=Path, help='trusted successful addition result for offline undo preview')
     receipts.add_argument('--removal-result', type=Path, help='trusted successful removal result for offline restore preview')
@@ -2861,6 +2953,11 @@ def main():
     parser.add_argument("--control-dir", type=Path, help="optional private directory shared with this observer for cooperative stop")
     parser.add_argument('--lifetime-seconds', type=int, default=0, help='optional 30 to 600 second dashboard lifetime')
     args = parser.parse_args()
+    site_declarations = tuple(dict.fromkeys(([args.managed_declaration] if args.managed_declaration else []) + args.session_list))
+    if args.session_list and not (args.audit_session and args.domain_checks and args.inventory_before):
+        parser.error('--session-list requires --audit-session, --domain-checks and --inventory-before')
+    if len(site_declarations) > 8:
+        parser.error('select up to eight declarations for the browser')
     if args.require_controls:
         context, first, second = args.require_controls
         if (not all((args.confirmation, args.managed_declaration, args.inventory_before, args.inventory_full))
@@ -2943,6 +3040,7 @@ def main():
     server.protect_file = args.protect_file
     server.calendar_path = args.schedule_file
     server.audit_session = session
+    server.site_declarations = site_declarations if session and session.controls else ()
     print("Local dashboard: http://127.0.0.1:%d/" % server.server_port, flush=True)
     print("127.0.0.1 is the device running this panel; another device needs a secured SSH tunnel.", flush=True)
     if args.control_dir is not None:
