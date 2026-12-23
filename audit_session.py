@@ -9,7 +9,7 @@ import threading
 import time
 
 from audit_queue import audit_archive_full, execute, load_calendar, resume_digest, scope_key
-from audit_schedule import Schedule, dispatch
+from audit_schedule import Schedule, dispatch, skip_current_slot
 from compare_selected import private_directory
 from maintenance_scan import stop_marker
 from trial_preflight import binding_check
@@ -97,13 +97,16 @@ class AuditSession:
                        save_rounds=True, **kwargs)
 
     def preview(self):
-        return dict(session_digest=self.digest, plan=self.timed['job'], manual_allowed=True,
+        result = dict(session_digest=self.digest, plan=self.timed['job'], manual_allowed=True,
                     domain_checks=list(self.controls) if self.controls else None,
                     protected_count=self.timed['protected_count'], save_rounds=True,
                     rows=self.timed['rows'], parts=len(self.timed['batches']),
                     maximum_comparisons=self.timed['maximum_comparisons'],
                     next_planned_local=self.timed['next_planned_local'], network_changes=False,
                     probes_started=False)
+        if self.binding_socket is not None:
+            result['binding_socket'] = str(self.binding_socket)
+        return result
 
     def _check(self):
         directory = private_directory(self.root)
@@ -131,6 +134,10 @@ class AuditSession:
             validate_interfaces(self.first, self.second)
         else:
             validate_interfaces(self.first, self.second, binding_socket=self.binding_socket)
+
+    def _check_binding_helper(self):
+        if self.binding_socket is not None and not self.binding_socket.is_socket():
+            raise BindingUnavailable('Временный помощник привязки больше недоступен.')
 
     def arm(self, expected):
         if self.state != 'preview' or expected != self.digest:
@@ -222,10 +229,12 @@ class AuditSession:
             if self.cancel.is_set():
                 self._change('stopped')
                 return False
+            self._check_binding_helper()
             now = self.clock().astimezone(timezone.utc)
             due = self.next_slot.astimezone(timezone.utc) if self.next_slot else None
             if self.state == 'paused':
                 if due is not None and due <= now:
+                    skip_current_slot(self.schedule, self.root, now)
                     self.skipped_slot = self.next_slot, 'очередь на паузе'
                     self.next_slot = self.schedule.next_after(now)
                 return True
@@ -332,6 +341,10 @@ class AuditSession:
                 if not self.tick():
                     return
                 self.wake.wait(5)
+        except BindingUnavailable as exc:
+            with self.lock:
+                self.binding_message = str(exc)
+                self._change('binding_lost')
         except Exception:
             # Never include paths, input names or raw network errors in the browser.
             with self.lock:
@@ -397,6 +410,8 @@ def panel(session, fingerprint):
         text += '</p>'
     if result:
         text += domain_session.summary(result, session.clock())
+    if session.binding_socket is not None:
+        text += '<p>Для привязки используются сокеты временного помощника.</p>'
     if session.controls and domain_session.archive_full(session.root):
         text += ('<p>В папке сеанса уже 32 отчёта отдельных проверок. Перенесите старые файлы '
                  '<code>site-*.json</code> в закрытый архив. Ревизия списков доступна отдельно.</p>')

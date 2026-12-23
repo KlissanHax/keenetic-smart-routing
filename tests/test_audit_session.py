@@ -27,6 +27,19 @@ class SessionTests(unittest.TestCase):
             with self.assertRaisesRegex(BindingUnavailable, 'Ядро не разрешило'):
                 validate_interfaces('wan', 'vpn')
 
+    def test_expired_binding_helper_is_reported_without_starting_a_probe(self):
+        endpoint = self.root / 'helper.sock'
+        session = AuditSession(self.source, self.root, ['vpn'], 'wan', 'vpn',
+                               clock=lambda: self.now, binding_socket=endpoint)
+        self.addCleanup(session.close)
+        self.assertEqual(session.preview()['binding_socket'], str(endpoint))
+        self.assertNotEqual(session.digest, self.session().digest)
+        session.arm(session.digest)
+        session.start()
+        session.thread.join(3)
+        self.assertEqual(session.view()[0], 'binding_lost')
+        self.assertIn('помощник привязки больше недоступен', panel(session, session.manual['job']['snapshot']))
+        self.assertFalse(self.calls)
     def test_lost_interface_stops_before_next_measurement(self):
         session = self.session()
         self.assertTrue(session.request('run', 0))
@@ -321,6 +334,19 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.view()[0], 'complete')
         self.assertEqual(len(self.calls), 3)
         self.assertIsNotNone(session.view()[2])
+
+    def test_calendar_minute_skipped_during_pause_is_not_replayed_after_restart(self):
+        paused = self.pause_after_one(timed=True)
+        next_slot = paused.view()[2]
+        self.now = next_slot + timedelta(seconds=20)
+        self.assertTrue(paused.tick())
+        self.assertEqual((self.root / 'last-slot.utc').read_text(), next_slot.isoformat())
+        paused.close()
+
+        restarted = self.session(timed=True)
+        self.assertTrue(restarted.tick())
+        self.assertEqual(restarted.view()[0], 'ready')
+        self.assertEqual(self.calls, ['example.com'])
 
     def test_resume_rejects_replaced_part_before_sending_requests(self):
         s = self.pause_after_one()

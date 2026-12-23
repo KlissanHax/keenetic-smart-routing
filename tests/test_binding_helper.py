@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from binding_helper import send_bound_socket
+from binding_helper import PROTOCOL, send_bound_socket
 
 
 class BindingHelperTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class BindingHelperTests(unittest.TestCase):
 
     def test_denies_unknown_interface_without_creating_socket(self):
         connection = Mock()
-        connection.recv.return_value = b'vpn\x00lo'
+        connection.recv.return_value = PROTOCOL + b'vpn\x00lo'
         with patch('binding_helper.peer_uid', return_value=10001), \
                 patch('binding_helper.socket.socket', side_effect=AssertionError):
             self.assertFalse(send_bound_socket(connection, 10001, {b'wan', b'vpn'}))

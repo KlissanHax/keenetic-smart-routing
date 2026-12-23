@@ -13,6 +13,7 @@ import time
 
 PEER = struct.Struct('=iii')
 MAX_REQUEST = 16
+PROTOCOL = b'ksr1:'
 
 
 def peer_uid(connection):
@@ -24,7 +25,10 @@ def send_bound_socket(connection, uid, allowed):
     if peer_uid(connection) != uid:
         return False
     connection.settimeout(1)
-    name = connection.recv(MAX_REQUEST + 1)
+    request = connection.recv(len(PROTOCOL) + MAX_REQUEST + 1)
+    if not request.startswith(PROTOCOL):
+        return False
+    name = request[len(PROTOCOL):]
     if name not in allowed:
         return False
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as bound:
@@ -43,7 +47,7 @@ def request_bound_socket(path, name):
             connection.connect(str(path))
             if peer_uid(connection) != 0:
                 raise PermissionError('binding helper must belong to the administrator')
-            connection.sendall(name.encode('ascii'))
+            connection.sendall(PROTOCOL + name.encode('ascii'))
             flags = getattr(socket, 'MSG_CMSG_CLOEXEC', 0)
             message, ancdata, message_flags, _ = connection.recvmsg(2, socket.CMSG_SPACE(array('i').itemsize), flags)
         for level, kind, value in ancdata:
@@ -122,7 +126,10 @@ def main():
     def stop(_signal, _frame):
         raise KeyboardInterrupt
 
-    previous = signal.signal(signal.SIGTERM, stop)
+    signals = [signal.SIGTERM]
+    if hasattr(signal, 'SIGHUP'):
+        signals.append(signal.SIGHUP)
+    previous = {sig: signal.signal(sig, stop) for sig in signals}
     try:
         serve(args.uid, (args.first, args.second), args.seconds, args.maximum)
     except KeyboardInterrupt:
@@ -130,7 +137,8 @@ def main():
     except (OSError, ValueError, AttributeError) as exc:
         parser.exit(2, 'Binding helper unavailable: ' + type(exc).__name__ + '\n')
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == '__main__':

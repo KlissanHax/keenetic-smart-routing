@@ -170,6 +170,11 @@ def _reserve(schedule, directory, moment, *, busy, manual=False):
         return decision
 
 
+def skip_current_slot(schedule, directory, moment):
+    """Remember a paused minute without acquiring the audit lock or starting work."""
+    return _reserve(schedule, directory, instant(moment), busy=True).get('consume_slot')
+
+
 def dispatch(schedule, directory, callback, *, manual=False, clock=lambda: datetime.now(UTC)):
     """Caller supplies an explicitly selected job. No background process or retries."""
     with exclusive_run(directory) as acquired:
